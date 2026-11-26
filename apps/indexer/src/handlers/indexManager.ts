@@ -1,19 +1,81 @@
-// Handlers of the IndexManager events (indexer.md §5). For now only the minimal IndexCreated of roadmap
-// step 4: the Contract row that makes the indexer listen to the new Index. Index and Token rows come with step 6.
+// Handlers of the IndexManager events (indexer.md §5). IndexCreated writes Contract (step 4), Index and Token
+// (step 6 of localHelpers/indexer-roadmap.md).
 import { ContractKind } from "@oam/db";
+import { erc20Abi, type Address } from "viem";
+import { multicallAt, readContractAt } from "../chain/reads.js";
 import { insertIndexContract } from "../repositories/contracts.js";
-import type { Handler } from "./types.js";
+import { recordIndexerError } from "../repositories/errors.js";
+import { insertIndex } from "../repositories/indexes.js";
+import { hasToken, insertToken } from "../repositories/tokens.js";
+import type { Handler, HandlerContext } from "./types.js";
 
 /**
- * IndexCreated: registers the new Index in Contract (kind INDEX, startBlock = block of creation) and returns it
- * in addedContracts, so the pipeline dispatches its events from the same block on. Its logs of the current chunk
- * are already requested by processRange, which reads indexAddress from this same event (indexer.md §4).
- * Processing the block again inserts nothing and returns the same contract.
+ * Stores the metadata of an asset the first time it appears. The reads are secondary (indexer.md §5, "Errori"): a
+ * token whose name, symbol or decimals do not answer leaves an IndexerError row and the block goes on.
+ */
+async function ensureToken(context: HandlerContext<"IndexCreated">, asset: Address): Promise<void> {
+  const { db, chainId, client, block, log } = context;
+  if (await hasToken(db, chainId, asset)) return;
+  const contract = { address: asset, abi: erc20Abi } as const;
+  const [name, symbol, decimals] = await multicallAt(client, {
+    contracts: [
+      { ...contract, functionName: "name" },
+      { ...contract, functionName: "symbol" },
+      { ...contract, functionName: "decimals" },
+    ],
+    blockNumber: block.number,
+  });
+  if (name.status !== "success" || symbol.status !== "success" || decimals.status !== "success") {
+    const failed = [name, symbol, decimals].find((result) => result.status === "failure");
+    await recordIndexerError(db, {
+      chainId,
+      blockNumber: block.number,
+      context: `tokenMetadata ${asset} for IndexCreated ${log.txHash}:${log.logIndex}`,
+      message: `name/symbol/decimals of ${asset} did not answer at block ${block.number}: ${failed?.error?.message ?? "unknown error"}`,
+    });
+    return;
+  }
+  await insertToken(db, { chainId, address: asset, name: name.result, symbol: symbol.result, decimals: decimals.result });
+}
+
+/**
+ * IndexCreated: registers the new Index in Contract (kind INDEX, startBlock = block of creation), writes its Index row
+ * with name and symbol read at this block (the event does not carry them) and the Token rows of the two assets, then
+ * returns the Index in addedContracts so the pipeline dispatches its events from the same block on. The Index row
+ * must exist before the Index's own events, which have a foreign key on it: they come later in the same block at
+ * the earliest, and handlers run in logIndex order. Processing the block again inserts nothing and reads nothing.
  */
 export const indexCreated: Handler<"IndexCreated"> = {
   kinds: [ContractKind.INDEX_MANAGER],
-  async handle({ db, chainId, block, log }) {
-    await insertIndexContract(db, chainId, log.args.indexAddress, block.number);
-    return { addedContracts: [{ address: log.args.indexAddress, kind: ContractKind.INDEX }] };
+  async handle(context) {
+    const { db, chainId, client, block, log } = context;
+    const { indexAddress, asset0, asset1, asset0Weight, asset1Weight, feePercentage, assetManager } = log.args;
+    await insertIndexContract(db, chainId, indexAddress, block.number);
+    const added = { addedContracts: [{ address: indexAddress, kind: ContractKind.INDEX }] };
+    if ((await db.index.count({ where: { chainId, address: indexAddress } })) > 0) return added;
+
+    // Our own contract: a failing read is not secondary, the block fails and is retried.
+    const [name, symbol] = await Promise.all([
+      readContractAt(client, { address: indexAddress, abi: erc20Abi, functionName: "name", blockNumber: block.number }),
+      readContractAt(client, { address: indexAddress, abi: erc20Abi, functionName: "symbol", blockNumber: block.number }),
+    ]);
+    await insertIndex(db, {
+      chainId,
+      address: indexAddress,
+      name,
+      symbol,
+      asset0,
+      asset1,
+      feePercentage,
+      assetManager,
+      weight0: Number(asset0Weight),
+      weight1: Number(asset1Weight),
+      createdBlock: block.number,
+      createdTxHash: log.txHash,
+      createdAt: block.timestamp,
+    });
+    await ensureToken(context, asset0);
+    await ensureToken(context, asset1);
+    return added;
   },
 };

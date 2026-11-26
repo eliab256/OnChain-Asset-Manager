@@ -94,7 +94,8 @@ src/
   handlers/         un file per contratto, una funzione per evento
     types.ts          Handler, HandlerMap, HandlerContext, AddedContract (la pipeline li riesporta)
     index.ts          handlers: la HandlerMap dell'indexer
-    indexManager.ts   indexCreated (minimo: riga Contract dell'Index)
+    indexManager.ts   indexCreated: Contract, Index (name e symbol letti al blocco), Token degli asset
+    indexContract.ts  sharesMinted, transfer: il flusso di acquisto (Trade, ShareTransfer, Position, Index)
   repositories/     l'unico layer che usa Prisma: non conosce la chain
     db.ts             tipo Db: client Prisma o client della transazione
     json.ts           toJsonArgs: args decodificati → JSON (bigint in stringa)
@@ -103,6 +104,10 @@ src/
     blocks.ts         insertBlock, getStoredBlock
     contracts.ts      insertFixedContracts, insertIndexContract, loadContractKinds
     rawEvents.ts      insertRawEvents
+    indexes.ts        insertIndex, applyIndexDelta (incrementi di supply, riserve, fee, holder)
+    tokens.ts         hasToken, insertToken
+    events.ts         insertTrade, insertShareTransfer: dicono se la riga è nuova
+    positions.ts      applyPositionDelta: restituisce il saldo prima e dopo
   pipeline.ts       processRange(from, to) e processBlock
   runner.ts         bootstrap, backfill, giri di catch-up (catchUpRound, createCatchUp)
   live.ts           segnali del live: WebSocket (wsBlockWatch) e timer di guardia (startLive)
@@ -238,13 +243,22 @@ Primi handler (punto 2 della Fase 4):
 
 Il resto della mappa evento → tabella è in `db.md` e si aggiunge un handler alla volta.
 
+Scelte del flusso di acquisto (passo 6, 2026-11-26):
+
+- **Chi muove le shares.** In un mint l'Index emette prima `Transfer(0, user)` e poi `SharesMinted`, nella stessa tx. `Position.balance`, `totalSupply` e `holderCount` li muove solo `Transfer`, che vede anche i trasferimenti fra utenti e i burn; `SharesMinted` scrive `Trade` e somma a `Position` quello che l'utente ha pagato (`sharesMinted`, `usdcIn`, `feesPaid`) e a `Index` `accruedFees` e riserve. Così nessuna quantità ha due handler che la toccano.
+- **`holderCount`.** `applyPositionDelta` restituisce il saldo prima e dopo; +1 quando passa da zero a positivo, -1 quando torna a zero. Un trasferimento di valore zero lascia solo la riga di `ShareTransfer`. Un trasferimento a se stessi toglie e rimette lo stesso valore, e `holderCount` non cambia.
+- **Saldo negativo.** Vuol dire un evento perso (o un indexer partito dopo la creazione dell'Index): riga in `IndexerError` e il blocco prosegue, con il saldo negativo visibile. Fermare il processo bloccherebbe tutto il protocollo per un dato che il replay da zero (§8) corregge.
+- **Letture di `IndexCreated`.** `name()` e `symbol()` dell'Index si leggono al blocco dell'evento e, se falliscono, fanno fallire il blocco: è un contratto nostro, e una riga `Index` senza nome non deve esistere. I metadati dei due asset sono una multicall facoltativa: se un token non risponde, riga in `IndexerError`, nessuna riga `Token` e il blocco prosegue. Un asset già in `Token` non si rilegge.
+- **Riserve.** In questo passo sono la somma degli asset dei mint, quindi coincidono con la chain solo quando arrivano il seed (`IndexInitialized`, passo 9), i redeem (passo 9) e i rebalance (passo 11). Il test del passo 6 lo controlla così: riserve nel DB più importi del seed uguali a `getAssetsReserves()`.
+- **Test della pipeline con la chain finta.** L'`IndexCreated` vero legge via RPC, che la `FakeChain` non serve: `test/discovery.integration.test.ts` usa un `IndexCreated` di prova che fa solo la registrazione in `Contract` (l'handler minimo del passo 4), perché quei test provano la scoperta della pipeline. Gli handler veri si provano su anvil (`test/buyFlow.anvil.integration.test.ts`).
+
 ## 6. Reorg
 
 Le regole sono in `db.md`, sezione "Reorg". Nel ciclo il punto di ingresso è il controllo del `parentHash` in `processBlock`: se non coincide si risale all'ultimo blocco comune, si applicano quelle regole e si riparte da lì. Finché il punto 5 della Fase 4 non è scritto, un `parentHash` diverso (o un blocco già salvato con un altro hash) scrive una riga in `IndexerError` (fuori dalla transazione del blocco, §4) e ferma il processo con `ParentHashMismatchError` (o `StoredBlockMismatchError`). Su anvil un reorg si provoca con `anvil_reorg` o con `evm_snapshot` / `evm_revert`.
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-4 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-6 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto).
 
 ## 8. Verifica a mano
 

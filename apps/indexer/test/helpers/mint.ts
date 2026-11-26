@@ -23,8 +23,12 @@ import { ANVIL_CHAIN_ID } from "./anvil.js";
 // Anvil dev key 0, the deployer: owner of nothing in the protocol, it only signs the calls to the mocks.
 // Public test value, not a secret.
 const DEPLOYER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
-/** The buyer of the tests: a key derived from a label, so it holds nothing from the deploy. */
-const BUYER_KEY = keccak256(stringToHex("oam-indexer-live-test:buyer"));
+/** The buyers of the tests: keys derived from a label, so they hold nothing from the deploy. */
+const BUYER_KEYS = {
+  buyer: keccak256(stringToHex("oam-indexer-live-test:buyer")),
+  other: keccak256(stringToHex("oam-indexer-live-test:other")),
+} as const;
+export type Buyer = keyof typeof BUYER_KEYS;
 /** Slippage tolerance of the buy, in the Router's scale (the SDK tests use the same value). */
 const TOLERANCE = 30_000n;
 const RATE_PRECISION = 10n ** 18n;
@@ -38,8 +42,12 @@ export type Minter = {
   testClient: ReturnType<typeof createTestClient>;
   /** The Index that receives the mints: the first initialized one of the IndexManager. */
   index: Address;
-  /** Funds the buyer with `usdcAmount`, approves the Index and buys: 3 transactions, 3 blocks. Returns the buy's receipt. */
-  mint: (usdcAmount: bigint) => Promise<TransactionReceipt>;
+  /** Address of a buyer. */
+  addressOf: (who: Buyer) => Address;
+  /** Funds `who` (default "buyer") with `usdcAmount`, approves the Index and buys: 3 transactions, 3 blocks. Returns the buy's receipt. */
+  mint: (usdcAmount: bigint, who?: Buyer) => Promise<TransactionReceipt>;
+  /** ERC20 transfer of `shares` (18 decimals) of the Index from `from` to `to`: 1 transaction, 1 block. */
+  transferShares: (from: Buyer, to: Address, shares: bigint) => Promise<TransactionReceipt>;
 };
 
 /**
@@ -52,7 +60,10 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
   const publicClient = createPublicClient({ chain: anvil, transport, cacheTime: 0 });
   const testClient = createTestClient({ chain: anvil, mode: "anvil", transport });
   const deployer = createWalletClient({ chain: anvil, transport, account: privateKeyToAccount(DEPLOYER_KEY) });
-  const buyer = createWalletClient({ chain: anvil, transport, account: privateKeyToAccount(BUYER_KEY) });
+  const buyers = {
+    buyer: createWalletClient({ chain: anvil, transport, account: privateKeyToAccount(BUYER_KEYS.buyer) }),
+    other: createWalletClient({ chain: anvil, transport, account: privateKeyToAccount(BUYER_KEYS.other) }),
+  };
   const { indexManager, router, priceFeedManager, usdc } = protocolAddresses[ANVIL_CHAIN_ID];
 
   async function send(wallet: typeof deployer, call: MethodParameters): Promise<TransactionReceipt> {
@@ -74,7 +85,7 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     publicClient.readContract(reads[1]),
     publicClient.readContract({ address: indexManager, abi: indexManagerAbi, functionName: "getUniswapUniversalRouter" }),
   ]);
-  await testClient.setBalance({ address: buyer.account.address, value: 10n ** 20n });
+  for (const wallet of Object.values(buyers)) await testClient.setBalance({ address: wallet.account.address, value: 10n ** 20n });
 
   // Feeds: the same answer with a fresh timestamp.
   const tokens = [usdc, asset0, asset1];
@@ -107,11 +118,17 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     if (balance < liquidity) await mintMock(tokenIn.token, universalRouter, liquidity - balance);
   }
 
-  async function mint(usdcAmount: bigint): Promise<TransactionReceipt> {
+  async function mint(usdcAmount: bigint, who: Buyer = "buyer"): Promise<TransactionReceipt> {
+    const buyer = buyers[who];
     await mintMock(usdc, buyer.account.address, usdcAmount);
     await send(buyer, Erc20Manager.approveCallParameters({ token: usdc, spender: index, amount: usdcAmount }));
     return send(buyer, RouterManager.buyCallParameters({ router, index, usdcAmount, tolerance: TOLERANCE }));
   }
 
-  return { publicClient, testClient, index, mint };
+  function transferShares(from: Buyer, to: Address, shares: bigint): Promise<TransactionReceipt> {
+    const calldata = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to, shares] });
+    return send(buyers[from], { to: index, calldata, value: 0n });
+  }
+
+  return { publicClient, testClient, index, addressOf: (who) => buyers[who].account.address, mint, transferShares };
 }
