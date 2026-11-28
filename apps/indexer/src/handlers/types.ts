@@ -23,6 +23,12 @@ export type HandlerContext<E extends EventName> = {
   log: LogOf<E>;
   /** Every log of the same transaction, in logIndex order, this one included. */
   txLogs: readonly ChainLog[];
+  /**
+   * True when the block is written for the first time, false when it is processed again (its Block row was already
+   * there). A block is all or nothing, so this holds for every log of it: a handler whose event has no row of its own
+   * to skip (Approval) writes only when it is true.
+   */
+  blockIsNew: boolean;
 };
 
 export type HandlerResult = { addedContracts?: readonly AddedContract[] } | undefined;

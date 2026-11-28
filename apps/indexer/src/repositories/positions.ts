@@ -8,9 +8,13 @@ export type PositionDelta = {
   /** Shares, 18 decimals. */
   balance?: bigint;
   sharesMinted?: bigint;
+  sharesBurned?: bigint;
   /** USDC 6 decimals. */
   usdcIn?: bigint;
+  usdcOut?: bigint;
   feesPaid?: bigint;
+  /** USD 18 decimals, only from the seed. */
+  seedUsdValue?: bigint;
 };
 
 /** The balance of a position around a delta: what holderCount needs to see a holder appear or leave. */
@@ -35,16 +39,22 @@ export async function applyPositionDelta(
   const update: Prisma.PositionUpdateInput = { updatedBlock: blockNumber };
   if (delta.balance) update.balance = { increment: delta.balance.toString() };
   if (delta.sharesMinted) update.sharesMinted = { increment: delta.sharesMinted.toString() };
+  if (delta.sharesBurned) update.sharesBurned = { increment: delta.sharesBurned.toString() };
   if (delta.usdcIn) update.usdcIn = { increment: delta.usdcIn.toString() };
+  if (delta.usdcOut) update.usdcOut = { increment: delta.usdcOut.toString() };
   if (delta.feesPaid) update.feesPaid = { increment: delta.feesPaid.toString() };
+  if (delta.seedUsdValue) update.seedUsdValue = { increment: delta.seedUsdValue.toString() };
   const row = await db.position.upsert({
     where: { chainId_indexAddress_user: key },
     create: {
       ...key,
       balance: value(delta.balance),
       sharesMinted: value(delta.sharesMinted),
+      sharesBurned: value(delta.sharesBurned),
       usdcIn: value(delta.usdcIn),
+      usdcOut: value(delta.usdcOut),
       feesPaid: value(delta.feesPaid),
+      seedUsdValue: value(delta.seedUsdValue),
       updatedBlock: blockNumber,
     },
     update,

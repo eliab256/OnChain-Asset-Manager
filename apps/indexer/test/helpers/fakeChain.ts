@@ -112,6 +112,28 @@ export function transferLog(address: Address, at: LogPosition, from: Address, to
   };
 }
 
+/**
+ * A log of any event of the Index ABI, with its arguments by name (indexed ones in the topics, the others in data).
+ * For IndexInitialized, SharesBurned and the like, whose handlers make no RPC read.
+ */
+export function indexEventLog(address: Address, at: LogPosition, eventName: string, args: Record<string, unknown>): Log {
+  const event = indexAbi.find((item) => item.type === "event" && item.name === eventName);
+  if (event === undefined || event.type !== "event") throw new Error(`${eventName} missing from indexAbi`);
+  const nonIndexed = event.inputs.filter((input) => !input.indexed);
+  const indexedArgs = Object.fromEntries(event.inputs.filter((input) => input.indexed).map((input) => [input.name, args[input.name]]));
+  return {
+    address,
+    topics: encodeEventTopics({ abi: [event], eventName: event.name, args: indexedArgs }) as [Hex, ...Hex[]],
+    data: encodeAbiParameters(nonIndexed, nonIndexed.map((input) => args[input.name])),
+    blockNumber: at.blockNumber,
+    blockHash: at.blockHash,
+    transactionHash: at.txHash,
+    transactionIndex: 0,
+    logIndex: at.logIndex,
+    removed: false,
+  };
+}
+
 export type IndexCreatedArgs = {
   indexAddress: Address;
   asset0: Address;

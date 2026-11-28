@@ -5,11 +5,12 @@
 //
 // The rules mirror the handlers exactly (indexer.md §5, "Scelte del flusso di acquisto"), so that recomputing
 // gives what a replay from an empty database gives:
-// - a Position exists when the user has a Trade MINT or a non-zero ShareTransfer as `from` or `to`;
-// - its updatedBlock is the last block of those rows, the Index's the last block of its Trade MINT and non-zero
+// - a Position exists when the user has a Trade (SEED, MINT or REDEEM) or a non-zero ShareTransfer as `from` or `to`;
+// - its updatedBlock is the last block of those rows, the Index's the last block of its Trade and non-zero
 //   ShareTransfer rows (createdBlock when there are none);
-// - holderCount is the number of positions with a positive balance.
-// Steps 9 and 11 of the roadmap (seed, redeem, rebalance, fees, weights) extend these functions with their tables.
+// - holderCount is the number of positions with a positive balance;
+// - reserves are seed + mints − redeems, accruedFees the fees of mints and redeems; initialized follows the Trade SEED.
+// Later steps of the roadmap (rebalance, fees, weights) extend these functions with their tables.
 import { TradeKind } from "@oam/db";
 import { zeroAddress } from "viem";
 import type { Db } from "./db.js";
@@ -40,8 +41,8 @@ export async function usersOfIndex(db: Db, chainId: number, indexAddress: string
 }
 
 /**
- * Rebuilds the positions of `users` in an Index from Trade and ShareTransfer: balance, sharesMinted, usdcIn,
- * feesPaid and updatedBlock as absolute values. A user left with no row that the handlers would turn into a
+ * Rebuilds the positions of `users` in an Index from Trade and ShareTransfer: balance, sharesMinted, sharesBurned,
+ * usdcIn, usdcOut, feesPaid, seedUsdValue and updatedBlock as absolute values. A user left with no row that the handlers would turn into a
  * position loses the Position row, as a replay would never have created it.
  * @param users Lowercase addresses; the zero address is ignored.
  */
@@ -50,11 +51,11 @@ export async function recomputePositions(db: Db, chainId: number, indexAddress: 
   const list = [...new Set(users.map((u) => u.toLowerCase()))].filter((u) => u !== zeroAddress);
   if (list.length === 0) return;
 
-  const [mints, received, sent] = await Promise.all([
+  const [trades, received, sent] = await Promise.all([
     db.trade.groupBy({
-      by: ["user"],
-      where: { chainId, indexAddress: index, kind: TradeKind.MINT, user: { in: list } },
-      _sum: { shares: true, usdcAmount: true, feeAmount: true },
+      by: ["user", "kind"],
+      where: { chainId, indexAddress: index, user: { in: list } },
+      _sum: { shares: true, usdcAmount: true, feeAmount: true, asset0UsdValue: true, asset1UsdValue: true },
       _max: { blockNumber: true },
     }),
     db.shareTransfer.groupBy({
@@ -70,16 +71,24 @@ export async function recomputePositions(db: Db, chainId: number, indexAddress: 
       _max: { blockNumber: true },
     }),
   ]);
-  const mintOf = new Map(mints.map((row) => [row.user, row]));
+  const tradeOf = (user: string, kind: TradeKind) => trades.find((row) => row.user === user && row.kind === kind);
   const inOf = new Map(received.map((row) => [row.to, row]));
   const outOf = new Map(sent.map((row) => [row.from, row]));
 
   for (const user of list) {
     const key = { chainId, indexAddress: index, user };
-    const mint = mintOf.get(user);
+    const seed = tradeOf(user, TradeKind.SEED);
+    const mint = tradeOf(user, TradeKind.MINT);
+    const redeem = tradeOf(user, TradeKind.REDEEM);
     const incoming = inOf.get(user);
     const outgoing = outOf.get(user);
-    const updatedBlock = maxOf(mint?._max.blockNumber, incoming?._max.blockNumber, outgoing?._max.blockNumber);
+    const updatedBlock = maxOf(
+      seed?._max.blockNumber,
+      mint?._max.blockNumber,
+      redeem?._max.blockNumber,
+      incoming?._max.blockNumber,
+      outgoing?._max.blockNumber,
+    );
     if (updatedBlock === null) {
       await db.position.deleteMany({ where: key });
       continue;
@@ -87,8 +96,11 @@ export async function recomputePositions(db: Db, chainId: number, indexAddress: 
     const values = {
       balance: (toBig(incoming?._sum.value ?? null) - toBig(outgoing?._sum.value ?? null)).toString(),
       sharesMinted: toBig(mint?._sum.shares ?? null).toString(),
+      sharesBurned: toBig(redeem?._sum.shares ?? null).toString(),
       usdcIn: toBig(mint?._sum.usdcAmount ?? null).toString(),
-      feesPaid: toBig(mint?._sum.feeAmount ?? null).toString(),
+      usdcOut: toBig(redeem?._sum.usdcAmount ?? null).toString(),
+      feesPaid: (toBig(mint?._sum.feeAmount ?? null) + toBig(redeem?._sum.feeAmount ?? null)).toString(),
+      seedUsdValue: (toBig(seed?._sum.asset0UsdValue ?? null) + toBig(seed?._sum.asset1UsdValue ?? null)).toString(),
       updatedBlock,
     };
     await db.position.upsert({ where: { chainId_indexAddress_user: key }, create: { ...key, ...values }, update: values });
@@ -97,8 +109,9 @@ export async function recomputePositions(db: Db, chainId: number, indexAddress: 
 
 /**
  * Rebuilds the amounts of an Index from Trade, ShareTransfer and Position: totalSupply, reserves, accruedFees,
- * holderCount and updatedBlock. Call it after recomputePositions, since holderCount counts the positions.
- * Name, assets, weights and the initialization fields are left as they are (no event of today's handlers changes them).
+ * holderCount, updatedBlock and the initialization (initialized, initializedBlock, initializedAt from the Trade SEED;
+ * without it initializer goes back to null too). Call it after recomputePositions, since holderCount counts the positions.
+ * Name, assets and weights are left as they are (no event of today's handlers changes them).
  * @returns false if the Index does not exist (deleted by the rollback, nothing to do).
  */
 export async function recomputeIndex(db: Db, chainId: number, indexAddress: string): Promise<boolean> {
@@ -107,12 +120,13 @@ export async function recomputeIndex(db: Db, chainId: number, indexAddress: stri
   if (row === null) return false;
   const where = { chainId, indexAddress: address };
 
-  const [mints, minted, burned, lastTransfer, holderCount] = await Promise.all([
-    db.trade.aggregate({
-      where: { ...where, kind: TradeKind.MINT },
-      _sum: { asset0Amount: true, asset1Amount: true, feeAmount: true },
-      _max: { blockNumber: true },
-    }),
+  const sumOf = (kind: TradeKind) =>
+    db.trade.aggregate({ where: { ...where, kind }, _sum: { asset0Amount: true, asset1Amount: true, feeAmount: true }, _max: { blockNumber: true } });
+  const [seed, mints, redeems, seedRow, minted, burned, lastTransfer, holderCount] = await Promise.all([
+    sumOf(TradeKind.SEED),
+    sumOf(TradeKind.MINT),
+    sumOf(TradeKind.REDEEM),
+    db.trade.findFirst({ where: { ...where, kind: TradeKind.SEED }, orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }], select: { blockNumber: true, timestamp: true } }),
     db.shareTransfer.aggregate({ where: { ...where, from: zeroAddress }, _sum: { value: true } }),
     db.shareTransfer.aggregate({ where: { ...where, to: zeroAddress }, _sum: { value: true } }),
     db.shareTransfer.aggregate({ where: { ...where, value: { gt: 0 } }, _max: { blockNumber: true } }),
@@ -123,11 +137,16 @@ export async function recomputeIndex(db: Db, chainId: number, indexAddress: stri
     where: { chainId_address: { chainId, address } },
     data: {
       totalSupply: (toBig(minted._sum.value) - toBig(burned._sum.value)).toString(),
-      reserve0: toBig(mints._sum.asset0Amount).toString(),
-      reserve1: toBig(mints._sum.asset1Amount).toString(),
-      accruedFees: toBig(mints._sum.feeAmount).toString(),
+      reserve0: (toBig(seed._sum.asset0Amount) + toBig(mints._sum.asset0Amount) - toBig(redeems._sum.asset0Amount)).toString(),
+      reserve1: (toBig(seed._sum.asset1Amount) + toBig(mints._sum.asset1Amount) - toBig(redeems._sum.asset1Amount)).toString(),
+      accruedFees: (toBig(mints._sum.feeAmount) + toBig(redeems._sum.feeAmount)).toString(),
       holderCount,
-      updatedBlock: maxOf(row.createdBlock, mints._max.blockNumber, lastTransfer._max.blockNumber) ?? row.createdBlock,
+      updatedBlock:
+        maxOf(row.createdBlock, seed._max.blockNumber, mints._max.blockNumber, redeems._max.blockNumber, lastTransfer._max.blockNumber) ??
+        row.createdBlock,
+      ...(seedRow === null
+        ? { initialized: false, initializedBlock: null, initializedAt: null, initializer: null }
+        : { initialized: true, initializedBlock: seedRow.blockNumber, initializedAt: seedRow.timestamp }),
     },
   });
   return true;

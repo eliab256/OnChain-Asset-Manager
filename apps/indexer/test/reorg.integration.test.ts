@@ -5,7 +5,7 @@
 import { ContractKind, type PrismaClient } from "@oam/db";
 import type { Address, Hex, Log } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
-import { transfer } from "../src/handlers/indexContract.js";
+import { indexInitialized, sharesBurned, transfer } from "../src/handlers/indexContract.js";
 import { processRange, type HandlerMap, type RangeDeps } from "../src/pipeline.js";
 import { NoCommonAncestorError, ReorgTooDeepError } from "../src/reorg.js";
 import { insertIndexContract } from "../src/repositories/contracts.js";
@@ -15,7 +15,7 @@ import { hasToken, insertToken } from "../src/repositories/tokens.js";
 import { backfill, catchUpRound } from "../src/runner.js";
 import { resetDatabase, useTestDatabase } from "./helpers/db.js";
 import { dumpChainState } from "./helpers/dump.js";
-import { FakeChain, hash, indexCreatedLog, transferLog, type LogFilter } from "./helpers/fakeChain.js";
+import { FakeChain, hash, indexCreatedLog, indexEventLog, transferLog, type LogFilter } from "./helpers/fakeChain.js";
 
 const CHAIN = 31337;
 const MANAGER: Address = "0x00000000000000000000000000000000000000e1";
@@ -59,10 +59,14 @@ const handlers: HandlerMap = {
     },
   },
   Transfer: transfer,
+  // The real ones: they make no RPC read.
+  IndexInitialized: indexInitialized,
+  SharesBurned: sharesBurned,
 };
 
 type Event =
   | { block: bigint; tx: string; logIndex?: number; created: Address }
+  | { block: bigint; tx: string; logIndex?: number; event: "IndexInitialized" | "SharesBurned"; args: Record<string, unknown> }
   | { block: bigint; tx: string; logIndex?: number; index?: Address; from: Address; to: Address; value: bigint };
 
 /**
@@ -86,6 +90,7 @@ function rewrite(fake: FakeChain, from: bigint, to: bigint, tag: string, events:
       const [asset0, asset1] = ASSETS[event.created] ?? [ZERO, ZERO];
       return indexCreatedLog(MANAGER, at(event), { indexAddress: event.created, asset0, asset1, asset0Weight: 500_000n, asset1Weight: 500_000n, feePercentage: 10_000n, assetManager: ALICE });
     }
+    if ("event" in event) return indexEventLog(INDEX, at(event), event.event, event.args);
     return transferLog(event.index ?? INDEX, at(event), event.from, event.to, event.value);
   });
   fake.logs = [...fake.logs.filter((log) => (log.blockNumber ?? 0n) < from), ...logs];
@@ -383,6 +388,99 @@ describe("reorg", () => {
       expect(result.reorgs).toHaveLength(1);
       const after = await dumpChainState(db(), CHAIN);
       expect(await replay(fake, 6n)).toEqual(after);
+    });
+  });
+
+  describe("seed and redeem (roadmap step 9)", () => {
+    /** The seed of INDEX in block 2: 100 shares to ALICE for 7 + 9 units of the assets, worth 60 + 40 USD. */
+    const seed: Event[] = [
+      { block: 2n, tx: "s2", logIndex: 0, from: ZERO, to: ALICE, value: 100n },
+      {
+        block: 2n,
+        tx: "s2",
+        logIndex: 1,
+        event: "IndexInitialized",
+        args: { depositor: ALICE, asset0Amount: 7n, asset1Amount: 9n, asset0UsdValue: 60n, asset1UsdValue: 40n, sharesMinted: 100n },
+      },
+    ];
+    const indexRow = () => db().index.findUniqueOrThrow({ where: { chainId_address: { chainId: CHAIN, address: INDEX } } });
+
+    it("a cancelled IndexInitialized takes the Index back to not initialized, initializer included", async () => {
+      const fake = new FakeChain();
+      rewrite(fake, 1n, 3n, "a", [{ block: 1n, tx: "a1", created: INDEX }, ...seed]);
+      await registerManager();
+      await processRange(deps(fake), 1n, 3n);
+      // The initializer comes from step 10: set by hand, it must go back to null with the seed.
+      await db().index.update({ where: { chainId_address: { chainId: CHAIN, address: INDEX } }, data: { initializer: ALICE } });
+      expect(await indexRow()).toMatchObject({ initialized: true, initializedBlock: 2n });
+
+      rewrite(fake, 2n, 4n, "b", []);
+      const result = await processRange(deps(fake), 4n, 4n);
+      expect(result.reorgs.map((r) => r.common.number)).toEqual([1n]);
+      const row = await indexRow();
+      expect({
+        initialized: row.initialized,
+        initializedBlock: row.initializedBlock,
+        initializedAt: row.initializedAt,
+        initializer: row.initializer,
+        reserve0: big(row.reserve0),
+        reserve1: big(row.reserve1),
+        totalSupply: big(row.totalSupply),
+        holderCount: row.holderCount,
+      }).toEqual({ initialized: false, initializedBlock: null, initializedAt: null, initializer: null, reserve0: 0n, reserve1: 0n, totalSupply: 0n, holderCount: 0 });
+      expect(await db().trade.count({ where: { chainId: CHAIN } })).toBe(0);
+      expect(await balances()).toEqual({});
+
+      const after = await dumpChainState(db(), CHAIN);
+      expect(await replay(fake, 4n)).toEqual(after);
+    });
+
+    it("a cancelled SharesBurned gives back its reserves, fees and redeem totals, and the surviving one stays counted", async () => {
+      /** A redeem of ALICE: Transfer(ALICE, 0) and SharesBurned in the same tx. */
+      const redeem = (block: bigint, tx: string, shares: bigint, asset0: bigint, asset1: bigint, usdc: bigint, fee: bigint): Event[] => [
+        { block, tx, logIndex: 0, from: ALICE, to: ZERO, value: shares },
+        {
+          block,
+          tx,
+          logIndex: 1,
+          event: "SharesBurned",
+          args: { user: ALICE, sharesBurned: shares, asset0Amount: asset0, asset1Amount: asset1, usdcAmountOut: usdc, feeAmount: fee },
+        },
+      ];
+      const fake = new FakeChain();
+      // Block 3 survives the reorg, block 4 does not.
+      rewrite(fake, 1n, 4n, "a", [
+        { block: 1n, tx: "a1", created: INDEX },
+        ...seed,
+        ...redeem(3n, "r3", 30n, 2n, 3n, 29_000n, 100n),
+        ...redeem(4n, "r4", 10n, 1n, 1n, 9_000n, 50n),
+      ]);
+      await registerManager();
+      await processRange(deps(fake), 1n, 4n);
+      expect(big((await indexRow()).accruedFees)).toBe(150n);
+
+      rewrite(fake, 4n, 5n, "b", []);
+      const result = await processRange(deps(fake), 5n, 5n);
+      expect(result.reorgs.map((r) => r.common.number)).toEqual([3n]);
+      const row = await indexRow();
+      expect({ reserve0: big(row.reserve0), reserve1: big(row.reserve1), accruedFees: big(row.accruedFees), totalSupply: big(row.totalSupply), updatedBlock: row.updatedBlock }).toEqual({
+        reserve0: 5n,
+        reserve1: 6n,
+        accruedFees: 100n,
+        totalSupply: 70n,
+        updatedBlock: 3n,
+      });
+      const position = await db().position.findUniqueOrThrow({ where: { chainId_indexAddress_user: { chainId: CHAIN, indexAddress: INDEX, user: ALICE } } });
+      expect({ balance: big(position.balance), sharesBurned: big(position.sharesBurned), usdcOut: big(position.usdcOut), feesPaid: big(position.feesPaid), seedUsdValue: big(position.seedUsdValue) }).toEqual({
+        balance: 70n,
+        sharesBurned: 30n,
+        usdcOut: 29_000n,
+        feesPaid: 100n,
+        seedUsdValue: 100n,
+      });
+
+      const after = await dumpChainState(db(), CHAIN);
+      expect(await replay(fake, 5n)).toEqual(after);
     });
   });
 

@@ -4,7 +4,7 @@
 // a rebalance, a fee collection...). Needs anvil with the deployment of deployments/31337.json (make dev, or
 // anvil --load-state .anvil/31337.json); the transactions are reverted at the end.
 import { protocolAddresses } from "@oam/abi";
-import { createTestClient, erc20Abi, http, type Address, type Hex, type PublicClient } from "viem";
+import { createTestClient, erc20Abi, http, maxUint256, type Address, type Hex, type PublicClient } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handlers } from "../src/handlers/index.js";
 import { processRange, type RangeDeps } from "../src/pipeline.js";
@@ -48,6 +48,11 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
     await minter.transferShares("buyer", other, (await balanceOf(buyer)) / 3n);
     await minter.transferShares("other", THIRD, await balanceOf(other));
     await minter.mint(USDC(150n), "other");
+    // Step 9: a redeem, a finite and an unlimited approve, a transferFrom that lowers the allowance without an Approval.
+    await minter.redeem((await balanceOf(buyer)) / 5n, "buyer");
+    await minter.approveShares("buyer", other, (await balanceOf(buyer)) / 2n);
+    await minter.approveShares("buyer", THIRD, maxUint256);
+    await minter.transferSharesFrom("other", buyer, THIRD, (await balanceOf(buyer)) / 10n);
 
     await resetDatabase(db());
     await backfill(deps(), fixed);
@@ -66,7 +71,7 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
 
   it("a backfill from an empty database gives the same dump as the first one", async () => {
     // The comparison means something only if the tables of the done steps have rows.
-    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Checkpoint"]) {
+    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Checkpoint"]) {
       expect(reference[model]?.length, model).toBeGreaterThan(0);
     }
     expect(await replay()).toEqual(reference);

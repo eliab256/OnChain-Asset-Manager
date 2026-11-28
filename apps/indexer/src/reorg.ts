@@ -3,10 +3,12 @@
 // or a stored hash that does not match (ParentHashMismatchError, StoredBlockMismatchError).
 // Every RPC read happens in the walk, before the transaction opens (indexer.md §4, "RPC e transazione").
 import type { PrismaClient } from "@oam/db";
-import type { PublicClient } from "viem";
+import { erc20Abi, type Address, type PublicClient } from "viem";
 import { fetchBlockHeader } from "./chain/blocks.js";
+import { readContractAt } from "./chain/reads.js";
 import { isTransientRpcError } from "./chain/errors.js";
 import { errorFields, logger } from "./logger.js";
+import { allowanceId, allowancesUpdatedAfter } from "./repositories/allowances.js";
 import { getLowestStoredBlock, getStoredBlock, type StoredBlock } from "./repositories/blocks.js";
 import { recordIndexerError } from "./repositories/errors.js";
 import { rollbackAfter, type RollbackSummary } from "./repositories/rollback.js";
@@ -128,6 +130,27 @@ export async function findCommonAncestor(deps: ReorgDeps, detectedAt: bigint): P
   return lowest;
 }
 
+/**
+ * The allowances a rollback to `common` rewrites (allowancesUpdatedAfter), read at `common` over RPC: before the
+ * rollback's transaction, which makes no RPC call. A transfer of the cancelled blocks may have lowered them, and only
+ * the chain knows the value before it.
+ */
+async function readAllowancesAtCommon(deps: ReorgDeps, common: bigint): Promise<Map<string, bigint>> {
+  const keys = await allowancesUpdatedAfter(deps.prisma, deps.chainId, common);
+  const values = new Map<string, bigint>();
+  for (const key of keys) {
+    const value = await readContractAt(deps.client, {
+      address: key.indexAddress as Address,
+      abi: erc20Abi,
+      functionName: "allowance",
+      args: [key.owner as Address, key.spender as Address],
+      blockNumber: common,
+    });
+    values.set(allowanceId(key), value);
+  }
+  return values;
+}
+
 export type ReorgResult = {
   /** The block whose check failed. */
   detectedAt: bigint;
@@ -166,7 +189,8 @@ export async function rollbackReorg(deps: ReorgDeps, detectedAt: bigint): Promis
     throw error;
   }
 
-  const summary = await prisma.$transaction((tx) => rollbackAfter(tx, chainId, common), {
+  const allowancesAtCommon = await readAllowancesAtCommon(deps, common.number);
+  const summary = await prisma.$transaction((tx) => rollbackAfter(tx, chainId, common, allowancesAtCommon), {
     timeout: ROLLBACK_TX_TIMEOUT_MS,
     maxWait: ROLLBACK_TX_MAX_WAIT_MS,
   });

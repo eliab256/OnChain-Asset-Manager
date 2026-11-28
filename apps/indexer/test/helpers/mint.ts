@@ -48,6 +48,12 @@ export type Minter = {
   mint: (usdcAmount: bigint, who?: Buyer) => Promise<TransactionReceipt>;
   /** ERC20 transfer of `shares` (18 decimals) of the Index from `from` to `to`: 1 transaction, 1 block. */
   transferShares: (from: Buyer, to: Address, shares: bigint) => Promise<TransactionReceipt>;
+  /** Sells `shares` of `who` for USDC through the Router (Router.sellExactAmountOfSharesForUsdc): 1 transaction, 1 block. */
+  redeem: (shares: bigint, who?: Buyer) => Promise<TransactionReceipt>;
+  /** ERC20 approve of the Index's shares from `owner` to `spender`: 1 transaction, 1 block. */
+  approveShares: (owner: Buyer, spender: Address, shares: bigint) => Promise<TransactionReceipt>;
+  /** ERC20 transferFrom of the Index's shares sent by `spender`, from `owner` to `to`: 1 transaction, 1 block. */
+  transferSharesFrom: (spender: Buyer, owner: Address, to: Address, shares: bigint) => Promise<TransactionReceipt>;
 };
 
 /**
@@ -130,5 +136,29 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     return send(buyers[from], { to: index, calldata, value: 0n });
   }
 
-  return { publicClient, testClient, index, addressOf: (who) => buyers[who].account.address, mint, transferShares };
+  function redeem(shares: bigint, who: Buyer = "buyer"): Promise<TransactionReceipt> {
+    return send(buyers[who], RouterManager.sellCallParameters({ router, index, sharesAmount: shares, tolerance: TOLERANCE }));
+  }
+
+  function approveShares(owner: Buyer, spender: Address, shares: bigint): Promise<TransactionReceipt> {
+    const calldata = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender, shares] });
+    return send(buyers[owner], { to: index, calldata, value: 0n });
+  }
+
+  function transferSharesFrom(spender: Buyer, owner: Address, to: Address, shares: bigint): Promise<TransactionReceipt> {
+    const calldata = encodeFunctionData({ abi: erc20Abi, functionName: "transferFrom", args: [owner, to, shares] });
+    return send(buyers[spender], { to: index, calldata, value: 0n });
+  }
+
+  return {
+    publicClient,
+    testClient,
+    index,
+    addressOf: (who) => buyers[who].account.address,
+    mint,
+    transferShares,
+    redeem,
+    approveShares,
+    transferSharesFrom,
+  };
 }

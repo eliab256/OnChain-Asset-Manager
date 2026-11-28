@@ -1,11 +1,15 @@
-// Handlers of the events of an Index (indexer.md §5): the buy flow of step 6 of localHelpers/indexer-roadmap.md.
-// In a mint the Index emits Transfer(0, user) first and SharesMinted after it, in the same transaction: Transfer moves
-// the shares (Position.balance, totalSupply, holderCount), SharesMinted records the trade and what the user paid.
+// Handlers of the events of an Index (indexer.md §5): the buy flow of step 6 and the seed, redeem and allowances of
+// step 9 of localHelpers/indexer-roadmap.md. In a seed or a mint the Index emits Transfer(0, user) first and
+// IndexInitialized / SharesMinted after it; in a redeem Transfer(user, 0) and then SharesBurned, in the same
+// transaction. Transfer moves the shares (Position.balance, totalSupply, holderCount); the other event records the
+// trade, what the user paid or received, and the reserves.
 import { ContractKind, TradeKind } from "@oam/db";
-import { zeroAddress } from "viem";
+import { erc20Abi, zeroAddress, type Address } from "viem";
+import { readContractAt } from "../chain/reads.js";
+import { rereadableSpenders, setAllowance } from "../repositories/allowances.js";
 import { recordIndexerError } from "../repositories/errors.js";
 import { insertShareTransfer, insertTrade, type EventLocation } from "../repositories/events.js";
-import { applyIndexDelta } from "../repositories/indexes.js";
+import { applyIndexDelta, markIndexInitialized } from "../repositories/indexes.js";
 import { applyPositionDelta, type BalanceChange } from "../repositories/positions.js";
 import type { EventName, Handler, HandlerContext } from "./types.js";
 
@@ -25,8 +29,8 @@ export function holderCountChange({ before, after }: BalanceChange): number {
  * SharesMinted: a Trade MINT, the position's sharesMinted, usdcIn and feesPaid, and the Index's accruedFees and
  * reserves. The balance is not touched here: the Transfer(0, user) of the same mint does it.
  *
- * The reserves are increments from the mints only, so they match the chain only once the seed (IndexInitialized,
- * step 9), the redeems (step 9) and the rebalances (step 11) are handled too.
+ * The reserves are increments from seed, mints and redeems, so they match the chain only once the rebalances
+ * (roadmap step 10) are handled too.
  */
 export const sharesMinted: Handler<"SharesMinted"> = {
   kinds: [ContractKind.INDEX],
@@ -51,12 +55,106 @@ export const sharesMinted: Handler<"SharesMinted"> = {
 };
 
 /**
+ * IndexInitialized: a Trade SEED for the depositor (shares, amounts and their USD values, no USDC and no fee), the
+ * position's seedUsdValue, the Index's reserves and its initialized fields. The shares of the seed are moved by the
+ * Transfer(0, depositor) just before it, as for a mint; sharesMinted counts the mints only, next to usdcIn.
+ */
+export const indexInitialized: Handler<"IndexInitialized"> = {
+  kinds: [ContractKind.INDEX],
+  async handle(context) {
+    const { db, chainId, block, log } = context;
+    const { depositor, asset0Amount, asset1Amount, asset0UsdValue, asset1UsdValue, sharesMinted: shares } = log.args;
+    const inserted = await insertTrade(db, {
+      ...locationOf(context),
+      kind: TradeKind.SEED,
+      user: depositor,
+      shares,
+      asset0Amount,
+      asset1Amount,
+      usdcAmount: null,
+      feeAmount: null,
+      asset0UsdValue,
+      asset1UsdValue,
+    });
+    if (!inserted) return undefined;
+    await applyPositionDelta(db, chainId, log.address, depositor, { seedUsdValue: asset0UsdValue + asset1UsdValue }, block.number);
+    await applyIndexDelta(db, chainId, log.address, { reserve0: asset0Amount, reserve1: asset1Amount }, block.number);
+    await markIndexInitialized(db, chainId, log.address, block.number, block.timestamp);
+    return undefined;
+  },
+};
+
+/**
+ * SharesBurned: a Trade REDEEM (usdcAmount is the net USDC sent to the user), the position's sharesBurned, usdcOut and
+ * feesPaid, and the Index's accruedFees and reserves (the assets swapped out). The balance and the supply are moved by
+ * the Transfer(user, 0) just before it.
+ */
+export const sharesBurned: Handler<"SharesBurned"> = {
+  kinds: [ContractKind.INDEX],
+  async handle(context) {
+    const { db, chainId, block, log } = context;
+    const { user, sharesBurned: shares, asset0Amount, asset1Amount, usdcAmountOut, feeAmount } = log.args;
+    const inserted = await insertTrade(db, {
+      ...locationOf(context),
+      kind: TradeKind.REDEEM,
+      user,
+      shares,
+      asset0Amount,
+      asset1Amount,
+      usdcAmount: usdcAmountOut,
+      feeAmount,
+    });
+    if (!inserted) return undefined;
+    await applyPositionDelta(db, chainId, log.address, user, { sharesBurned: shares, usdcOut: usdcAmountOut, feesPaid: feeAmount }, block.number);
+    await applyIndexDelta(db, chainId, log.address, { accruedFees: feeAmount, reserve0: -asset0Amount, reserve1: -asset1Amount }, block.number);
+    return undefined;
+  },
+};
+
+/**
+ * Approval (approve and permit): the allowance of (owner, spender) takes the value of the event. It has no row of its
+ * own, so on a block processed again (blockIsNew false) it writes nothing: rewriting the value would undo the reread
+ * of a later Transfer of the same block.
+ */
+export const approval: Handler<"Approval"> = {
+  kinds: [ContractKind.INDEX],
+  async handle(context) {
+    const { db, chainId, block, log, blockIsNew } = context;
+    if (!blockIsNew) return undefined;
+    const { owner, spender, value } = log.args;
+    await setAllowance(db, { chainId, indexAddress: log.address, owner, spender, value, blockNumber: block.number, txHash: log.txHash });
+    return undefined;
+  },
+};
+
+/**
+ * After a Transfer from `owner`: reads again, at the block, every allowance of the owner but the unlimited ones
+ * (db.md, "`Allowance` e `transferFrom`"). In OZ v5 transferFrom lowers the allowance without an Approval, and the
+ * Transfer does not say who the spender was. The read gives the value at the end of the block.
+ */
+async function rereadAllowances(context: HandlerContext<"Transfer">, owner: string): Promise<void> {
+  const { db, chainId, client, block, log } = context;
+  const spenders = await rereadableSpenders(db, chainId, log.address, owner);
+  for (const spender of spenders) {
+    const value = await readContractAt(client, {
+      address: log.address,
+      abi: erc20Abi,
+      functionName: "allowance",
+      args: [owner as Address, spender as Address],
+      blockNumber: block.number,
+    });
+    await setAllowance(db, { chainId, indexAddress: log.address, owner, spender, value, blockNumber: block.number, txHash: log.txHash });
+  }
+}
+
+/**
  * Transfer of an Index's shares: a ShareTransfer row for every transfer (mint and burn included), the balances of
  * `from` and `to` (never of the zero address), totalSupply on mint and burn, holderCount when a balance goes from zero
  * to positive or back to zero. A zero-value transfer leaves only its ShareTransfer row.
  *
  * A balance that goes below zero means an event was missed (or the indexer started after the Index was created):
  * it writes an IndexerError row and the block goes on, so the gap is visible instead of stopping the protocol.
+ * Every Transfer with `from` ≠ 0, zero-value ones included, also reads again the allowances of `from` (rereadAllowances).
  */
 export const transfer: Handler<"Transfer"> = {
   kinds: [ContractKind.INDEX],
@@ -64,7 +162,9 @@ export const transfer: Handler<"Transfer"> = {
     const { db, chainId, block, log } = context;
     const { from, to, value } = log.args;
     const inserted = await insertShareTransfer(db, { ...locationOf(context), from, to, value });
-    if (!inserted || value === 0n) return undefined;
+    if (!inserted) return undefined;
+    if (from !== zeroAddress) await rereadAllowances(context, from);
+    if (value === 0n) return undefined;
 
     let supply = 0n;
     let holders = 0;

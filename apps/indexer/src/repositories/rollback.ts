@@ -2,9 +2,10 @@
 // the current-state tables are recomputed for what the deleted rows touched, and the checkpoint goes back to the
 // common block. The caller runs it inside one database transaction: stopped halfway, it would leave a checkpoint on
 // a deleted block or rows of cancelled blocks behind a checkpoint already moved back.
-// IndexerError is never deleted (point 6). Today the event tables are Trade and ShareTransfer; every later step of
-// the roadmap adds its own tables here.
+// IndexerError is never deleted (point 6). Today the event tables are Trade and ShareTransfer, and the current-state
+// tables Index, Position and Allowance; every later step of the roadmap adds its own tables here.
 import { zeroAddress } from "viem";
+import { recomputeAllowancesAfter } from "./allowances.js";
 import type { StoredBlock } from "./blocks.js";
 import { setCheckpoint } from "./checkpoint.js";
 import type { Db } from "./db.js";
@@ -24,6 +25,9 @@ export type RollbackSummary = {
   tokens: number;
   /** Index rows that survived and were recomputed. */
   recomputedIndexes: number;
+  /** Allowance rows updated after the common block: rewritten with the value at it, or deleted (no Approval left). */
+  allowancesRewritten: number;
+  allowancesDeleted: number;
 };
 
 /**
@@ -57,8 +61,15 @@ async function touchedAfter(db: Db, chainId: number, blockNumber: bigint): Promi
  * Deletes everything after `common` and recomputes what is left (db.md, "Reorg", points 2, 3 and 5).
  * Must run inside a transaction: it writes in many tables and must be all or nothing.
  * @param common The last block that the stored chain and the node agree on; it becomes the checkpoint.
+ * @param allowancesAtCommon allowance(owner, spender) at `common` for every row of allowancesUpdatedAfter, by allowanceId:
+ *   read over RPC before the transaction (no RPC call inside it, db.md "Reorg", point 1).
  */
-export async function rollbackAfter(db: Db, chainId: number, common: StoredBlock): Promise<RollbackSummary> {
+export async function rollbackAfter(
+  db: Db,
+  chainId: number,
+  common: StoredBlock,
+  allowancesAtCommon: ReadonlyMap<string, bigint> = new Map(),
+): Promise<RollbackSummary> {
   const after = { chainId, blockNumber: { gt: common.number } };
   const touched = await touchedAfter(db, chainId, common.number);
 
@@ -79,6 +90,8 @@ export async function rollbackAfter(db: Db, chainId: number, common: StoredBlock
   for (const [index, users] of touched) {
     if (await recomputeIndexState(db, chainId, index, [...users])) recomputedIndexes++;
   }
+  // After the cut of RawEvent and ShareTransfer: the last Approval and Transfer left are those up to the common block.
+  const allowances = await recomputeAllowancesAfter(db, chainId, common.number, allowancesAtCommon);
 
   await setCheckpoint(db, chainId, { blockNumber: common.number, blockHash: common.hash });
   return {
@@ -90,5 +103,7 @@ export async function rollbackAfter(db: Db, chainId: number, common: StoredBlock
     contracts: contracts.count,
     tokens: tokens.count,
     recomputedIndexes,
+    allowancesRewritten: allowances.rewritten,
+    allowancesDeleted: allowances.deleted,
   };
 }

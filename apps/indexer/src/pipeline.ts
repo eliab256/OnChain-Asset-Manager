@@ -265,7 +265,7 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
           continue;
         }
         const txLogs = blockLogs.filter((other) => other.txHash === log.txHash);
-        const outcome = await handler.handle({ db: tx, chainId, client: deps.client, block, log, txLogs });
+        const outcome = await handler.handle({ db: tx, chainId, client: deps.client, block, log, txLogs, blockIsNew: blockInserted });
         for (const added of outcome?.addedContracts ?? []) {
           addedContracts.push(added);
           kinds.set(added.address.toLowerCase(), added.kind);

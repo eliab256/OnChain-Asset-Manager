@@ -147,12 +147,10 @@ describe.skipIf(probe.client === undefined)(`buy flow against anvil${probe.reaso
     const row = await db().index.findUniqueOrThrow({ where: { chainId_address: { chainId: ANVIL_CHAIN_ID, address: index } } });
     const [, totalFees] = await client.readContract({ address: index, abi: indexAbi, functionName: "getFeesInfo" });
     expect(big(row.accruedFees)).toBe(totalFees);
-    // Reserves: the mints only, until IndexInitialized (step 9) and the rebalances (step 11) are handled. Seed + mints
-    // must give the chain's reserves (the snapshot has no rebalance).
-    const seed = await db().rawEvent.findFirstOrThrow({ where: { chainId: ANVIL_CHAIN_ID, address: index, eventName: "IndexInitialized" } });
-    const seedArgs = seed.args as { asset0Amount: string; asset1Amount: string };
+    // Reserves: seed (IndexInitialized, step 9) + mints give the chain's ones, as long as no rebalance is handled
+    // (step 10): the snapshot has none.
     const [reserve0, reserve1] = await client.readContract({ address: index, abi: indexAbi, functionName: "getAssetsReserves" });
-    expect({ reserve0: big(row.reserve0) + BigInt(seedArgs.asset0Amount), reserve1: big(row.reserve1) + BigInt(seedArgs.asset1Amount) }).toEqual({ reserve0, reserve1 });
+    expect({ reserve0: big(row.reserve0), reserve1: big(row.reserve1) }).toEqual({ reserve0, reserve1 });
   });
 
   it("processing the blocks of a mint and of a transfer again changes nothing", async () => {

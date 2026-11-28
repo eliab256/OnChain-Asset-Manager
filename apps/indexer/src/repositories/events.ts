@@ -1,4 +1,4 @@
-// Event tables of the buy flow: Trade and ShareTransfer (db.md, "Evento → tabella"). One row per log, unique on
+// Event tables of the share flows (seed, mint, redeem, transfer): Trade and ShareTransfer (db.md, "Evento → tabella"). One row per log, unique on
 // (chainId, txHash, logIndex). The insert says whether the row is new: the handler applies the increments to
 // Index and Position only then (indexer.md §5, "Incrementi solo su righe nuove").
 import type { TradeKind } from "@oam/db";
@@ -27,6 +27,9 @@ export type TradeInput = EventLocation & {
   usdcAmount: bigint | null;
   /** USDC 6 decimals, null for SEED. */
   feeAmount: bigint | null;
+  /** USD value of each asset of the seed, 18 decimals; only for SEED, omitted otherwise. */
+  asset0UsdValue?: bigint;
+  asset1UsdValue?: bigint;
 };
 
 const location = (input: EventLocation) => ({
@@ -54,6 +57,8 @@ export async function insertTrade(db: Db, input: TradeInput): Promise<boolean> {
         asset1Amount: input.asset1Amount.toString(),
         usdcAmount: input.usdcAmount?.toString() ?? null,
         feeAmount: input.feeAmount?.toString() ?? null,
+        asset0UsdValue: input.asset0UsdValue?.toString() ?? null,
+        asset1UsdValue: input.asset1UsdValue?.toString() ?? null,
       },
     ],
     skipDuplicates: true,

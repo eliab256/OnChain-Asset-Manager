@@ -81,3 +81,14 @@ export async function applyIndexDelta(db: Db, chainId: number, address: string, 
   if (delta.holderCount) data.holderCount = { increment: delta.holderCount };
   await db.index.update({ where: { chainId_address: { chainId, address: address.toLowerCase() } }, data });
 }
+
+/**
+ * Marks an Index as initialized at the block of its IndexInitialized. The initializer (the caller of the IndexManager)
+ * comes from the paired IndexActionTriggered (roadmap step 10) and is not set here.
+ */
+export async function markIndexInitialized(db: Db, chainId: number, address: string, blockNumber: bigint, timestamp: Date): Promise<void> {
+  await db.index.update({
+    where: { chainId_address: { chainId, address: address.toLowerCase() } },
+    data: { initialized: true, initializedBlock: blockNumber, initializedAt: timestamp },
+  });
+}
