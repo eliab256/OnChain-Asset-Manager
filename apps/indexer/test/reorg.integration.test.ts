@@ -376,7 +376,7 @@ describe("reorg", () => {
       await expect(processRange(deps(fake), 6n, 6n)).rejects.toThrow(/checkpoint update refused/);
 
       expect(await dumpChainState(db(), CHAIN)).toEqual(before);
-      expect(await db().block.count({ where: { chainId: CHAIN, number: before.checkpoint?.lastBlockNumber ?? -1n } })).toBe(1);
+      expect(await db().block.count({ where: { chainId: CHAIN, number: (await db().checkpoint.findUniqueOrThrow({ where: { chainId: CHAIN } })).lastBlockNumber } })).toBe(1);
 
       await db().$executeRawUnsafe(`DROP TRIGGER reorg_test_fail ON "Checkpoint"`);
       const result = await processRange(deps(fake), 6n, 6n);
@@ -421,9 +421,10 @@ describe("recomputation of Index and Position", () => {
     await db().contract.create({ data: { chainId: CHAIN, address: MANAGER, kind: ContractKind.INDEX_MANAGER, startBlock: 1n } });
     await processRange({ prisma: db(), client: fake.client(), chainId: CHAIN, handlers, batchSize: 10 }, 1n, 5n);
     const incremental = await dumpChainState(db(), CHAIN);
-    expect(incremental.positions.map((p) => [p.user, big(p.balance)])).toEqual([
-      [ALICE, 15n],
-      [BOB, 0n],
+    // The dump holds numbers as strings (helpers/dump.ts, normalize).
+    expect((incremental.Position ?? []).map((p) => [p.user, p.balance])).toEqual([
+      [ALICE, "15"],
+      [BOB, "0"],
     ]);
 
     await db().$transaction((tx) => recomputeIndexState(tx, CHAIN, INDEX));

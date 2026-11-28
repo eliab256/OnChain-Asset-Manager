@@ -3,7 +3,6 @@
 // chain after real mints made with the SDK and share transfers between users. Needs anvil with the deployment of
 // deployments/31337.json (make dev, or anvil --load-state .anvil/31337.json); the transactions are reverted at the end.
 import { indexAbi, protocolAddresses } from "@oam/abi";
-import type { PrismaClient } from "@oam/db";
 import { createTestClient, erc20Abi, http, parseEventLogs, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handlers } from "../src/handlers/index.js";
@@ -12,6 +11,7 @@ import { recomputeIndexState } from "../src/repositories/state.js";
 import { backfill } from "../src/runner.js";
 import { ANVIL_CHAIN_ID, probeAnvil, testRpcUrl } from "./helpers/anvil.js";
 import { resetDatabase, useTestDatabase } from "./helpers/db.js";
+import { dumpChainState } from "./helpers/dump.js";
 import { prepareMint, type Minter } from "./helpers/mint.js";
 
 const probe = await probeAnvil();
@@ -19,18 +19,6 @@ const fixed = protocolAddresses[ANVIL_CHAIN_ID];
 const USDC = (amount: bigint) => amount * 10n ** 6n;
 /** A holder that only ever receives shares by transfer. */
 const THIRD: Address = "0x00000000000000000000000000000000000c0ffe";
-
-/** Index, Token, Trade, ShareTransfer and Position without service columns, ordered: two runs on the same chain give the same dump. */
-async function dump(prisma: PrismaClient) {
-  const where = { chainId: ANVIL_CHAIN_ID };
-  return {
-    indexes: await prisma.index.findMany({ where, orderBy: { address: "asc" } }),
-    tokens: await prisma.token.findMany({ where, orderBy: { address: "asc" } }),
-    trades: await prisma.trade.findMany({ where, orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }], omit: { id: true } }),
-    transfers: await prisma.shareTransfer.findMany({ where, orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }], omit: { id: true } }),
-    positions: await prisma.position.findMany({ where, orderBy: [{ indexAddress: "asc" }, { user: "asc" }] }),
-  };
-}
 
 const big = (value: { toFixed: () => string }) => BigInt(value.toFixed());
 
@@ -169,27 +157,30 @@ describe.skipIf(probe.client === undefined)(`buy flow against anvil${probe.reaso
 
   it("processing the blocks of a mint and of a transfer again changes nothing", async () => {
     await backfill(deps(), fixed);
-    const before = await dump(db());
+    const before = await dumpChainState(db(), ANVIL_CHAIN_ID);
     for (const receipt of [mints[0], transfers[0]]) {
       const n = receipt?.blockNumber as bigint;
       await processRange(deps(), n, n);
     }
-    expect(await dump(db())).toEqual(before);
+    // Processing an old block moves the checkpoint back to it: the next run goes over the blocks after it again,
+    // and that writes nothing new either.
+    await backfill(deps(), fixed);
+    expect(await dumpChainState(db(), ANVIL_CHAIN_ID)).toEqual(before);
   });
 
   it("recomputing Index and Position from Trade and ShareTransfer gives the handlers' increments", async () => {
     await backfill(deps(), fixed);
-    const before = await dump(db());
-    for (const row of before.indexes) await db().$transaction((tx) => recomputeIndexState(tx, ANVIL_CHAIN_ID, row.address));
-    expect(await dump(db())).toEqual(before);
+    const before = await dumpChainState(db(), ANVIL_CHAIN_ID);
+    for (const row of before.Index ?? []) await db().$transaction((tx) => recomputeIndexState(tx, ANVIL_CHAIN_ID, String(row.address)));
+    expect(await dumpChainState(db(), ANVIL_CHAIN_ID)).toEqual(before);
   });
 
   it("a replay from an empty database gives the same state", async () => {
     await backfill(deps(), fixed);
-    const first = await dump(db());
-    expect(first.trades.length).toBeGreaterThan(0);
+    const first = await dumpChainState(db(), ANVIL_CHAIN_ID);
+    expect(first.Trade?.length).toBeGreaterThan(0);
     await resetDatabase(db());
     await backfill(deps(), fixed);
-    expect(await dump(db())).toEqual(first);
+    expect(await dumpChainState(db(), ANVIL_CHAIN_ID)).toEqual(first);
   });
 });

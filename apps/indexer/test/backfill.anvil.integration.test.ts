@@ -3,7 +3,6 @@
 // anvil --load-state .anvil/31337.json). Sends no transactions: the chain stays as the snapshot left it.
 import { readFileSync } from "node:fs";
 import { protocolAddresses } from "@oam/abi";
-import type { PrismaClient } from "@oam/db";
 import { numberToHex, type Hex, type PublicClient } from "viem";
 import { describe, expect, it } from "vitest";
 import { ContractKind } from "@oam/db";
@@ -12,7 +11,8 @@ import { processRange, type RangeDeps } from "../src/pipeline.js";
 import { setCheckpoint } from "../src/repositories/checkpoint.js";
 import { CheckpointAheadOfHeadError, backfill, bootstrap } from "../src/runner.js";
 import { ANVIL_CHAIN_ID, probeAnvil } from "./helpers/anvil.js";
-import { useTestDatabase } from "./helpers/db.js";
+import { resetDatabase, useTestDatabase } from "./helpers/db.js";
+import { dumpChainState } from "./helpers/dump.js";
 
 const probe = await probeAnvil();
 const fixed = protocolAddresses[ANVIL_CHAIN_ID];
@@ -39,15 +39,6 @@ async function expectedLogs(client: PublicClient, to: bigint): Promise<string[]>
   return logs
     .map((log) => `${BigInt(log.blockNumber)} ${log.blockHash} ${log.transactionHash}:${BigInt(log.logIndex)} ${log.address}`.toLowerCase())
     .sort();
-}
-
-/** Block, RawEvent and Contract without service columns (id, createdAt, updatedAt), ordered: two runs that index the same chain give the same dump. */
-async function dump(prisma: PrismaClient) {
-  const blocks = await prisma.block.findMany({ where: { chainId: ANVIL_CHAIN_ID }, orderBy: { number: "asc" } });
-  const events = await prisma.rawEvent.findMany({ where: { chainId: ANVIL_CHAIN_ID }, orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }], omit: { id: true } });
-  const checkpoint = await prisma.checkpoint.findUnique({ where: { chainId: ANVIL_CHAIN_ID }, omit: { updatedAt: true } });
-  const contracts = await prisma.contract.findMany({ where: { chainId: ANVIL_CHAIN_ID }, orderBy: { address: "asc" }, omit: { createdAt: true } });
-  return { blocks, events, checkpoint, contracts };
 }
 
 describe.skipIf(probe.client === undefined)(`backfill of the anvil snapshot${probe.reason === undefined ? "" : ` (skipped: ${probe.reason})`}`, () => {
@@ -111,18 +102,18 @@ describe.skipIf(probe.client === undefined)(`backfill of the anvil snapshot${pro
 
   it("writes nothing on a second run: it resumes after the checkpoint and finds no new block", async () => {
     const first = await backfill(deps(), fixed);
-    const before = await dump(db());
+    const before = await dumpChainState(db(), ANVIL_CHAIN_ID);
 
     const second = await backfill(deps(), fixed);
-    expect(second.bootstrap).toEqual({ fromBlock: first.head + 1n, checkpoint: { blockNumber: first.head, blockHash: before.checkpoint?.lastBlockHash }, insertedContracts: 0 });
+    expect(second.bootstrap).toEqual({ fromBlock: first.head + 1n, checkpoint: { blockNumber: first.head, blockHash: before.Checkpoint?.[0]?.lastBlockHash }, insertedContracts: 0 });
     expect(second.range).toEqual({ lastBlock: null, blocksProcessed: 0, addedContracts: [], stopped: false, reorgs: [] });
-    expect(await dump(db())).toEqual(before);
+    expect(await dumpChainState(db(), ANVIL_CHAIN_ID)).toEqual(before);
   });
 
   it("gives the same rows when stopped halfway and resumed, with chunks of another size", async () => {
     const straight = await backfill(deps(), fixed);
-    const reference = await dump(db());
-    await db().$executeRawUnsafe(`TRUNCATE TABLE "Block", "RawEvent", "Checkpoint", "Contract" RESTART IDENTITY CASCADE`);
+    const reference = await dumpChainState(db(), ANVIL_CHAIN_ID);
+    await resetDatabase(db());
 
     // First half by hand, as if the process had stopped after block `half`, then a backfill with batchSize 7.
     const half = (fixed.startBlock + straight.head) / 2n;
@@ -131,7 +122,7 @@ describe.skipIf(probe.client === undefined)(`backfill of the anvil snapshot${pro
     const resumed = await backfill(deps(7), fixed);
 
     expect(resumed.bootstrap.fromBlock).toBe(half + 1n);
-    expect(await dump(db())).toEqual(reference);
+    expect(await dumpChainState(db(), ANVIL_CHAIN_ID)).toEqual(reference);
   });
 
   it("stops when the checkpoint is past the head (anvil restarted under the same chain id) and writes nothing", async () => {
