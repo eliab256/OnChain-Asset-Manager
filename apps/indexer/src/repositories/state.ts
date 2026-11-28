@@ -9,9 +9,10 @@
 // - its updatedBlock is the last block of those rows, the Index's the last block of its Trade and non-zero
 //   ShareTransfer rows (createdBlock when there are none);
 // - holderCount is the number of positions with a positive balance;
-// - reserves are seed + mints − redeems, accruedFees the fees of mints and redeems; initialized follows the Trade SEED.
+// - reserves are seed + mints − redeems + (after − before) of every Rebalance SUCCESS, accruedFees the fees of mints and
+//   redeems; initialized follows the Trade SEED, initializer the IndexActionLog INITIALIZE paired with it.
 // Later steps of the roadmap (rebalance, fees, weights) extend these functions with their tables.
-import { TradeKind } from "@oam/db";
+import { IndexAction, RebalanceOutcome, TradeKind } from "@oam/db";
 import { zeroAddress } from "viem";
 import type { Db } from "./db.js";
 
@@ -109,8 +110,8 @@ export async function recomputePositions(db: Db, chainId: number, indexAddress: 
 
 /**
  * Rebuilds the amounts of an Index from Trade, ShareTransfer and Position: totalSupply, reserves, accruedFees,
- * holderCount, updatedBlock and the initialization (initialized, initializedBlock, initializedAt from the Trade SEED;
- * without it initializer goes back to null too). Call it after recomputePositions, since holderCount counts the positions.
+ * holderCount, updatedBlock and the initialization (initialized, initializedBlock, initializedAt from the Trade SEED,
+ * initializer from the IndexActionLog INITIALIZE paired with it; without a seed all of them go back to empty). Call it after recomputePositions, since holderCount counts the positions.
  * Name, assets and weights are left as they are (no event of today's handlers changes them).
  * @returns false if the Index does not exist (deleted by the rollback, nothing to do).
  */
@@ -122,31 +123,59 @@ export async function recomputeIndex(db: Db, chainId: number, indexAddress: stri
 
   const sumOf = (kind: TradeKind) =>
     db.trade.aggregate({ where: { ...where, kind }, _sum: { asset0Amount: true, asset1Amount: true, feeAmount: true }, _max: { blockNumber: true } });
-  const [seed, mints, redeems, seedRow, minted, burned, lastTransfer, holderCount] = await Promise.all([
+  const [seed, mints, redeems, seedRow, rebalances, minted, burned, lastTransfer, holderCount] = await Promise.all([
     sumOf(TradeKind.SEED),
     sumOf(TradeKind.MINT),
     sumOf(TradeKind.REDEEM),
-    db.trade.findFirst({ where: { ...where, kind: TradeKind.SEED }, orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }], select: { blockNumber: true, timestamp: true } }),
+    db.trade.findFirst({
+      where: { ...where, kind: TradeKind.SEED },
+      orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }],
+      select: { blockNumber: true, timestamp: true, txHash: true, logIndex: true },
+    }),
+    db.rebalance.aggregate({
+      where: { ...where, outcome: RebalanceOutcome.SUCCESS },
+      _sum: { asset0ReserveBefore: true, asset1ReserveBefore: true, asset0ReserveAfter: true, asset1ReserveAfter: true },
+      _max: { blockNumber: true },
+    }),
     db.shareTransfer.aggregate({ where: { ...where, from: zeroAddress }, _sum: { value: true } }),
     db.shareTransfer.aggregate({ where: { ...where, to: zeroAddress }, _sum: { value: true } }),
     db.shareTransfer.aggregate({ where: { ...where, value: { gt: 0 } }, _max: { blockNumber: true } }),
     db.position.count({ where: { ...where, balance: { gt: 0 } } }),
   ]);
 
+  // The initializer as the handler pairs it (handlers/pairing.ts): the first INITIALIZE trigger after the seed in its tx.
+  const initializer =
+    seedRow === null
+      ? null
+      : await db.indexActionLog.findFirst({
+          where: { ...where, action: IndexAction.INITIALIZE, success: true, txHash: seedRow.txHash, logIndex: { gt: seedRow.logIndex } },
+          orderBy: { logIndex: "asc" },
+          select: { caller: true },
+        });
+  const moved0 = toBig(rebalances._sum.asset0ReserveAfter) - toBig(rebalances._sum.asset0ReserveBefore);
+  const moved1 = toBig(rebalances._sum.asset1ReserveAfter) - toBig(rebalances._sum.asset1ReserveBefore);
+
   await db.index.update({
     where: { chainId_address: { chainId, address } },
     data: {
       totalSupply: (toBig(minted._sum.value) - toBig(burned._sum.value)).toString(),
-      reserve0: (toBig(seed._sum.asset0Amount) + toBig(mints._sum.asset0Amount) - toBig(redeems._sum.asset0Amount)).toString(),
-      reserve1: (toBig(seed._sum.asset1Amount) + toBig(mints._sum.asset1Amount) - toBig(redeems._sum.asset1Amount)).toString(),
+      reserve0: (toBig(seed._sum.asset0Amount) + toBig(mints._sum.asset0Amount) - toBig(redeems._sum.asset0Amount) + moved0).toString(),
+      reserve1: (toBig(seed._sum.asset1Amount) + toBig(mints._sum.asset1Amount) - toBig(redeems._sum.asset1Amount) + moved1).toString(),
       accruedFees: (toBig(mints._sum.feeAmount) + toBig(redeems._sum.feeAmount)).toString(),
       holderCount,
       updatedBlock:
-        maxOf(row.createdBlock, seed._max.blockNumber, mints._max.blockNumber, redeems._max.blockNumber, lastTransfer._max.blockNumber) ??
+        maxOf(
+          row.createdBlock,
+          seed._max.blockNumber,
+          mints._max.blockNumber,
+          redeems._max.blockNumber,
+          rebalances._max.blockNumber,
+          lastTransfer._max.blockNumber,
+        ) ??
         row.createdBlock,
       ...(seedRow === null
         ? { initialized: false, initializedBlock: null, initializedAt: null, initializer: null }
-        : { initialized: true, initializedBlock: seedRow.blockNumber, initializedAt: seedRow.timestamp }),
+        : { initialized: true, initializedBlock: seedRow.blockNumber, initializedAt: seedRow.timestamp, initializer: initializer?.caller ?? null }),
     },
   });
   return true;

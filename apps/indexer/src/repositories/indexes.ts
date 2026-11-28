@@ -83,12 +83,30 @@ export async function applyIndexDelta(db: Db, chainId: number, address: string, 
 }
 
 /**
- * Marks an Index as initialized at the block of its IndexInitialized. The initializer (the caller of the IndexManager)
- * comes from the paired IndexActionTriggered (roadmap step 10) and is not set here.
+ * Marks an Index as initialized at the block of its IndexInitialized.
+ * @param initializer The caller of the paired IndexActionTriggered (the account that called the IndexManager), or null if none.
  */
-export async function markIndexInitialized(db: Db, chainId: number, address: string, blockNumber: bigint, timestamp: Date): Promise<void> {
+export async function markIndexInitialized(
+  db: Db,
+  chainId: number,
+  address: string,
+  blockNumber: bigint,
+  timestamp: Date,
+  initializer: string | null,
+): Promise<void> {
   await db.index.update({
     where: { chainId_address: { chainId, address: address.toLowerCase() } },
-    data: { initialized: true, initializedBlock: blockNumber, initializedAt: timestamp },
+    data: { initialized: true, initializedBlock: blockNumber, initializedAt: timestamp, initializer: initializer?.toLowerCase() ?? null },
   });
+}
+
+/** True if the Index is in the table: an action event naming another address must not write a row (foreign key). */
+export async function indexExists(db: Db, chainId: number, address: string): Promise<boolean> {
+  return (await db.index.count({ where: { chainId, address: address.toLowerCase() } })) === 1;
+}
+
+/** The current reserves of an Index, to check the `before` of an IndexRebalanced against them. */
+export async function getReserves(db: Db, chainId: number, address: string): Promise<{ reserve0: bigint; reserve1: bigint }> {
+  const row = await db.index.findUniqueOrThrow({ where: { chainId_address: { chainId, address: address.toLowerCase() } }, select: { reserve0: true, reserve1: true } });
+  return { reserve0: BigInt(row.reserve0.toFixed()), reserve1: BigInt(row.reserve1.toFixed()) };
 }

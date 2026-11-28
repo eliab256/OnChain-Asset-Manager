@@ -2,7 +2,7 @@
 
 Regole e struttura dell'indexer off-chain. Legge i blocchi della chain, decodifica gli eventi del protocollo e scrive le tabelle di `@oam/db`. Se cambi una convenzione descritta in questo file, aggiornalo nello stesso commit.
 
-**Stato (2026-11-28): passi 1-9 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
+**Stato (2026-11-28): passi 1-10 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
 
 Cosa sta dove:
 
@@ -112,6 +112,7 @@ src/
     state.ts          recomputeIndexState: Index e Position ricalcolati da Trade e ShareTransfer
     rollback.ts       rollbackAfter: cancellazioni, ricalcolo e checkpoint di un reorg (dentro una transazione)
     allowances.ts     setAllowance, rereadableSpenders, recomputeAllowancesAfter (rollback delle allowance)
+    actions.ts        insertIndexActionLog, insertRebalance
   pipeline.ts       processRange(from, to) e processBlock; su un reorg chiama reorg.ts e riparte
   reorg.ts          findCommonAncestor, rollbackReorg, rollbackIfRewound: risalita via RPC (limite di finalità), poi rollbackAfter in una transazione
   runner.ts         bootstrap, backfill, giri di catch-up (catchUpRound, createCatchUp)
@@ -265,6 +266,14 @@ Scelte del passo 9 (seed, redeem e allowance, 2026-11-28):
 - **`Approval`.** `Allowance` tiene un valore corrente, non una riga per log: un `Approval` non ha una riga sua da saltare con `skipDuplicates`. Per questo `HandlerContext` porta `blockIsNew` (la riga di `Block` è stata inserita adesso), e l'handler scrive solo quando è vero: un blocco è tutto o niente, quindi o tutti i suoi log sono nuovi o nessuno. Rielaborato, un `Approval` riscriverebbe il valore dell'evento sopra la rilettura di un `Transfer` successivo dello stesso blocco.
 - **Rilettura dopo un `Transfer`.** A ogni `Transfer` nuovo con `from ≠ 0`, anche di valore zero, l'handler rilegge `allowance(from, spender)` al blocco per ogni riga di `from` in quell'Index tranne le illimitate, e salva valore, blocco e tx del transfer. Si rileggono anche le righe a zero, scostandosi da `db.md`, che fino al 2026-11-28 diceva "maggiore di zero": quale riga sia a zero dipende dalle letture precedenti, mentre "non illimitata" dipende solo dall'ultimo `Approval`, e così il rollback sa quali `Transfer` hanno causato una lettura senza rifare la storia via RPC. La lettura è dentro la transazione del blocco, come `name()` e `symbol()`, e dà il valore a fine blocco.
 
+Scelte del passo 10 (azioni dell'IndexManager e rebalance, 2026-11-28):
+
+- **Abbinamento del `caller`** (`src/handlers/pairing.ts`, `pairedAction`). Fra le due strade della roadmap si guarda avanti nei log della tx (`txLogs`, già nel contesto) invece di scrivere la riga e completarla quando arriva l'`IndexActionTriggered`: la riga nasce intera, e nessun handler deve ricordarsi righe a metà. L'abbinamento cerca il primo `IndexActionTriggered` con `indexAddress` uguale all'emittente e `logIndex` maggiore: è il filtro per Index che fa funzionare i batch con più Index. Senza abbinamento la riga si scrive con `caller` null e una riga `unpairedIndexEvent` in `IndexerError`. Lo usano `IndexInitialized` (`Index.initializer`) e `IndexRebalanced` (`Rebalance.caller`); dal passo 11 anche pesi e fee.
+- **`IndexActionTriggered` / `IndexActionFailed`** (`src/handlers/indexManager.ts`). Una riga di `IndexActionLog` ciascuno; l'azione arriva come `uint8` e si traduce con `INDEX_ACTIONS` di `pairing.ts`, nello stesso ordine dell'enum di `src/types.sol` e di quello di Prisma. Un evento per un Index che non è in `Index` (la foreign key fallirebbe) o con un'azione fuori dall'enum scrive solo un `IndexerError` (`unknownIndex`, `unknownIndexAction`). Un `reasonData` vuoto si salva `'0x'`.
+- **Rebalance falliti.** `IndexActionFailed` con `REBALANCE` scrive anche `Rebalance` `DIRECT`: `SKIPPED` se `decodeProtocolError` dell'SDK dà `Index__RebalanceNotNeeded`, altrimenti `FAILED`, con il `caller` dell'evento stesso.
+- **`IndexRebalanced`** (`src/handlers/indexContract.ts`). `Rebalance` `SUCCESS` con le riserve prima e dopo; origine `WEIGHTS_UPDATE` se un `WeightsUpdated` dello stesso Index viene prima nella tx. Le riserve dell'Index si muovono di `after − before`, un incremento come per mint e redeem, perché il ricalcolo le somma allo stesso modo. Se il `before` dell'evento non coincide con le riserve salvate, riga `reserveMismatch` in `IndexerError` e l'incremento si applica lo stesso: sovrascrivere con `after` nasconderebbe l'evento perso.
+- **Ricalcolo.** Riserve = seed + mint − redeem + Σ(`after − before`) dei `Rebalance` `SUCCESS`; `initializer` = `caller` del primo `IndexActionLog` `INITIALIZE` riuscito dopo il seed nella stessa tx. Il rollback cancella `Rebalance` e `IndexActionLog` per blocco e ricalcola anche gli Index toccati solo da loro.
+
 ## 6. Reorg
 
 Le regole sono in `db.md`, sezione "Reorg". Qui c'è come le applica il codice (passo 7 della roadmap, 2026-11-28).
@@ -302,7 +311,7 @@ Su anvil un reorg si provoca con `evm_snapshot` / `evm_revert` (più un blocco m
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-9 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-10 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance).
 
 ## 8. Verifica a mano
 

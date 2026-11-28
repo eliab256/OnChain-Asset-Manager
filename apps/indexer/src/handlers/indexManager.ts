@@ -1,12 +1,16 @@
 // Handlers of the IndexManager events (indexer.md §5). IndexCreated writes Contract (step 4), Index and Token
-// (step 6 of localHelpers/indexer-roadmap.md).
-import { ContractKind } from "@oam/db";
+// (step 6 of localHelpers/indexer-roadmap.md); IndexActionTriggered and IndexActionFailed write IndexActionLog, and a
+// failed REBALANCE also a Rebalance row (step 10).
+import { decodeProtocolError } from "@oam/sdk";
+import { ContractKind, IndexAction, RebalanceOrigin, RebalanceOutcome } from "@oam/db";
 import { erc20Abi, type Address } from "viem";
 import { multicallAt, readContractAt } from "../chain/reads.js";
+import { insertIndexActionLog, insertRebalance } from "../repositories/actions.js";
 import { insertIndexContract } from "../repositories/contracts.js";
 import { recordIndexerError } from "../repositories/errors.js";
-import { insertIndex } from "../repositories/indexes.js";
+import { indexExists, insertIndex } from "../repositories/indexes.js";
 import { hasToken, insertToken } from "../repositories/tokens.js";
+import { actionName } from "./pairing.js";
 import type { Handler, HandlerContext } from "./types.js";
 
 /**
@@ -77,5 +81,84 @@ export const indexCreated: Handler<"IndexCreated"> = {
     await ensureToken(context, asset0);
     await ensureToken(context, asset1);
     return added;
+  },
+};
+
+/** The custom error of a rebalance not needed: the Index is already within its threshold. Not a failure (db.md). */
+const REBALANCE_NOT_NEEDED = "Index__RebalanceNotNeeded";
+
+/**
+ * The common part of the two action events: the action as the Prisma enum, and an IndexerError instead of a row when
+ * the event names an action the enum does not have or an Index the DB does not know (a row would break the foreign key).
+ */
+async function checkAction(
+  context: HandlerContext<"IndexActionTriggered"> | HandlerContext<"IndexActionFailed">,
+): Promise<IndexAction | undefined> {
+  const { db, chainId, block, log } = context;
+  const where = `${log.txHash}:${log.logIndex}`;
+  const action = actionName(Number(log.args.action));
+  if (action === undefined) {
+    await recordIndexerError(db, { chainId, blockNumber: block.number, context: `unknownIndexAction ${where}`, message: `${log.eventName} with action ${log.args.action}, not in IndexAction` });
+    return undefined;
+  }
+  if (!(await indexExists(db, chainId, log.args.indexAddress))) {
+    await recordIndexerError(db, {
+      chainId,
+      blockNumber: block.number,
+      context: `unknownIndex ${where}`,
+      message: `${log.eventName} for ${log.args.indexAddress}, which is not in Index: no IndexCreated was seen for it`,
+    });
+    return undefined;
+  }
+  return IndexAction[action];
+}
+
+/** IndexActionTriggered: an IndexActionLog row with success = true. The caller of the Index's events comes from here (handlers/pairing.ts). */
+export const indexActionTriggered: Handler<"IndexActionTriggered"> = {
+  kinds: [ContractKind.INDEX_MANAGER],
+  async handle(context) {
+    const { db, chainId, block, log } = context;
+    const action = await checkAction(context);
+    if (action === undefined) return undefined;
+    await insertIndexActionLog(db, {
+      chainId,
+      indexAddress: log.args.indexAddress,
+      blockNumber: block.number,
+      txHash: log.txHash,
+      logIndex: log.logIndex,
+      timestamp: block.timestamp,
+      caller: log.args.caller,
+      action,
+      success: true,
+      reasonData: null,
+    });
+    return undefined;
+  },
+};
+
+/**
+ * IndexActionFailed: an IndexActionLog row with success = false and the raw revert data ("0x" when empty, never null).
+ * With REBALANCE also a Rebalance row, origin DIRECT: SKIPPED when the revert is Index__RebalanceNotNeeded (decoded with
+ * the SDK, the same test as executeWeightUpdate's), otherwise FAILED. Its caller is the event's own.
+ */
+export const indexActionFailed: Handler<"IndexActionFailed"> = {
+  kinds: [ContractKind.INDEX_MANAGER],
+  async handle(context) {
+    const { db, chainId, block, log } = context;
+    const action = await checkAction(context);
+    if (action === undefined) return undefined;
+    const reasonData = log.args.reasonData === "0x" || log.args.reasonData.length === 0 ? "0x" : log.args.reasonData.toLowerCase();
+    const at = { chainId, indexAddress: log.args.indexAddress, blockNumber: block.number, txHash: log.txHash, logIndex: log.logIndex, timestamp: block.timestamp };
+    await insertIndexActionLog(db, { ...at, caller: log.args.caller, action, success: false, reasonData });
+    if (action !== IndexAction.REBALANCE) return undefined;
+    const skipped = decodeProtocolError(reasonData as `0x${string}`)?.errorName === REBALANCE_NOT_NEEDED;
+    await insertRebalance(db, {
+      ...at,
+      origin: RebalanceOrigin.DIRECT,
+      outcome: skipped ? RebalanceOutcome.SKIPPED : RebalanceOutcome.FAILED,
+      caller: log.args.caller,
+      reasonData,
+    });
+    return undefined;
   },
 };

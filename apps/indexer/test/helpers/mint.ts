@@ -4,6 +4,7 @@
 // as packages/sdk/test/helpers/chain.ts does. Every transaction mines a block (anvil automine).
 import { indexManagerAbi, protocolAddresses } from "@oam/abi";
 import { Erc20Manager, IndexManager, IndexManagerCalls, PriceFeedReads, RouterManager, anvil, type MethodParameters } from "@oam/sdk";
+export type { MethodParameters } from "@oam/sdk";
 import {
   createPublicClient,
   createTestClient,
@@ -29,6 +30,15 @@ const BUYER_KEYS = {
   other: keccak256(stringToHex("oam-indexer-live-test:other")),
 } as const;
 export type Buyer = keyof typeof BUYER_KEYS;
+/**
+ * The keepers of the deploy: forge's makeAddr("rebalancer") / makeAddr("feeCollector") of HelperConfig, whose key is
+ * keccak256 of the label. Public test values, not secrets. DeployPeriphery gives them REBALANCER_ROLE and FEE_COLLECTOR_ROLE.
+ */
+const KEEPER_KEYS = {
+  rebalancer: keccak256(stringToHex("rebalancer")),
+  feeCollector: keccak256(stringToHex("feeCollector")),
+} as const;
+export type Keeper = keyof typeof KEEPER_KEYS;
 /** Slippage tolerance of the buy, in the Router's scale (the SDK tests use the same value). */
 const TOLERANCE = 30_000n;
 const RATE_PRECISION = 10n ** 18n;
@@ -44,6 +54,14 @@ export type Minter = {
   index: Address;
   /** Address of a buyer. */
   addressOf: (who: Buyer) => Address;
+  /** Address of a keeper. */
+  keeperOf: (who: Keeper) => Address;
+  /** The mock feed of `asset` answers `num / den` times its current price, and the mock router follows: 2+ blocks. */
+  movePrice: (asset: Address, num: bigint, den: bigint) => Promise<void>;
+  /** Sends a call built by the SDK from a keeper: 1 transaction, 1 block. Throws if it reverts. */
+  sendAsKeeper: (who: Keeper, call: MethodParameters) => Promise<TransactionReceipt>;
+  /** The two assets of the Index, checksummed as the contracts return them. */
+  assets: { asset0: Address; asset1: Address };
   /** Funds `who` (default "buyer") with `usdcAmount`, approves the Index and buys: 3 transactions, 3 blocks. Returns the buy's receipt. */
   mint: (usdcAmount: bigint, who?: Buyer) => Promise<TransactionReceipt>;
   /** ERC20 transfer of `shares` (18 decimals) of the Index from `from` to `to`: 1 transaction, 1 block. */
@@ -70,6 +88,10 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     buyer: createWalletClient({ chain: anvil, transport, account: privateKeyToAccount(BUYER_KEYS.buyer) }),
     other: createWalletClient({ chain: anvil, transport, account: privateKeyToAccount(BUYER_KEYS.other) }),
   };
+  const keepers = {
+    rebalancer: createWalletClient({ chain: anvil, transport, account: privateKeyToAccount(KEEPER_KEYS.rebalancer) }),
+    feeCollector: createWalletClient({ chain: anvil, transport, account: privateKeyToAccount(KEEPER_KEYS.feeCollector) }),
+  };
   const { indexManager, router, priceFeedManager, usdc } = protocolAddresses[ANVIL_CHAIN_ID];
 
   async function send(wallet: typeof deployer, call: MethodParameters): Promise<TransactionReceipt> {
@@ -91,7 +113,7 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     publicClient.readContract(reads[1]),
     publicClient.readContract({ address: indexManager, abi: indexManagerAbi, functionName: "getUniswapUniversalRouter" }),
   ]);
-  for (const wallet of Object.values(buyers)) await testClient.setBalance({ address: wallet.account.address, value: 10n ** 20n });
+  for (const wallet of [...Object.values(buyers), ...Object.values(keepers)]) await testClient.setBalance({ address: wallet.account.address, value: 10n ** 20n });
 
   // Feeds: the same answer with a fresh timestamp.
   const tokens = [usdc, asset0, asset1];
@@ -101,27 +123,37 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     await send(deployer, { to: feed, calldata: encodeFunctionData({ abi: mockFeedAbi, functionName: "updateAnswer", args: [answer] }), value: 0n });
   }
 
-  // Mock router: rates from the PriceFeedManager prices, and liquidity of every token.
-  const info = await Promise.all(
-    tokens.map(async (token) => ({
-      token,
-      decimals: await publicClient.readContract({ address: token, abi: erc20Abi, functionName: "decimals" }),
-      price: await publicClient.readContract(PriceFeedReads.priceRead({ priceFeedManager, asset: token })),
-    })),
-  );
-  for (const tokenIn of info) {
-    for (const tokenOut of info) {
-      if (tokenIn.token === tokenOut.token) continue;
-      const rate = (tokenIn.price * 10n ** BigInt(tokenOut.decimals) * RATE_PRECISION) / (tokenOut.price * 10n ** BigInt(tokenIn.decimals));
-      await send(deployer, {
-        to: universalRouter,
-        calldata: encodeFunctionData({ abi: mockUniversalRouterAbi, functionName: "setExchangeRate", args: [tokenIn.token, tokenOut.token, rate] }),
-        value: 0n,
-      });
+  // Mock router: rates from the PriceFeedManager prices, and liquidity of every token. Again after every price move.
+  async function syncRouter(): Promise<void> {
+    const info = await Promise.all(
+      tokens.map(async (token) => ({
+        token,
+        decimals: await publicClient.readContract({ address: token, abi: erc20Abi, functionName: "decimals" }),
+        price: await publicClient.readContract(PriceFeedReads.priceRead({ priceFeedManager, asset: token })),
+      })),
+    );
+    for (const tokenIn of info) {
+      for (const tokenOut of info) {
+        if (tokenIn.token === tokenOut.token) continue;
+        const rate = (tokenIn.price * 10n ** BigInt(tokenOut.decimals) * RATE_PRECISION) / (tokenOut.price * 10n ** BigInt(tokenIn.decimals));
+        await send(deployer, {
+          to: universalRouter,
+          calldata: encodeFunctionData({ abi: mockUniversalRouterAbi, functionName: "setExchangeRate", args: [tokenIn.token, tokenOut.token, rate] }),
+          value: 0n,
+        });
+      }
+      const liquidity = 10n ** BigInt(tokenIn.decimals + 12);
+      const balance = await publicClient.readContract(Erc20Manager.balanceOfRead({ token: tokenIn.token, owner: universalRouter }));
+      if (balance < liquidity) await mintMock(tokenIn.token, universalRouter, liquidity - balance);
     }
-    const liquidity = 10n ** BigInt(tokenIn.decimals + 12);
-    const balance = await publicClient.readContract(Erc20Manager.balanceOfRead({ token: tokenIn.token, owner: universalRouter }));
-    if (balance < liquidity) await mintMock(tokenIn.token, universalRouter, liquidity - balance);
+  }
+  await syncRouter();
+
+  async function movePrice(asset: Address, num: bigint, den: bigint): Promise<void> {
+    const { feed } = await publicClient.readContract(PriceFeedReads.feedConfigRead({ priceFeedManager, asset }));
+    const answer = await publicClient.readContract({ address: feed, abi: mockFeedAbi, functionName: "latestAnswer" });
+    await send(deployer, { to: feed, calldata: encodeFunctionData({ abi: mockFeedAbi, functionName: "updateAnswer", args: [(answer * num) / den] }), value: 0n });
+    await syncRouter();
   }
 
   async function mint(usdcAmount: bigint, who: Buyer = "buyer"): Promise<TransactionReceipt> {
@@ -155,6 +187,10 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     testClient,
     index,
     addressOf: (who) => buyers[who].account.address,
+    keeperOf: (who) => keepers[who].account.address,
+    movePrice,
+    sendAsKeeper: (who, call) => send(keepers[who], call),
+    assets: { asset0, asset1 },
     mint,
     transferShares,
     redeem,

@@ -4,6 +4,7 @@
 // a rebalance, a fee collection...). Needs anvil with the deployment of deployments/31337.json (make dev, or
 // anvil --load-state .anvil/31337.json); the transactions are reverted at the end.
 import { protocolAddresses } from "@oam/abi";
+import { IndexManagerCalls } from "@oam/sdk";
 import { createTestClient, erc20Abi, http, maxUint256, type Address, type Hex, type PublicClient } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handlers } from "../src/handlers/index.js";
@@ -53,6 +54,13 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
     await minter.approveShares("buyer", other, (await balanceOf(buyer)) / 2n);
     await minter.approveShares("buyer", THIRD, maxUint256);
     await minter.transferSharesFrom("other", buyer, THIRD, (await balanceOf(buyer)) / 10n);
+    // Step 10: a rebalance not needed (SKIPPED), then one after a price move (SUCCESS), and a batch with the Index twice.
+    const single = { indexManager: fixed.indexManager, index: minter.index };
+    await minter.sendAsKeeper("rebalancer", IndexManagerCalls.rebalanceCallParameters(single));
+    await minter.movePrice(minter.assets.asset0, 120n, 100n);
+    await minter.sendAsKeeper("rebalancer", IndexManagerCalls.rebalanceCallParameters(single));
+    await minter.movePrice(minter.assets.asset1, 80n, 100n);
+    await minter.sendAsKeeper("rebalancer", IndexManagerCalls.rebalanceManyCallParameters({ indexManager: fixed.indexManager, indexes: [minter.index, minter.index] }));
 
     await resetDatabase(db());
     await backfill(deps(), fixed);
@@ -71,7 +79,7 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
 
   it("a backfill from an empty database gives the same dump as the first one", async () => {
     // The comparison means something only if the tables of the done steps have rows.
-    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Checkpoint"]) {
+    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Rebalance", "IndexActionLog", "Checkpoint"]) {
       expect(reference[model]?.length, model).toBeGreaterThan(0);
     }
     expect(await replay()).toEqual(reference);

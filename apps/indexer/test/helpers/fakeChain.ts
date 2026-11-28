@@ -8,6 +8,9 @@ import {
   encodeEventTopics,
   hexToBigInt,
   numberToHex,
+  type Abi,
+  type AbiEvent,
+  type AbiParameter,
   type Address,
   type Hex,
   type Log,
@@ -113,18 +116,22 @@ export function transferLog(address: Address, at: LogPosition, from: Address, to
 }
 
 /**
- * A log of any event of the Index ABI, with its arguments by name (indexed ones in the topics, the others in data).
- * For IndexInitialized, SharesBurned and the like, whose handlers make no RPC read.
+ * A log of any event of `abi`, with its arguments by name (indexed ones in the topics, the others in data). For the
+ * events whose handlers make no RPC read (IndexInitialized, SharesBurned, IndexRebalanced, IndexActionFailed...).
  */
-export function indexEventLog(address: Address, at: LogPosition, eventName: string, args: Record<string, unknown>): Log {
-  const event = indexAbi.find((item) => item.type === "event" && item.name === eventName);
-  if (event === undefined || event.type !== "event") throw new Error(`${eventName} missing from indexAbi`);
-  const nonIndexed = event.inputs.filter((input) => !input.indexed);
-  const indexedArgs = Object.fromEntries(event.inputs.filter((input) => input.indexed).map((input) => [input.name, args[input.name]]));
+export function eventLog(abi: Abi, address: Address, at: LogPosition, eventName: string, args: Record<string, unknown>): Log {
+  const event: AbiEvent | undefined = abi.find((item): item is AbiEvent => item.type === "event" && item.name === eventName);
+  if (event === undefined) throw new Error(`${eventName} missing from the ABI`);
+  const nonIndexed: readonly AbiParameter[] = event.inputs.filter((input) => !input.indexed);
+  const indexedArgs: Record<string, unknown> = Object.fromEntries(
+    event.inputs.filter((input) => input.indexed).map((input): [string, unknown] => [input.name ?? "", args[input.name ?? ""]]),
+  );
+  // The event is looked up at runtime: viem's generic types cannot follow it, so the call is typed by hand.
+  const encodeTopics = encodeEventTopics as (parameters: { abi: readonly AbiEvent[]; eventName: string; args: Record<string, unknown> }) => Hex[];
   return {
     address,
-    topics: encodeEventTopics({ abi: [event], eventName: event.name, args: indexedArgs }) as [Hex, ...Hex[]],
-    data: encodeAbiParameters(nonIndexed, nonIndexed.map((input) => args[input.name])),
+    topics: encodeTopics({ abi: [event], eventName: event.name, args: indexedArgs }) as [Hex, ...Hex[]],
+    data: encodeAbiParameters(nonIndexed, nonIndexed.map((input) => args[input.name ?? ""])),
     blockNumber: at.blockNumber,
     blockHash: at.blockHash,
     transactionHash: at.txHash,
@@ -132,6 +139,11 @@ export function indexEventLog(address: Address, at: LogPosition, eventName: stri
     logIndex: at.logIndex,
     removed: false,
   };
+}
+
+/** A log of an event of the Index ABI (eventLog with indexAbi). */
+export function indexEventLog(address: Address, at: LogPosition, eventName: string, args: Record<string, unknown>): Log {
+  return eventLog(indexAbi, address, at, eventName, args);
 }
 
 export type IndexCreatedArgs = {

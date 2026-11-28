@@ -3,19 +3,38 @@
 // IndexInitialized / SharesMinted after it; in a redeem Transfer(user, 0) and then SharesBurned, in the same
 // transaction. Transfer moves the shares (Position.balance, totalSupply, holderCount); the other event records the
 // trade, what the user paid or received, and the reserves.
-import { ContractKind, TradeKind } from "@oam/db";
+import { ContractKind, RebalanceOrigin, RebalanceOutcome, TradeKind } from "@oam/db";
 import { erc20Abi, zeroAddress, type Address } from "viem";
 import { readContractAt } from "../chain/reads.js";
+import { insertRebalance } from "../repositories/actions.js";
 import { rereadableSpenders, setAllowance } from "../repositories/allowances.js";
 import { recordIndexerError } from "../repositories/errors.js";
 import { insertShareTransfer, insertTrade, type EventLocation } from "../repositories/events.js";
-import { applyIndexDelta, markIndexInitialized } from "../repositories/indexes.js";
+import { applyIndexDelta, getReserves, markIndexInitialized } from "../repositories/indexes.js";
 import { applyPositionDelta, type BalanceChange } from "../repositories/positions.js";
+import { pairedAction } from "./pairing.js";
 import type { EventName, Handler, HandlerContext } from "./types.js";
 
 function locationOf<E extends EventName>(context: HandlerContext<E>): EventLocation {
   const { chainId, block, log } = context;
   return { chainId, indexAddress: log.address, blockNumber: block.number, txHash: log.txHash, logIndex: log.logIndex, timestamp: block.timestamp };
+}
+
+/**
+ * The caller of an Index event, from the paired IndexActionTriggered (handlers/pairing.ts). Without one it writes an
+ * IndexerError row and returns null: the row is still written, with the gap visible.
+ */
+async function callerOf<E extends EventName>(context: HandlerContext<E>): Promise<string | null> {
+  const { db, chainId, block, log, txLogs } = context;
+  const paired = pairedAction(txLogs, log.address, log.logIndex);
+  if (paired !== undefined) return paired.caller;
+  await recordIndexerError(db, {
+    chainId,
+    blockNumber: block.number,
+    context: `unpairedIndexEvent ${log.txHash}:${log.logIndex}`,
+    message: `${log.eventName} of ${log.address} has no IndexActionTriggered of the same Index after it in the transaction: caller left null`,
+  });
+  return null;
 }
 
 /** +1 when a balance goes from zero to positive, -1 when it goes back to zero, 0 otherwise. */
@@ -29,8 +48,7 @@ export function holderCountChange({ before, after }: BalanceChange): number {
  * SharesMinted: a Trade MINT, the position's sharesMinted, usdcIn and feesPaid, and the Index's accruedFees and
  * reserves. The balance is not touched here: the Transfer(0, user) of the same mint does it.
  *
- * The reserves are increments from seed, mints and redeems, so they match the chain only once the rebalances
- * (roadmap step 10) are handled too.
+ * The reserves are increments from seed, mints, redeems and rebalances.
  */
 export const sharesMinted: Handler<"SharesMinted"> = {
   kinds: [ContractKind.INDEX],
@@ -79,7 +97,7 @@ export const indexInitialized: Handler<"IndexInitialized"> = {
     if (!inserted) return undefined;
     await applyPositionDelta(db, chainId, log.address, depositor, { seedUsdValue: asset0UsdValue + asset1UsdValue }, block.number);
     await applyIndexDelta(db, chainId, log.address, { reserve0: asset0Amount, reserve1: asset1Amount }, block.number);
-    await markIndexInitialized(db, chainId, log.address, block.number, block.timestamp);
+    await markIndexInitialized(db, chainId, log.address, block.number, block.timestamp, await callerOf(context));
     return undefined;
   },
 };
@@ -107,6 +125,44 @@ export const sharesBurned: Handler<"SharesBurned"> = {
     if (!inserted) return undefined;
     await applyPositionDelta(db, chainId, log.address, user, { sharesBurned: shares, usdcOut: usdcAmountOut, feesPaid: feeAmount }, block.number);
     await applyIndexDelta(db, chainId, log.address, { accruedFees: feeAmount, reserve0: -asset0Amount, reserve1: -asset1Amount }, block.number);
+    return undefined;
+  },
+};
+
+/**
+ * IndexRebalanced: a Rebalance row SUCCESS with the reserves before and after, and the Index's reserves moved by
+ * after − before (an increment, as the recomputation sums them). Origin WEIGHTS_UPDATE when a WeightsUpdated of the same
+ * Index comes before it in the transaction (the rebalance inside executeWeightUpdate), DIRECT otherwise. The caller is
+ * the paired IndexActionTriggered's. A `before` that differs from the stored reserves means an event was missed: an
+ * IndexerError row, and the increment is applied anyway, so the gap stays visible instead of being hidden by an overwrite.
+ */
+export const indexRebalanced: Handler<"IndexRebalanced"> = {
+  kinds: [ContractKind.INDEX],
+  async handle(context) {
+    const { db, chainId, block, log, txLogs } = context;
+    const { asset0ReserveBefore: before0, asset1ReserveBefore: before1, asset0ReserveAfter: after0, asset1ReserveAfter: after1 } = log.args;
+    const afterWeights = txLogs.some(
+      (other) => other.kind === "decoded" && other.eventName === "WeightsUpdated" && other.address === log.address && other.logIndex < log.logIndex,
+    );
+    const inserted = await insertRebalance(db, {
+      ...locationOf(context),
+      origin: afterWeights ? RebalanceOrigin.WEIGHTS_UPDATE : RebalanceOrigin.DIRECT,
+      outcome: RebalanceOutcome.SUCCESS,
+      caller: await callerOf(context),
+      reserves: { before0, before1, after0, after1 },
+      reasonData: null,
+    });
+    if (!inserted) return undefined;
+    const stored = await getReserves(db, chainId, log.address);
+    if (stored.reserve0 !== before0 || stored.reserve1 !== before1) {
+      await recordIndexerError(db, {
+        chainId,
+        blockNumber: block.number,
+        context: `reserveMismatch ${log.address} at ${log.txHash}:${log.logIndex}`,
+        message: `IndexRebalanced says reserves before were ${before0}/${before1}, the DB has ${stored.reserve0}/${stored.reserve1}: an earlier event is missing`,
+      });
+    }
+    await applyIndexDelta(db, chainId, log.address, { reserve0: after0 - before0, reserve1: after1 - before1 }, block.number);
     return undefined;
   },
 };
