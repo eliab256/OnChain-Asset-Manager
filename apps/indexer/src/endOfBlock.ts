@@ -2,8 +2,9 @@
 // - prepareEndOfBlock, before the block's transaction: the RPC read of every feed (one multicall), because it runs at
 //   every block and must not hold a DB connection while it waits on the node (indexer.md §4, "RPC e transazione");
 // - runEndOfBlock, inside the transaction after every handler: expired proposals, the new rounds (PricePoint and
-//   PriceFeed.last*) and the NavSnapshot of every Index whose reserves, supply or prices changed in the block.
-import { NavTrigger, type PrismaClient } from "@oam/db";
+//   PriceFeed.last*), the NavSnapshot of every Index whose reserves, supply or prices changed in the block, and the
+//   personal cost (PositionCost, TransferCost) of every wallet group the block touched (roadmap step 13).
+import { NavTrigger, recomputeCostsOfUsers, type PrismaClient } from "@oam/db";
 import { Index as SdkIndex } from "@oam/sdk";
 import type { PublicClient } from "viem";
 import { readFeedRounds, type FeedRead } from "./chain/feeds.js";
@@ -24,7 +25,11 @@ export type EndOfBlockInput = {
   rounds: Map<string, FeedRead>;
   /** The Indexes whose reserves or supply change in the block (lowercase). */
   eventIndexes: Set<string>;
+  /** Index → the users whose trades or transfers are in the block (lowercase, zero address excluded). */
+  costUsers: Map<string, Set<string>>;
 };
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 /**
  * Reads, at the block, latestRoundData() of every feed in PriceFeed plus the ones the block's logs register or switch
@@ -34,13 +39,26 @@ export type EndOfBlockInput = {
 export async function prepareEndOfBlock(prisma: PrismaClient, client: PublicClient, chainId: number, blockNumber: bigint, logs: readonly ChainLog[]): Promise<EndOfBlockInput> {
   const feeds = (await getPriceFeeds(prisma, chainId)).map((row) => row.feed);
   const eventIndexes = new Set<string>();
+  const costUsers = new Map<string, Set<string>>();
+  const touch = (index: string, user: string) => {
+    if (user.toLowerCase() === ZERO_ADDRESS) return;
+    const users = costUsers.get(index.toLowerCase()) ?? new Set<string>();
+    users.add(user.toLowerCase());
+    costUsers.set(index.toLowerCase(), users);
+  };
   for (const log of logs) {
     if (log.kind !== "decoded") continue;
+    if (log.eventName === "IndexInitialized") touch(log.address, log.args.depositor);
+    if (log.eventName === "SharesMinted" || log.eventName === "SharesBurned") touch(log.address, log.args.user);
+    if (log.eventName === "Transfer") {
+      touch(log.address, log.args.from);
+      touch(log.address, log.args.to);
+    }
     if (log.eventName === "PriceFeedRegistered") feeds.push(log.args.feed);
     if (log.eventName === "PriceFeedUpdated") feeds.push(log.args.newFeed);
     if (STATE_EVENTS.has(log.eventName)) eventIndexes.add(log.address.toLowerCase());
   }
-  return { rounds: await readFeedRounds(client, feeds, blockNumber), eventIndexes };
+  return { rounds: await readFeedRounds(client, feeds, blockNumber), eventIndexes, costUsers };
 }
 
 /** A Chainlink answer in USD with 18 decimals, as PriceFeedManager.getPrice normalises it. */
@@ -74,8 +92,20 @@ export async function runEndOfBlock(db: Db, chainId: number, block: BlockHeader,
     });
     changedAssets.add(row.asset);
   }
-  if (input.eventIndexes.size === 0 && changedAssets.size === 0) return;
-  await writeNavSnapshots(db, chainId, block, input.eventIndexes, changedAssets);
+  if (input.eventIndexes.size > 0 || changedAssets.size > 0) await writeNavSnapshots(db, chainId, block, input.eventIndexes, changedAssets);
+  await recomputeTouchedCosts(db, chainId, input.costUsers);
+}
+
+/**
+ * The personal cost of every (Index, wallet group) the block touched, recomputed from scratch with the function shared
+ * with the API (@oam/db, positionCost.ts). Each group once per Index, even when several of its wallets are in the block.
+ * A Transfer that is not of an Index (no Index row) touches nothing.
+ */
+export async function recomputeTouchedCosts(db: Db, chainId: number, costUsers: ReadonlyMap<string, ReadonlySet<string>>): Promise<void> {
+  for (const [index, users] of costUsers) {
+    if ((await db.index.count({ where: { chainId, address: index } })) === 0) continue;
+    await recomputeCostsOfUsers(db, chainId, index, users);
+  }
 }
 
 /**

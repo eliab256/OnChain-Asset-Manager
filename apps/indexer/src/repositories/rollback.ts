@@ -13,6 +13,7 @@ import { reopenPriceFeedProposalsAfter, reopenWeightProposalsAfter } from "./pro
 import type { StoredBlock } from "./blocks.js";
 import { setCheckpoint } from "./checkpoint.js";
 import type { Db } from "./db.js";
+import { recomputeCostsOfUsers } from "@oam/db";
 import { recomputeIndexState } from "./state.js";
 
 /** What a rollback removed and recomputed: for the log line and the tests. */
@@ -125,7 +126,11 @@ export async function rollbackAfter(
 
   let recomputedIndexes = 0;
   for (const [index, users] of touched) {
-    if (await recomputeIndexState(db, chainId, index, [...users])) recomputedIndexes++;
+    if (!(await recomputeIndexState(db, chainId, index, [...users]))) continue;
+    recomputedIndexes++;
+    // The personal cost of the groups of the touched users (db.md, "Costo delle posizioni": recomputed after a reorg).
+    // TransferCost rows of deleted transfers went with them (cascade), PositionCost rows with deleted positions.
+    await recomputeCostsOfUsers(db, chainId, index, users);
   }
   // After the cut of RawEvent and ShareTransfer: the last Approval and Transfer left are those up to the common block.
   const allowances = await recomputeAllowancesAfter(db, chainId, common.number, allowancesAtCommon);
