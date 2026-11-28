@@ -9,6 +9,7 @@
 import { zeroAddress } from "viem";
 import { recomputeAllowancesAfter } from "./allowances.js";
 import { rollbackPriceFeeds, type FeedConfig } from "./priceFeeds.js";
+import { rollbackMultisig, type SignatureToCheck } from "./multisig.js";
 import { rebuildRoleMembers } from "./roles.js";
 import { reopenPriceFeedProposalsAfter, reopenWeightProposalsAfter } from "./proposals.js";
 import type { StoredBlock } from "./blocks.js";
@@ -38,6 +39,11 @@ export type RollbackSummary = {
   priceFeedsRestored: number;
   /** RoleMember rows of the chain after the rebuild from the role events left. */
   roleMembers: number;
+  multisigTransactions: number;
+  multisigUnexecuted: number;
+  /** MultisigConfirmation rows after the rebuild, and signatures back to VALID. */
+  multisigConfirmations: number;
+  multisigSignaturesRestored: number;
   /** Index rows created after the common block, deleted with their children (cascade). */
   indexes: number;
   /** Contract rows with startBlock after the common block: the Index discovered in the cancelled blocks. */
@@ -90,6 +96,7 @@ async function touchedAfter(db: Db, chainId: number, blockNumber: bigint): Promi
  * @param allowancesAtCommon allowance(owner, spender) at `common` for every row of allowancesUpdatedAfter, by allowanceId:
  *   read over RPC before the transaction (no RPC call inside it, db.md "Reorg", point 1).
  * @param feedsAtCommon The feed each changed PriceFeed had at `common` (feedConfigsAt), with decimals read over RPC.
+ * @param signatures The signatures to re-check (signaturesToCheckAfter) and getConfirmNonce at `common` by signature id.
  */
 export async function rollbackAfter(
   db: Db,
@@ -97,6 +104,7 @@ export async function rollbackAfter(
   common: StoredBlock,
   allowancesAtCommon: ReadonlyMap<string, bigint> = new Map(),
   feedsAtCommon: readonly FeedConfig[] = [],
+  signatures: { toCheck: readonly SignatureToCheck[]; nonces: ReadonlyMap<bigint, bigint> } = { toCheck: [], nonces: new Map() },
 ): Promise<RollbackSummary> {
   const after = { chainId, blockNumber: { gt: common.number } };
   const touched = await touchedAfter(db, chainId, common.number);
@@ -121,6 +129,7 @@ export async function rollbackAfter(
   const priceFeeds = await rollbackPriceFeeds(db, chainId, common.number, feedsAtCommon);
   // After RawEvent was cut: the role events left are those up to the common block.
   const roleMembers = await rebuildRoleMembers(db, chainId);
+  const multisig = await rollbackMultisig(db, chainId, common, signatures.toCheck, signatures.nonces);
   const blocks = await db.block.deleteMany({ where: { chainId, number: { gt: common.number } } });
   // The Index created in a cancelled block, and with it (cascade) every row that refers to it.
   const indexes = await db.index.deleteMany({ where: { chainId, createdBlock: { gt: common.number } } });
@@ -160,6 +169,10 @@ export async function rollbackAfter(
     priceFeedsDeleted: priceFeeds.deleted,
     priceFeedsRestored: priceFeeds.restored,
     roleMembers,
+    multisigTransactions: multisig.transactions,
+    multisigUnexecuted: multisig.unexecuted,
+    multisigConfirmations: multisig.confirmations,
+    multisigSignaturesRestored: multisig.signaturesRestored,
     indexes: indexes.count,
     contracts: contracts.count,
     tokens: tokens.count,

@@ -3,6 +3,7 @@
 // or a stored hash that does not match (ParentHashMismatchError, StoredBlockMismatchError).
 // Every RPC read happens in the walk, before the transaction opens (indexer.md §4, "RPC e transazione").
 import type { PrismaClient } from "@oam/db";
+import { multiSigWalletAbi } from "@oam/abi";
 import { erc20Abi, type Address, type PublicClient } from "viem";
 import { fetchBlockHeader } from "./chain/blocks.js";
 import { readFeedDecimals } from "./chain/feeds.js";
@@ -12,6 +13,7 @@ import { errorFields, logger } from "./logger.js";
 import { allowanceId, allowancesUpdatedAfter } from "./repositories/allowances.js";
 import { getLowestStoredBlock, getStoredBlock, type StoredBlock } from "./repositories/blocks.js";
 import { recordIndexerError } from "./repositories/errors.js";
+import { signaturesToCheckAfter, type SignatureToCheck } from "./repositories/multisig.js";
 import { feedConfigsAt, type FeedConfig } from "./repositories/priceFeeds.js";
 import { rollbackAfter, type RollbackSummary } from "./repositories/rollback.js";
 
@@ -164,6 +166,26 @@ async function readFeedsAtCommon(deps: ReorgDeps, common: bigint): Promise<FeedC
   return restored;
 }
 
+/**
+ * The MultiSig signatures a rollback re-checks (signaturesToCheckAfter, read while RawEvent still has the cancelled
+ * events), with getConfirmNonce(txId, signer) at `common` over RPC: before the transaction, as readAllowancesAtCommon.
+ */
+async function readSignatureNoncesAtCommon(deps: ReorgDeps, common: bigint): Promise<{ toCheck: SignatureToCheck[]; nonces: Map<bigint, bigint> }> {
+  const toCheck = await signaturesToCheckAfter(deps.prisma, deps.chainId, common);
+  const nonces = new Map<bigint, bigint>();
+  for (const s of toCheck) {
+    const nonce = await readContractAt(deps.client, {
+      address: s.wallet as Address,
+      abi: multiSigWalletAbi,
+      functionName: "getConfirmNonce",
+      args: [s.txId, s.signer as Address],
+      blockNumber: common,
+    });
+    nonces.set(s.id, nonce);
+  }
+  return { toCheck, nonces };
+}
+
 export type ReorgResult = {
   /** The block whose check failed. */
   detectedAt: bigint;
@@ -204,7 +226,8 @@ export async function rollbackReorg(deps: ReorgDeps, detectedAt: bigint): Promis
 
   const allowancesAtCommon = await readAllowancesAtCommon(deps, common.number);
   const feedsAtCommon = await readFeedsAtCommon(deps, common.number);
-  const summary = await prisma.$transaction((tx) => rollbackAfter(tx, chainId, common, allowancesAtCommon, feedsAtCommon), {
+  const signatures = await readSignatureNoncesAtCommon(deps, common.number);
+  const summary = await prisma.$transaction((tx) => rollbackAfter(tx, chainId, common, allowancesAtCommon, feedsAtCommon, signatures), {
     timeout: ROLLBACK_TX_TIMEOUT_MS,
     maxWait: ROLLBACK_TX_MAX_WAIT_MS,
   });

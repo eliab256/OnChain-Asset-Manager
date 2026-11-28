@@ -3,6 +3,7 @@ import { approval, indexInitialized, indexRebalanced, sharesBurned, sharesMinted
 import { indexActionFailed, indexActionTriggered, indexCreated } from "./indexManager.js";
 import { priceFeedRegistered, priceFeedUpdateCancelled, priceFeedUpdated, priceFeedUpdateProposed } from "./priceFeeds.js";
 import { roleGranted, roleRevoked } from "./roles.js";
+import { confirmationRevoked, multiSigInitialized, transactionConfirmed, transactionExecuted, transactionSubmitted } from "./multisig.js";
 import type { HandlerMap } from "./types.js";
 import {
   feesCollected,
@@ -15,12 +16,14 @@ import {
 
 export const handlers: HandlerMap = {
   Approval: approval,
+  ConfirmationRevoked: confirmationRevoked,
   FeesCollected: feesCollected,
   IndexActionFailed: indexActionFailed,
   IndexActionTriggered: indexActionTriggered,
   IndexCreated: indexCreated,
   IndexInitialized: indexInitialized,
   IndexRebalanced: indexRebalanced,
+  MultiSigInitialized: multiSigInitialized,
   PriceFeedRegistered: priceFeedRegistered,
   PriceFeedUpdateCancelled: priceFeedUpdateCancelled,
   PriceFeedUpdated: priceFeedUpdated,
@@ -29,6 +32,9 @@ export const handlers: HandlerMap = {
   RoleRevoked: roleRevoked,
   SharesBurned: sharesBurned,
   SharesMinted: sharesMinted,
+  TransactionConfirmed: transactionConfirmed,
+  TransactionExecuted: transactionExecuted,
+  TransactionSubmitted: transactionSubmitted,
   Transfer: transfer,
   WeightsUpdateCancelled: weightsUpdateCancelled,
   WeightsUpdated: weightsUpdated,

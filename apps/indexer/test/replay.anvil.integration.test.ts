@@ -4,7 +4,7 @@
 // a rebalance, a fee collection...). Needs anvil with the deployment of deployments/31337.json (make dev, or
 // anvil --load-state .anvil/31337.json); the transactions are reverted at the end.
 import { protocolAddresses } from "@oam/abi";
-import { IndexManagerCalls } from "@oam/sdk";
+import { IndexManagerCalls, MultiSigCalls } from "@oam/sdk";
 import { createTestClient, erc20Abi, http, maxUint256, type Address, type Hex, type PublicClient } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handlers } from "../src/handlers/index.js";
@@ -14,6 +14,7 @@ import { ANVIL_CHAIN_ID, probeAnvil, testRpcUrl } from "./helpers/anvil.js";
 import { resetDatabase, useTestDatabase } from "./helpers/db.js";
 import { assertDumpCoversSchema, dumpChainState, NOT_CHAIN_STATE, type ChainStateDump } from "./helpers/dump.js";
 import { prepareMint } from "./helpers/mint.js";
+import { multiSigDriver } from "./helpers/multisig.js";
 
 const probe = await probeAnvil();
 const fixed = protocolAddresses[ANVIL_CHAIN_ID];
@@ -71,6 +72,12 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
     await minter.sendAsMultiSig(IndexManagerCalls.proposeNewWeightsCallParameters({ ...single, newWeight0: 450_000n }));
     await minter.sendAsMultiSig(IndexManagerCalls.cancelWeightUpdateCallParameters(single));
     await minter.sendAsKeeper("feeCollector", IndexManagerCalls.collectFeesCallParameters(single));
+    // Step 15: a MultiSig proposal confirmed by two owners and executed.
+    const ms = multiSigDriver(testRpcUrl());
+    const { txId } = await ms.submit(THIRD);
+    await ms.send(0, MultiSigCalls.confirmCallParameters({ multiSig: ms.multiSig, txId }));
+    await ms.send(1, MultiSigCalls.confirmCallParameters({ multiSig: ms.multiSig, txId }));
+    await ms.send(2, MultiSigCalls.executeCallParameters({ multiSig: ms.multiSig, txId }));
 
     await resetDatabase(db());
     await backfill(deps(), fixed);
@@ -89,7 +96,7 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
 
   it("a backfill from an empty database gives the same dump as the first one", async () => {
     // The comparison means something only if the tables of the done steps have rows.
-    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Rebalance", "IndexActionLog", "WeightProposal", "FeeCollection", "PriceFeed", "PricePoint", "NavSnapshot", "PositionCost", "TransferCost", "RoleMember", "Checkpoint"]) {
+    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Rebalance", "IndexActionLog", "WeightProposal", "FeeCollection", "PriceFeed", "PricePoint", "NavSnapshot", "PositionCost", "TransferCost", "RoleMember", "MultisigWallet", "MultisigTransaction", "MultisigConfirmation", "Checkpoint"]) {
       expect(reference[model]?.length, model).toBeGreaterThan(0);
     }
     expect(await replay()).toEqual(reference);
