@@ -9,6 +9,7 @@
 import { zeroAddress } from "viem";
 import { recomputeAllowancesAfter } from "./allowances.js";
 import { rollbackPriceFeeds, type FeedConfig } from "./priceFeeds.js";
+import { rebuildRoleMembers } from "./roles.js";
 import { reopenPriceFeedProposalsAfter, reopenWeightProposalsAfter } from "./proposals.js";
 import type { StoredBlock } from "./blocks.js";
 import { setCheckpoint } from "./checkpoint.js";
@@ -35,6 +36,8 @@ export type RollbackSummary = {
   /** PriceFeed rows registered after the common block (deleted) and pointed back at their old feed (restored). */
   priceFeedsDeleted: number;
   priceFeedsRestored: number;
+  /** RoleMember rows of the chain after the rebuild from the role events left. */
+  roleMembers: number;
   /** Index rows created after the common block, deleted with their children (cascade). */
   indexes: number;
   /** Contract rows with startBlock after the common block: the Index discovered in the cancelled blocks. */
@@ -100,6 +103,9 @@ export async function rollbackAfter(
 
   const trades = await db.trade.deleteMany({ where: after });
   const shareTransfers = await db.shareTransfer.deleteMany({ where: after });
+  // First, with the other event tables: everything below that reads RawEvent (weights, allowances, roles, feeds)
+  // must see only the events up to the common block.
+  const rawEvents = await db.rawEvent.deleteMany({ where: after });
   const rebalances = await db.rebalance.deleteMany({ where: after });
   const indexActionLogs = await db.indexActionLog.deleteMany({ where: after });
   const weightProposals = await db.weightProposal.deleteMany({ where: after });
@@ -113,7 +119,8 @@ export async function rollbackAfter(
   const priceFeedProposalsReopened = await reopenPriceFeedProposalsAfter(db, chainId, common);
   // After PricePoint: last* goes back to the last round left of each feed.
   const priceFeeds = await rollbackPriceFeeds(db, chainId, common.number, feedsAtCommon);
-  const rawEvents = await db.rawEvent.deleteMany({ where: after });
+  // After RawEvent was cut: the role events left are those up to the common block.
+  const roleMembers = await rebuildRoleMembers(db, chainId);
   const blocks = await db.block.deleteMany({ where: { chainId, number: { gt: common.number } } });
   // The Index created in a cancelled block, and with it (cascade) every row that refers to it.
   const indexes = await db.index.deleteMany({ where: { chainId, createdBlock: { gt: common.number } } });
@@ -152,6 +159,7 @@ export async function rollbackAfter(
     priceFeedProposalsReopened,
     priceFeedsDeleted: priceFeeds.deleted,
     priceFeedsRestored: priceFeeds.restored,
+    roleMembers,
     indexes: indexes.count,
     contracts: contracts.count,
     tokens: tokens.count,

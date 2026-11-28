@@ -2,7 +2,7 @@
 
 Regole e struttura dell'indexer off-chain. Legge i blocchi della chain, decodifica gli eventi del protocollo e scrive le tabelle di `@oam/db`. Se cambi una convenzione descritta in questo file, aggiornalo nello stesso commit.
 
-**Stato (2026-11-28): passi 1-13 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, feed, prezzi e NAV, costo personale delle posizioni, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
+**Stato (2026-11-28): passi 1-14 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, feed, prezzi e NAV, costo personale delle posizioni, ruoli, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
 
 Cosa sta dove:
 
@@ -117,6 +117,7 @@ src/
     fees.ts           insertFeeCollection
     priceFeeds.ts     PriceFeed e PricePoint: insert, cambio di feed, round nuovi, rollbackPriceFeeds
     nav.ts            insertNavSnapshot
+    roles.ts          RoleMember: grantRole, revokeRole, rebuildRoleMembers (rollback)
   endOfBlock.ts     passi di fine blocco: lettura dei feed prima della transazione, scadenze, round, NavSnapshot e costo personale dentro
   pipeline.ts       processRange(from, to) e processBlock; su un reorg chiama reorg.ts e riparte
   reorg.ts          findCommonAncestor, rollbackReorg, rollbackIfRewound: risalita via RPC (limite di finalità), poi rollbackAfter in una transazione
@@ -304,6 +305,12 @@ Scelte del passo 13 (`TransferCost` e `PositionCost`, 2026-11-28):
 - **Rollback.** Le righe `TransferCost` dei trasferimenti annullati se ne vanno a cascata con `ShareTransfer`, le `PositionCost` delle posizioni cancellate con `Position`. Dopo il ricalcolo di `Index` e `Position`, `rollbackAfter` richiama `recomputeCostsOfUsers` per gli utenti toccati.
 - **Bug trovato scrivendolo.** La prima versione scriveva `PositionCost` solo per i wallet con eventi di costo: dopo un rollback che toglieva tutti gli eventi di un wallet, la sua riga vecchia restava. Ora ogni wallet del gruppo con una `Position` ha la sua riga, a zero se serve, ed è la regola aggiunta a `db.md`.
 
+Scelte del passo 14 (ruoli, 2026-11-28):
+
+- **Handler** (`src/handlers/roles.ts`). `RoleGranted` scrive la riga di (contratto, ruolo, account) con chi l'ha concessa e dove; `RoleRevoked` la toglie. Valgono per l'IndexManager e il `TimelockController`, gli unici `AccessControl` del protocollo. OZ emette `RoleGranted` solo se l'account non aveva il ruolo e `RoleRevoked` solo se lo aveva, quindi la tabella segue gli eventi senza controlli. Tutti e due scrivono solo su un blocco nuovo (`blockIsNew`): rielaborato, un vecchio `RoleGranted` ridarebbe un ruolo revocato dopo.
+- **Rollback.** `rebuildRoleMembers` svuota la tabella della chain e riapplica in ordine i `RoleGranted` / `RoleRevoked` rimasti in `RawEvent`. Una regola sola invece di due (sistemare le righe toccate), e gli eventi dei ruoli sono poche decine.
+- **Bug di ordine trovato qui.** In `rollbackAfter` la cancellazione di `RawEvent` era finita dopo le operazioni aggiunte nei passi 11 e 12, e `rebuildRoleMembers` rileggeva anche il `RoleRevoked` del blocco annullato. Ora `RawEvent` si cancella per prima, insieme alle altre tabelle di eventi, e un commento dice perché.
+
 ## 6. Reorg
 
 Le regole sono in `db.md`, sezione "Reorg". Qui c'è come le applica il codice (passo 7 della roadmap, 2026-11-28).
@@ -341,7 +348,7 @@ Su anvil un reorg si provoca con `evm_snapshot` / `evm_revert` (più un blocco m
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-13 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV, costo personale).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-14 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV, costo personale, ruoli).
 
 ## 8. Verifica a mano
 

@@ -2,6 +2,7 @@
 import { approval, indexInitialized, indexRebalanced, sharesBurned, sharesMinted, transfer } from "./indexContract.js";
 import { indexActionFailed, indexActionTriggered, indexCreated } from "./indexManager.js";
 import { priceFeedRegistered, priceFeedUpdateCancelled, priceFeedUpdated, priceFeedUpdateProposed } from "./priceFeeds.js";
+import { roleGranted, roleRevoked } from "./roles.js";
 import type { HandlerMap } from "./types.js";
 import {
   feesCollected,
@@ -24,6 +25,8 @@ export const handlers: HandlerMap = {
   PriceFeedUpdateCancelled: priceFeedUpdateCancelled,
   PriceFeedUpdated: priceFeedUpdated,
   PriceFeedUpdateProposed: priceFeedUpdateProposed,
+  RoleGranted: roleGranted,
+  RoleRevoked: roleRevoked,
   SharesBurned: sharesBurned,
   SharesMinted: sharesMinted,
   Transfer: transfer,
