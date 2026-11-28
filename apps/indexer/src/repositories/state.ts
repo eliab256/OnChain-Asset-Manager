@@ -10,7 +10,8 @@
 //   ShareTransfer rows (createdBlock when there are none);
 // - holderCount is the number of positions with a positive balance;
 // - reserves are seed + mints − redeems + (after − before) of every Rebalance SUCCESS, accruedFees the fees of mints and
-//   redeems; initialized follows the Trade SEED, initializer the IndexActionLog INITIALIZE paired with it.
+//   redeems after the last FeeCollection; initialized follows the Trade SEED, initializer the IndexActionLog INITIALIZE
+//   paired with it; the weights are those of the last WeightsUpdated in RawEvent (the initial ones without it).
 // Later steps of the roadmap (rebalance, fees, weights) extend these functions with their tables.
 import { IndexAction, RebalanceOutcome, TradeKind } from "@oam/db";
 import { zeroAddress } from "viem";
@@ -110,14 +111,17 @@ export async function recomputePositions(db: Db, chainId: number, indexAddress: 
 
 /**
  * Rebuilds the amounts of an Index from Trade, ShareTransfer and Position: totalSupply, reserves, accruedFees,
- * holderCount, updatedBlock and the initialization (initialized, initializedBlock, initializedAt from the Trade SEED,
+ * holderCount, updatedBlock, the current weights and the initialization (initialized, initializedBlock, initializedAt from the Trade SEED,
  * initializer from the IndexActionLog INITIALIZE paired with it; without a seed all of them go back to empty). Call it after recomputePositions, since holderCount counts the positions.
- * Name, assets and weights are left as they are (no event of today's handlers changes them).
+ * Name, assets and initial weights are left as they are (no event changes them).
  * @returns false if the Index does not exist (deleted by the rollback, nothing to do).
  */
 export async function recomputeIndex(db: Db, chainId: number, indexAddress: string): Promise<boolean> {
   const address = indexAddress.toLowerCase();
-  const row = await db.index.findUnique({ where: { chainId_address: { chainId, address } }, select: { createdBlock: true } });
+  const row = await db.index.findUnique({
+    where: { chainId_address: { chainId, address } },
+    select: { createdBlock: true, initialWeight0: true, initialWeight1: true },
+  });
   if (row === null) return false;
   const where = { chainId, indexAddress: address };
 
@@ -152,6 +156,26 @@ export async function recomputeIndex(db: Db, chainId: number, indexAddress: stri
           orderBy: { logIndex: "asc" },
           select: { caller: true },
         });
+  // Fees: what the trades after the last collection added (FeesCollected sets accruedFees to zero, the trades add to it).
+  const lastCollection = await db.feeCollection.findFirst({
+    where,
+    orderBy: [{ blockNumber: "desc" }, { logIndex: "desc" }],
+    select: { blockNumber: true, logIndex: true },
+  });
+  const feesSince = await db.trade.aggregate({
+    where:
+      lastCollection === null
+        ? where
+        : { ...where, OR: [{ blockNumber: { gt: lastCollection.blockNumber } }, { blockNumber: lastCollection.blockNumber, logIndex: { gt: lastCollection.logIndex } }] },
+    _sum: { feeAmount: true },
+  });
+  // Weights: the last WeightsUpdated of the Index that is still in RawEvent, so a missed proposal does not matter.
+  const lastWeights = await db.rawEvent.findFirst({
+    where: { chainId, address, eventName: "WeightsUpdated" },
+    orderBy: [{ blockNumber: "desc" }, { logIndex: "desc" }],
+    select: { blockNumber: true, args: true },
+  });
+  const weights = lastWeights === null ? null : (lastWeights.args as { asset0Weight: string; asset1Weight: string });
   const moved0 = toBig(rebalances._sum.asset0ReserveAfter) - toBig(rebalances._sum.asset0ReserveBefore);
   const moved1 = toBig(rebalances._sum.asset1ReserveAfter) - toBig(rebalances._sum.asset1ReserveBefore);
 
@@ -161,7 +185,9 @@ export async function recomputeIndex(db: Db, chainId: number, indexAddress: stri
       totalSupply: (toBig(minted._sum.value) - toBig(burned._sum.value)).toString(),
       reserve0: (toBig(seed._sum.asset0Amount) + toBig(mints._sum.asset0Amount) - toBig(redeems._sum.asset0Amount) + moved0).toString(),
       reserve1: (toBig(seed._sum.asset1Amount) + toBig(mints._sum.asset1Amount) - toBig(redeems._sum.asset1Amount) + moved1).toString(),
-      accruedFees: (toBig(mints._sum.feeAmount) + toBig(redeems._sum.feeAmount)).toString(),
+      accruedFees: toBig(feesSince._sum.feeAmount).toString(),
+      weight0: weights === null ? row.initialWeight0 : Number(weights.asset0Weight),
+      weight1: weights === null ? row.initialWeight1 : Number(weights.asset1Weight),
       holderCount,
       updatedBlock:
         maxOf(
@@ -171,6 +197,8 @@ export async function recomputeIndex(db: Db, chainId: number, indexAddress: stri
           redeems._max.blockNumber,
           rebalances._max.blockNumber,
           lastTransfer._max.blockNumber,
+          lastCollection?.blockNumber,
+          lastWeights?.blockNumber,
         ) ??
         row.createdBlock,
       ...(seedRow === null

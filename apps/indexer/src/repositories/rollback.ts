@@ -2,11 +2,13 @@
 // the current-state tables are recomputed for what the deleted rows touched, and the checkpoint goes back to the
 // common block. The caller runs it inside one database transaction: stopped halfway, it would leave a checkpoint on
 // a deleted block or rows of cancelled blocks behind a checkpoint already moved back.
-// IndexerError is never deleted (point 6). Today the event tables are Trade, ShareTransfer, Rebalance and
-// IndexActionLog, and the current-state tables Index, Position and Allowance; every later step of the roadmap adds its
-// own tables here.
+// IndexerError is never deleted (point 6). Today the event tables are Trade, ShareTransfer, Rebalance, IndexActionLog,
+// WeightProposal and FeeCollection, and the current-state tables Index, Position and Allowance; every later step of the
+// roadmap adds its own tables here. WeightProposal is both: rows proposed after the common block go, rows closed after
+// it open again.
 import { zeroAddress } from "viem";
 import { recomputeAllowancesAfter } from "./allowances.js";
+import { reopenWeightProposalsAfter } from "./proposals.js";
 import type { StoredBlock } from "./blocks.js";
 import { setCheckpoint } from "./checkpoint.js";
 import type { Db } from "./db.js";
@@ -20,6 +22,10 @@ export type RollbackSummary = {
   shareTransfers: number;
   rebalances: number;
   indexActionLogs: number;
+  weightProposals: number;
+  feeCollections: number;
+  /** Proposals closed after the common block and open again, and EXPIRED ones back to PENDING. */
+  weightProposalsReopened: number;
   /** Index rows created after the common block, deleted with their children (cascade). */
   indexes: number;
   /** Contract rows with startBlock after the common block: the Index discovered in the cancelled blocks. */
@@ -39,12 +45,13 @@ export type RollbackSummary = {
  */
 async function touchedAfter(db: Db, chainId: number, blockNumber: bigint): Promise<Map<string, Set<string>>> {
   const where = { chainId, blockNumber: { gt: blockNumber } };
-  const [trades, transfers, rebalances, actions] = await Promise.all([
+  const [trades, transfers, rebalances, actions, fees] = await Promise.all([
     db.trade.findMany({ where, select: { indexAddress: true, user: true }, distinct: ["indexAddress", "user"] }),
     db.shareTransfer.findMany({ where, select: { indexAddress: true, from: true, to: true }, distinct: ["indexAddress", "from", "to"] }),
     db.rebalance.findMany({ where, select: { indexAddress: true }, distinct: ["indexAddress"] }),
     // An INITIALIZE trigger gives the initializer: its Index is recomputed even when nothing else of it changed.
     db.indexActionLog.findMany({ where, select: { indexAddress: true }, distinct: ["indexAddress"] }),
+    db.feeCollection.findMany({ where, select: { indexAddress: true }, distinct: ["indexAddress"] }),
   ]);
   const touched = new Map<string, Set<string>>();
   const add = (index: string, user: string) => {
@@ -53,7 +60,7 @@ async function touchedAfter(db: Db, chainId: number, blockNumber: bigint): Promi
     users.add(user);
     touched.set(index, users);
   };
-  for (const row of [...rebalances, ...actions]) if (!touched.has(row.indexAddress)) touched.set(row.indexAddress, new Set());
+  for (const row of [...rebalances, ...actions, ...fees]) if (!touched.has(row.indexAddress)) touched.set(row.indexAddress, new Set());
   for (const row of trades) add(row.indexAddress, row.user);
   for (const row of transfers) {
     // An Index touched only by a mint or burn of the zero address still needs its supply recomputed.
@@ -84,6 +91,11 @@ export async function rollbackAfter(
   const shareTransfers = await db.shareTransfer.deleteMany({ where: after });
   const rebalances = await db.rebalance.deleteMany({ where: after });
   const indexActionLogs = await db.indexActionLog.deleteMany({ where: after });
+  const weightProposals = await db.weightProposal.deleteMany({ where: after });
+  const feeCollections = await db.feeCollection.deleteMany({ where: after });
+  // The proposals that survive but were closed (or expired) in a cancelled block: open again. Their Index recomputes its weights.
+  const reopened = await reopenWeightProposalsAfter(db, chainId, common);
+  for (const index of reopened.indexes) if (!touched.has(index)) touched.set(index, new Set());
   const rawEvents = await db.rawEvent.deleteMany({ where: after });
   const blocks = await db.block.deleteMany({ where: { chainId, number: { gt: common.number } } });
   // The Index created in a cancelled block, and with it (cascade) every row that refers to it.
@@ -110,6 +122,9 @@ export async function rollbackAfter(
     shareTransfers: shareTransfers.count,
     rebalances: rebalances.count,
     indexActionLogs: indexActionLogs.count,
+    weightProposals: weightProposals.count,
+    feeCollections: feeCollections.count,
+    weightProposalsReopened: reopened.reopened + reopened.unexpired,
     indexes: indexes.count,
     contracts: contracts.count,
     tokens: tokens.count,

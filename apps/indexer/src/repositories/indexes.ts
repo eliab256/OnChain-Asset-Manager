@@ -110,3 +110,19 @@ export async function getReserves(db: Db, chainId: number, address: string): Pro
   const row = await db.index.findUniqueOrThrow({ where: { chainId_address: { chainId, address: address.toLowerCase() } }, select: { reserve0: true, reserve1: true } });
   return { reserve0: BigInt(row.reserve0.toFixed()), reserve1: BigInt(row.reserve1.toFixed()) };
 }
+
+/** Sets the current weights of an Index (WeightsUpdated) and moves updatedBlock. */
+export async function setIndexWeights(db: Db, chainId: number, address: string, weight0: number, weight1: number, blockNumber: bigint): Promise<void> {
+  await db.index.update({ where: { chainId_address: { chainId, address: address.toLowerCase() } }, data: { weight0, weight1, updatedBlock: blockNumber } });
+}
+
+/**
+ * Sets accruedFees to zero (FeesCollected) and moves updatedBlock.
+ * @returns The accrued fees before, for the check against the event's amount (db.md, "Controllo sulle fee").
+ */
+export async function resetAccruedFees(db: Db, chainId: number, address: string, blockNumber: bigint): Promise<bigint> {
+  const where = { chainId_address: { chainId, address: address.toLowerCase() } };
+  const before = await db.index.findUniqueOrThrow({ where, select: { accruedFees: true } });
+  await db.index.update({ where, data: { accruedFees: "0", updatedBlock: blockNumber } });
+  return BigInt(before.accruedFees.toFixed());
+}

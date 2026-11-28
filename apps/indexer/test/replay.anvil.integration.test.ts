@@ -61,6 +61,16 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
     await minter.sendAsKeeper("rebalancer", IndexManagerCalls.rebalanceCallParameters(single));
     await minter.movePrice(minter.assets.asset1, 80n, 100n);
     await minter.sendAsKeeper("rebalancer", IndexManagerCalls.rebalanceManyCallParameters({ indexManager: fixed.indexManager, indexes: [minter.index, minter.index] }));
+    // Step 11: a weights update proposed, executed after 2 days, a second one overwritten, a cancel, a fee collection.
+    const DAY = 24n * 60n * 60n;
+    await minter.sendAsMultiSig(IndexManagerCalls.proposeNewWeightsCallParameters({ ...single, newWeight0: 600_000n }));
+    await minter.timeTravel(2n * DAY + 60n);
+    await minter.sendAsKeeper("rebalancer", IndexManagerCalls.executeWeightUpdateCallParameters(single));
+    await minter.sendAsMultiSig(IndexManagerCalls.proposeNewWeightsCallParameters({ ...single, newWeight0: 550_000n }));
+    await minter.timeTravel(2n * DAY + 60n);
+    await minter.sendAsMultiSig(IndexManagerCalls.proposeNewWeightsCallParameters({ ...single, newWeight0: 450_000n }));
+    await minter.sendAsMultiSig(IndexManagerCalls.cancelWeightUpdateCallParameters(single));
+    await minter.sendAsKeeper("feeCollector", IndexManagerCalls.collectFeesCallParameters(single));
 
     await resetDatabase(db());
     await backfill(deps(), fixed);
@@ -79,7 +89,7 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
 
   it("a backfill from an empty database gives the same dump as the first one", async () => {
     // The comparison means something only if the tables of the done steps have rows.
-    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Rebalance", "IndexActionLog", "Checkpoint"]) {
+    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Rebalance", "IndexActionLog", "WeightProposal", "FeeCollection", "Checkpoint"]) {
       expect(reference[model]?.length, model).toBeGreaterThan(0);
     }
     expect(await replay()).toEqual(reference);

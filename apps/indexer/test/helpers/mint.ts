@@ -15,8 +15,11 @@ import {
   keccak256,
   parseAbi,
   stringToHex,
+  type Account,
   type Address,
   type TransactionReceipt,
+  type Transport,
+  type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ANVIL_CHAIN_ID } from "./anvil.js";
@@ -60,6 +63,10 @@ export type Minter = {
   movePrice: (asset: Address, num: bigint, den: bigint) => Promise<void>;
   /** Sends a call built by the SDK from a keeper: 1 transaction, 1 block. Throws if it reverts. */
   sendAsKeeper: (who: Keeper, call: MethodParameters) => Promise<TransactionReceipt>;
+  /** Sends a call built by the SDK from the impersonated MultiSig: 1 transaction, 1 block. Throws if it reverts. */
+  sendAsMultiSig: (call: MethodParameters) => Promise<TransactionReceipt>;
+  /** Moves the chain's clock forward by `seconds` (one block), then refreshes the mock feeds, which go stale after 1h15m. */
+  timeTravel: (seconds: bigint) => Promise<void>;
   /** The two assets of the Index, checksummed as the contracts return them. */
   assets: { asset0: Address; asset1: Address };
   /** Funds `who` (default "buyer") with `usdcAmount`, approves the Index and buys: 3 transactions, 3 blocks. Returns the buy's receipt. */
@@ -94,7 +101,7 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
   };
   const { indexManager, router, priceFeedManager, usdc } = protocolAddresses[ANVIL_CHAIN_ID];
 
-  async function send(wallet: typeof deployer, call: MethodParameters): Promise<TransactionReceipt> {
+  async function send(wallet: WalletClient<Transport, typeof anvil, Account>, call: MethodParameters): Promise<TransactionReceipt> {
     const hash = await wallet.sendTransaction({ to: call.to, data: call.calldata, value: call.value, chain: anvil, account: wallet.account });
     const receipt = await publicClient.waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") throw new Error(`transaction to ${call.to} reverted (${hash})`);
@@ -115,13 +122,23 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
   ]);
   for (const wallet of [...Object.values(buyers), ...Object.values(keepers)]) await testClient.setBalance({ address: wallet.account.address, value: 10n ** 20n });
 
-  // Feeds: the same answer with a fresh timestamp.
+  // Feeds: the same answer with a fresh timestamp. Again after every jump in time (timeTravel).
   const tokens = [usdc, asset0, asset1];
-  for (const asset of tokens) {
-    const { feed } = await publicClient.readContract(PriceFeedReads.feedConfigRead({ priceFeedManager, asset }));
-    const answer = await publicClient.readContract({ address: feed, abi: mockFeedAbi, functionName: "latestAnswer" });
-    await send(deployer, { to: feed, calldata: encodeFunctionData({ abi: mockFeedAbi, functionName: "updateAnswer", args: [answer] }), value: 0n });
+  async function refreshFeeds(): Promise<void> {
+    for (const asset of tokens) {
+      const { feed } = await publicClient.readContract(PriceFeedReads.feedConfigRead({ priceFeedManager, asset }));
+      const answer = await publicClient.readContract({ address: feed, abi: mockFeedAbi, functionName: "latestAnswer" });
+      await send(deployer, { to: feed, calldata: encodeFunctionData({ abi: mockFeedAbi, functionName: "updateAnswer", args: [answer] }), value: 0n });
+    }
   }
+  await refreshFeeds();
+
+  // The MultiSig holds ASSET_MANAGER_ROLE (weights proposals and cancels): a contract, so it is impersonated rather than
+  // driven through its 2-of-3 flow, which step 15 tests on its own.
+  const { multiSigWallet } = protocolAddresses[ANVIL_CHAIN_ID];
+  await testClient.impersonateAccount({ address: multiSigWallet });
+  await testClient.setBalance({ address: multiSigWallet, value: 10n ** 20n });
+  const multiSig = createWalletClient({ chain: anvil, transport, account: multiSigWallet });
 
   // Mock router: rates from the PriceFeedManager prices, and liquidity of every token. Again after every price move.
   async function syncRouter(): Promise<void> {
@@ -190,6 +207,12 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     keeperOf: (who) => keepers[who].account.address,
     movePrice,
     sendAsKeeper: (who, call) => send(keepers[who], call),
+    sendAsMultiSig: (call) => send(multiSig, call),
+    async timeTravel(seconds) {
+      await testClient.increaseTime({ seconds: Number(seconds) });
+      await testClient.mine({ blocks: 1 });
+      await refreshFeeds();
+    },
     assets: { asset0, asset1 },
     mint,
     transferShares,

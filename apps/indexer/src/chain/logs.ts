@@ -120,7 +120,9 @@ export function decodeLog(log: Log): ChainLog {
       ...location,
       kind: "decoded",
       eventName: decoded.eventName,
-      args: event === undefined ? decoded.args : normalizeArgs(event.inputs, decoded.args),
+      // An event without parameters (WeightsUpdateRebalanceSkipped) comes from viem with args undefined: {} keeps the
+      // type of every other event and has a JSON form for RawEvent.
+      args: event === undefined ? (decoded.args ?? {}) : normalizeArgs(event.inputs, decoded.args ?? {}),
     } as DecodedLog;
   } catch (error) {
     return {

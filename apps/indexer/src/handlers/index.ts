@@ -2,9 +2,18 @@
 import { approval, indexInitialized, indexRebalanced, sharesBurned, sharesMinted, transfer } from "./indexContract.js";
 import { indexActionFailed, indexActionTriggered, indexCreated } from "./indexManager.js";
 import type { HandlerMap } from "./types.js";
+import {
+  feesCollected,
+  weightsUpdateCancelled,
+  weightsUpdated,
+  weightsUpdateProposed,
+  weightsUpdateRebalanceFailed,
+  weightsUpdateRebalanceSkipped,
+} from "./weights.js";
 
 export const handlers: HandlerMap = {
   Approval: approval,
+  FeesCollected: feesCollected,
   IndexActionFailed: indexActionFailed,
   IndexActionTriggered: indexActionTriggered,
   IndexCreated: indexCreated,
@@ -13,4 +22,9 @@ export const handlers: HandlerMap = {
   SharesBurned: sharesBurned,
   SharesMinted: sharesMinted,
   Transfer: transfer,
+  WeightsUpdateCancelled: weightsUpdateCancelled,
+  WeightsUpdated: weightsUpdated,
+  WeightsUpdateProposed: weightsUpdateProposed,
+  WeightsUpdateRebalanceFailed: weightsUpdateRebalanceFailed,
+  WeightsUpdateRebalanceSkipped: weightsUpdateRebalanceSkipped,
 };

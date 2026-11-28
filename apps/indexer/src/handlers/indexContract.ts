@@ -9,33 +9,13 @@ import { readContractAt } from "../chain/reads.js";
 import { insertRebalance } from "../repositories/actions.js";
 import { rereadableSpenders, setAllowance } from "../repositories/allowances.js";
 import { recordIndexerError } from "../repositories/errors.js";
-import { insertShareTransfer, insertTrade, type EventLocation } from "../repositories/events.js";
+import { insertShareTransfer, insertTrade } from "../repositories/events.js";
 import { applyIndexDelta, getReserves, markIndexInitialized } from "../repositories/indexes.js";
 import { applyPositionDelta, type BalanceChange } from "../repositories/positions.js";
-import { pairedAction } from "./pairing.js";
-import type { EventName, Handler, HandlerContext } from "./types.js";
+import { callerOf, locationOf } from "./common.js";
+import type { Handler, HandlerContext } from "./types.js";
 
-function locationOf<E extends EventName>(context: HandlerContext<E>): EventLocation {
-  const { chainId, block, log } = context;
-  return { chainId, indexAddress: log.address, blockNumber: block.number, txHash: log.txHash, logIndex: log.logIndex, timestamp: block.timestamp };
-}
 
-/**
- * The caller of an Index event, from the paired IndexActionTriggered (handlers/pairing.ts). Without one it writes an
- * IndexerError row and returns null: the row is still written, with the gap visible.
- */
-async function callerOf<E extends EventName>(context: HandlerContext<E>): Promise<string | null> {
-  const { db, chainId, block, log, txLogs } = context;
-  const paired = pairedAction(txLogs, log.address, log.logIndex);
-  if (paired !== undefined) return paired.caller;
-  await recordIndexerError(db, {
-    chainId,
-    blockNumber: block.number,
-    context: `unpairedIndexEvent ${log.txHash}:${log.logIndex}`,
-    message: `${log.eventName} of ${log.address} has no IndexActionTriggered of the same Index after it in the transaction: caller left null`,
-  });
-  return null;
-}
 
 /** +1 when a balance goes from zero to positive, -1 when it goes back to zero, 0 otherwise. */
 export function holderCountChange({ before, after }: BalanceChange): number {

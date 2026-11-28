@@ -11,6 +11,7 @@ import { getStoredBlock, insertBlock } from "./repositories/blocks.js";
 import { setCheckpoint } from "./repositories/checkpoint.js";
 import { recordIndexerError } from "./repositories/errors.js";
 import { loadContractKinds } from "./repositories/contracts.js";
+import { expireWeightProposals } from "./repositories/proposals.js";
 import { insertRawEvents } from "./repositories/rawEvents.js";
 import { rollbackReorg, type ReorgResult } from "./reorg.js";
 
@@ -272,7 +273,9 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
         }
       }
 
-      // End-of-block steps (prices, NavSnapshot, expired proposals) go here, before the checkpoint.
+      // End-of-block steps, after every log of the block and before the checkpoint (db.md, "Proposte scadute"):
+      // the proposals past their expiresAt at this block's timestamp. Prices and NavSnapshot (step 12) go here too.
+      await expireWeightProposals(tx, chainId, block.timestamp);
 
       await setCheckpoint(tx, chainId, { blockNumber, blockHash: block.hash });
       return { block, blockInserted, rawEventsInserted, addedContracts };

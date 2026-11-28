@@ -2,7 +2,7 @@
 
 Regole e struttura dell'indexer off-chain. Legge i blocchi della chain, decodifica gli eventi del protocollo e scrive le tabelle di `@oam/db`. Se cambi una convenzione descritta in questo file, aggiornalo nello stesso commit.
 
-**Stato (2026-11-28): passi 1-10 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
+**Stato (2026-11-28): passi 1-11 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
 
 Cosa sta dove:
 
@@ -113,6 +113,8 @@ src/
     rollback.ts       rollbackAfter: cancellazioni, ricalcolo e checkpoint di un reorg (dentro una transazione)
     allowances.ts     setAllowance, rereadableSpenders, recomputeAllowancesAfter (rollback delle allowance)
     actions.ts        insertIndexActionLog, insertRebalance
+    proposals.ts      WeightProposal: insert, chiusura, expireWeightProposals (fine blocco), reopenWeightProposalsAfter (rollback)
+    fees.ts           insertFeeCollection
   pipeline.ts       processRange(from, to) e processBlock; su un reorg chiama reorg.ts e riparte
   reorg.ts          findCommonAncestor, rollbackReorg, rollbackIfRewound: risalita via RPC (limite di finalità), poi rollbackAfter in una transazione
   runner.ts         bootstrap, backfill, giri di catch-up (catchUpRound, createCatchUp)
@@ -274,6 +276,16 @@ Scelte del passo 10 (azioni dell'IndexManager e rebalance, 2026-11-28):
 - **`IndexRebalanced`** (`src/handlers/indexContract.ts`). `Rebalance` `SUCCESS` con le riserve prima e dopo; origine `WEIGHTS_UPDATE` se un `WeightsUpdated` dello stesso Index viene prima nella tx. Le riserve dell'Index si muovono di `after − before`, un incremento come per mint e redeem, perché il ricalcolo le somma allo stesso modo. Se il `before` dell'evento non coincide con le riserve salvate, riga `reserveMismatch` in `IndexerError` e l'incremento si applica lo stesso: sovrascrivere con `after` nasconderebbe l'evento perso.
 - **Ricalcolo.** Riserve = seed + mint − redeem + Σ(`after − before`) dei `Rebalance` `SUCCESS`; `initializer` = `caller` del primo `IndexActionLog` `INITIALIZE` riuscito dopo il seed nella stessa tx. Il rollback cancella `Rebalance` e `IndexActionLog` per blocco e ricalcola anche gli Index toccati solo da loro.
 
+Scelte del passo 11 (pesi e fee, 2026-11-28):
+
+- **Dove stanno.** `src/handlers/weights.ts` per i sette eventi di pesi e fee; `locationOf` e `callerOf` sono passati in `src/handlers/common.ts`, condivisi con `indexContract.ts`.
+- **Apertura e chiusura.** `WeightsUpdateProposed` inserisce la riga `PENDING` (`expiresAt` = `executableAt` + 3 giorni, la costante `WEIGHT_UPDATE_EXECUTION_WINDOW_SECONDS` di `repositories/proposals.ts`, che l'evento non porta). `WeightsUpdated` e `WeightsUpdateCancelled` chiudono la riga aperta (`PENDING` o `EXPIRED`) più vecchia dell'Index. Le due chiusure non hanno una riga propria, quindi scrivono solo su un blocco nuovo (`blockIsNew`), come `Approval`. `overwritten` è vero se nella tx segue un `WeightsUpdateProposed` dello stesso Index.
+- **Controlli.** Una seconda proposta aperta dà `twoOpenWeightProposals` in `IndexerError` (la riga nuova si scrive lo stesso); una chiusura senza proposta aperta dà `noOpenWeightProposal`; un `FeesCollected` diverso da `accruedFees` dà `feeMismatch` (si salva l'importo dell'evento e `accruedFees` torna a zero).
+- **Fine blocco.** In `processBlock`, dopo i log e prima del checkpoint, `expireWeightProposals` porta a `EXPIRED` le righe `PENDING` con `expiresAt` prima del timestamp del blocco. È il punto dove il passo 12 metterà prezzi e `NavSnapshot`.
+- **Ricalcolo.** I pesi sono quelli dell'ultimo `WeightsUpdated` rimasto in `RawEvent` (i pesi iniziali senza), non quelli delle proposte: così il valore non dipende da una proposta vista o persa. `accruedFees` è la somma delle fee dei `Trade` dopo l'ultima `FeeCollection`, che è quello che fanno gli handler (azzerare, poi incrementare).
+- **Rollback.** Cancella `WeightProposal` e `FeeCollection` per blocco, poi `reopenWeightProposalsAfter` riapre le proposte chiuse dopo il blocco comune (`EXPIRED` se `expiresAt` è prima del suo timestamp, altrimenti `PENDING`, `closed*` a null, `overwritten` falso) e riporta a `PENDING` le `EXPIRED` che al blocco comune non erano ancora scadute.
+- **Eventi senza parametri.** viem decodifica `WeightsUpdateRebalanceSkipped` con `args` undefined, che `toJsonArgs` rifiuta: il blocco falliva. `decodeLog` di `chain/logs.ts` ora restituisce `{}`. Trovato dal test di questo passo con la chain finta.
+
 ## 6. Reorg
 
 Le regole sono in `db.md`, sezione "Reorg". Qui c'è come le applica il codice (passo 7 della roadmap, 2026-11-28).
@@ -311,7 +323,7 @@ Su anvil un reorg si provoca con `evm_snapshot` / `evm_revert` (più un blocco m
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-10 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-11 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee).
 
 ## 8. Verifica a mano
 
