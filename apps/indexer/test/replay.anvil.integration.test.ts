@@ -96,7 +96,7 @@ describe.skipIf(probe.client === undefined)(`replay against anvil${probe.reason 
 
   it("a backfill from an empty database gives the same dump as the first one", async () => {
     // The comparison means something only if the tables of the done steps have rows.
-    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Rebalance", "IndexActionLog", "WeightProposal", "FeeCollection", "PriceFeed", "PricePoint", "NavSnapshot", "PositionCost", "TransferCost", "RoleMember", "MultisigWallet", "MultisigTransaction", "MultisigConfirmation", "Checkpoint"]) {
+    for (const model of ["Block", "RawEvent", "Contract", "Index", "Token", "Trade", "ShareTransfer", "Position", "Allowance", "Rebalance", "IndexActionLog", "WeightProposal", "FeeCollection", "PriceFeed", "PricePoint", "NavSnapshot", "PositionCost", "TransferCost", "RoleMember", "MultisigWallet", "MultisigTransaction", "MultisigConfirmation", "TimelockConfig", "ProxyUpgrade", "Checkpoint"]) {
       expect(reference[model]?.length, model).toBeGreaterThan(0);
     }
     expect(await replay()).toEqual(reference);

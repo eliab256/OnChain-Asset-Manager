@@ -4,6 +4,7 @@ import { indexActionFailed, indexActionTriggered, indexCreated } from "./indexMa
 import { priceFeedRegistered, priceFeedUpdateCancelled, priceFeedUpdated, priceFeedUpdateProposed } from "./priceFeeds.js";
 import { roleGranted, roleRevoked } from "./roles.js";
 import { confirmationRevoked, multiSigInitialized, transactionConfirmed, transactionExecuted, transactionSubmitted } from "./multisig.js";
+import { callExecuted, callSalt, callScheduled, cancelled, minDelayChange, upgraded } from "./timelock.js";
 import type { HandlerMap } from "./types.js";
 import {
   feesCollected,
@@ -16,6 +17,10 @@ import {
 
 export const handlers: HandlerMap = {
   Approval: approval,
+  CallExecuted: callExecuted,
+  CallSalt: callSalt,
+  CallScheduled: callScheduled,
+  Cancelled: cancelled,
   ConfirmationRevoked: confirmationRevoked,
   FeesCollected: feesCollected,
   IndexActionFailed: indexActionFailed,
@@ -23,6 +28,7 @@ export const handlers: HandlerMap = {
   IndexCreated: indexCreated,
   IndexInitialized: indexInitialized,
   IndexRebalanced: indexRebalanced,
+  MinDelayChange: minDelayChange,
   MultiSigInitialized: multiSigInitialized,
   PriceFeedRegistered: priceFeedRegistered,
   PriceFeedUpdateCancelled: priceFeedUpdateCancelled,
@@ -36,6 +42,7 @@ export const handlers: HandlerMap = {
   TransactionExecuted: transactionExecuted,
   TransactionSubmitted: transactionSubmitted,
   Transfer: transfer,
+  Upgraded: upgraded,
   WeightsUpdateCancelled: weightsUpdateCancelled,
   WeightsUpdated: weightsUpdated,
   WeightsUpdateProposed: weightsUpdateProposed,

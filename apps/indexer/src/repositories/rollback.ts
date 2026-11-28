@@ -11,6 +11,7 @@ import { recomputeAllowancesAfter } from "./allowances.js";
 import { rollbackPriceFeeds, type FeedConfig } from "./priceFeeds.js";
 import { rollbackMultisig, type SignatureToCheck } from "./multisig.js";
 import { rebuildRoleMembers } from "./roles.js";
+import { operationsTouchedAfter, rebuildTimelock } from "./timelock.js";
 import { reopenPriceFeedProposalsAfter, reopenWeightProposalsAfter } from "./proposals.js";
 import type { StoredBlock } from "./blocks.js";
 import { setCheckpoint } from "./checkpoint.js";
@@ -44,6 +45,9 @@ export type RollbackSummary = {
   /** MultisigConfirmation rows after the rebuild, and signatures back to VALID. */
   multisigConfirmations: number;
   multisigSignaturesRestored: number;
+  proxyUpgrades: number;
+  /** Timelock operations with events after the common block, rebuilt from the events left. */
+  timelockOperations: number;
   /** Index rows created after the common block, deleted with their children (cascade). */
   indexes: number;
   /** Contract rows with startBlock after the common block: the Index discovered in the cancelled blocks. */
@@ -108,6 +112,8 @@ export async function rollbackAfter(
 ): Promise<RollbackSummary> {
   const after = { chainId, blockNumber: { gt: common.number } };
   const touched = await touchedAfter(db, chainId, common.number);
+  // Read now: the ids come from the Timelock events after the common block, which the cut of RawEvent removes.
+  const timelockOperations = await operationsTouchedAfter(db, chainId, common.number);
 
   const trades = await db.trade.deleteMany({ where: after });
   const shareTransfers = await db.shareTransfer.deleteMany({ where: after });
@@ -130,6 +136,8 @@ export async function rollbackAfter(
   // After RawEvent was cut: the role events left are those up to the common block.
   const roleMembers = await rebuildRoleMembers(db, chainId);
   const multisig = await rollbackMultisig(db, chainId, common, signatures.toCheck, signatures.nonces);
+  const proxyUpgrades = await db.proxyUpgrade.deleteMany({ where: after });
+  const timelock = await rebuildTimelock(db, chainId, timelockOperations);
   const blocks = await db.block.deleteMany({ where: { chainId, number: { gt: common.number } } });
   // The Index created in a cancelled block, and with it (cascade) every row that refers to it.
   const indexes = await db.index.deleteMany({ where: { chainId, createdBlock: { gt: common.number } } });
@@ -173,6 +181,8 @@ export async function rollbackAfter(
     multisigUnexecuted: multisig.unexecuted,
     multisigConfirmations: multisig.confirmations,
     multisigSignaturesRestored: multisig.signaturesRestored,
+    proxyUpgrades: proxyUpgrades.count,
+    timelockOperations: timelock.operations,
     indexes: indexes.count,
     contracts: contracts.count,
     tokens: tokens.count,

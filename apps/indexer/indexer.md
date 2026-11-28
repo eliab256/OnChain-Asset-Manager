@@ -2,7 +2,7 @@
 
 Regole e struttura dell'indexer off-chain. Legge i blocchi della chain, decodifica gli eventi del protocollo e scrive le tabelle di `@oam/db`. Se cambi una convenzione descritta in questo file, aggiornalo nello stesso commit.
 
-**Stato (2026-11-28): passi 1-15 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, feed, prezzi e NAV, costo personale delle posizioni, ruoli, MultiSig, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
+**Stato (2026-11-28): passi 1-16 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, feed, prezzi e NAV, costo personale delle posizioni, ruoli, MultiSig, Timelock e upgrade, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
 
 Cosa sta dove:
 
@@ -119,6 +119,7 @@ src/
     nav.ts            insertNavSnapshot
     roles.ts          RoleMember: grantRole, revokeRole, rebuildRoleMembers (rollback)
     multisig.ts       MultisigWallet, MultisigTransaction, MultisigConfirmation, stato di MultisigSignature, rollbackMultisig
+    timelock.ts       TimelockOperation, TimelockCall, TimelockConfig, ProxyUpgrade, rebuildTimelock (rollback)
   endOfBlock.ts     passi di fine blocco: lettura dei feed prima della transazione, scadenze, round, NavSnapshot e costo personale dentro
   pipeline.ts       processRange(from, to) e processBlock; su un reorg chiama reorg.ts e riparte
   reorg.ts          findCommonAncestor, rollbackReorg, rollbackIfRewound: risalita via RPC (limite di finalità), poi rollbackAfter in una transazione
@@ -319,6 +320,13 @@ Scelte del passo 15 (MultiSig, 2026-11-28):
 - **Rollback** (`rollbackMultisig`). Cancella wallet e proposte nati dopo il blocco comune, annulla le esecuzioni dopo di esso, ricostruisce `MultisigConfirmation` dagli eventi rimasti e riconta. Le firme non `VALID` delle proposte toccate dopo il blocco comune (`signaturesToCheckAfter`, letto prima della transazione mentre `RawEvent` ha ancora gli eventi annullati) tornano `VALID` se `getConfirmNonce` al blocco comune (`readSignatureNoncesAtCommon` di `reorg.ts`) è uguale al loro `nonce`, il firmatario non è confermato e la proposta non è eseguita.
 - **Test.** Il MultiSig si guida con i suoi owner veri (account anvil 1, 2 e 3, `test/helpers/multisig.ts`) e firme EIP-712 vere costruite con l'SDK, così `confirmTransactionWithSig` passa on-chain. Le firme le scrive il test in `MultisigSignature` come farebbe l'API, dopo aver indicizzato il blocco del deploy (la riga ha la foreign key sul wallet).
 
+Scelte del passo 16 (Timelock e upgrade, 2026-11-28):
+
+- **Una funzione per evento, la stessa per handler e rollback** (`src/repositories/timelock.ts`). `scheduleCall`, `setOperationSalt`, `closeOperation` e `setMinDelay` le chiamano gli handler di `src/handlers/timelock.ts` e le richiama `rebuildTimelock`, che rigioca in ordine i `RawEvent` rimasti di ogni operazione toccata. Per questo `CallSalt` ha un handler suo invece di essere cercato in avanti dal `CallScheduled`: OZ lo emette dopo le chiamate dello stesso schedule, quindi applicare gli eventi in ordine dà il salt giusto in tutti e due i percorsi.
+- **Cicli dello stesso id.** Il primo `CallScheduled` di una tx su un id già presente (per forza `CANCELLED`) apre un ciclo nuovo sulla stessa riga: `delay`, `readyAt`, `scheduled*` nuovi, `salt` null fino al `CallSalt`, `closed*` a null. Le `TimelockCall` restano (l'id è l'hash delle chiamate). Tutti gli handler del Timelock cambiano stato corrente e scrivono solo su un blocco nuovo (`blockIsNew`).
+- **`Upgraded`.** Si abbina al primo `CallExecuted` successivo nella tx con `target` uguale al proxy. Il primo `Upgraded` di un proxy (nessun `ProxyUpgrade` prima) è la creazione nel costruttore dell'IndexManager: niente operazione, niente controlli. Dopo, un `Upgraded` senza abbinamento scrive `upgradeWithoutTimelock`, e `getUpgrader()` letto al blocco diverso dal Timelock di `Contract` scrive `upgraderChanged`; una lettura fallita scrive `upgraderRead` e il blocco prosegue.
+- **Rollback.** Gli id toccati si leggono in cima a `rollbackAfter` (`operationsTouchedAfter`), prima del taglio di `RawEvent`; `ProxyUpgrade` si cancella per blocco; poi `rebuildTimelock`.
+
 ## 6. Reorg
 
 Le regole sono in `db.md`, sezione "Reorg". Qui c'è come le applica il codice (passo 7 della roadmap, 2026-11-28).
@@ -356,7 +364,7 @@ Su anvil un reorg si provoca con `evm_snapshot` / `evm_revert` (più un blocco m
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-15 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV, costo personale, ruoli, MultiSig).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-16 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV, costo personale, ruoli, MultiSig, Timelock).
 
 ## 8. Verifica a mano
 
