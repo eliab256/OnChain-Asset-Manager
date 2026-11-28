@@ -12,6 +12,7 @@ import { setCheckpoint } from "./repositories/checkpoint.js";
 import { recordIndexerError } from "./repositories/errors.js";
 import { loadContractKinds } from "./repositories/contracts.js";
 import { insertRawEvents } from "./repositories/rawEvents.js";
+import { rollbackReorg, type ReorgResult } from "./reorg.js";
 
 /**
  * Timeout of the block transaction. Prisma's default (5 s) is meant for database work only; the RPC reads
@@ -39,6 +40,8 @@ export type PipelineDeps = {
   contractKinds: ReadonlyMap<string, ContractKind>;
   /** Pause between reads of the same block after a blockHash mismatch; tests pass 0. */
   mismatchRetryDelayMs?: number;
+  /** Rollback only down to the finalized block (reorg.ts, ReorgDeps). Off when omitted. */
+  reorgFinalityLimit?: boolean;
 };
 
 export type ProcessBlockResult = {
@@ -50,8 +53,8 @@ export type ProcessBlockResult = {
 };
 
 /**
- * Thrown when the parentHash of block n differs from the hash stored for n − 1: the chain the indexer
- * followed is no longer the real one. Until the rollback exists (roadmap step 7) the process stops here.
+ * Thrown by processBlock when the parentHash of block n differs from the hash stored for n − 1: the chain the
+ * indexer followed is no longer the real one. processRange catches it and rolls back (reorg.ts).
  */
 export class ParentHashMismatchError extends Error {
   constructor(
@@ -61,16 +64,16 @@ export class ParentHashMismatchError extends Error {
   ) {
     super(
       `Reorg at block ${blockNumber}: its parentHash is ${chainParentHash}, but block ${blockNumber - 1n} is stored ` +
-        `with hash ${storedParentHash}. Rollback is not implemented yet (roadmap step 7): the indexer stops`,
+        `with hash ${storedParentHash}`,
     );
     this.name = "ParentHashMismatchError";
   }
 }
 
 /**
- * Thrown when block n is already stored with another hash: the block is processed again (a rerun over
- * written blocks) and the chain has changed under it. Writing it would keep the old Block row and move the
- * checkpoint to the new hash, so the process stops, as for a parentHash mismatch.
+ * Thrown by processBlock when block n is already stored with another hash: the block is processed again (a rerun
+ * over written blocks) and the chain has changed under it. Writing it would keep the old Block row and move the
+ * checkpoint to the new hash; it is the same fact as a parentHash mismatch and leads to the same rollback.
  */
 export class StoredBlockMismatchError extends Error {
   constructor(
@@ -79,12 +82,22 @@ export class StoredBlockMismatchError extends Error {
     readonly chainHash: string,
   ) {
     super(
-      `Reorg at block ${blockNumber}: it is stored with hash ${storedHash}, but the chain now has ${chainHash}. ` +
-        `Rollback is not implemented yet (roadmap step 7): the indexer stops`,
+      `Reorg at block ${blockNumber}: it is stored with hash ${storedHash}, but the chain now has ${chainHash}`,
     );
     this.name = "StoredBlockMismatchError";
   }
 }
+
+/** True for the two errors of processBlock that mean a reorg. */
+export function isReorgError(error: unknown): error is ParentHashMismatchError | StoredBlockMismatchError {
+  return error instanceof ParentHashMismatchError || error instanceof StoredBlockMismatchError;
+}
+
+/**
+ * Rollbacks one processRange call accepts. Each rollback moves back to a block the node confirmed, so a loop needs
+ * a node that keeps changing its chain: past this many, the range throws the last reorg error and the runner stops.
+ */
+export const MAX_REORGS_PER_RANGE = 8;
 
 function sleep(ms: number): Promise<void> {
   return ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
@@ -169,8 +182,9 @@ async function readConsistentBlock(
  * one transaction writes Block, RawEvent, the handlers' rows and the Checkpoint. Processing the same block
  * again writes nothing new.
  * @param logs The logs of block n from the range's getLogs, decoded or unknown.
- * @throws ParentHashMismatchError or StoredBlockMismatchError on a reorg, LogBlockMismatchError if the logs never match the block:
- *   in both cases an IndexerError row is written outside the transaction and nothing of the block is.
+ * @throws ParentHashMismatchError or StoredBlockMismatchError on a reorg (processRange rolls back), LogBlockMismatchError
+ *   if the logs never match the block: in both cases an IndexerError row is written outside the transaction and
+ *   nothing of the block is.
  */
 export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs: readonly ChainLog[]): Promise<ProcessBlockResult> {
   const { prisma, chainId } = deps;
@@ -281,13 +295,16 @@ export type RangeDeps = Omit<PipelineDeps, "contractKinds"> & {
 };
 
 export type ProcessRangeResult = {
-  /** Last block written, or null when the range was empty. */
+  /** Last block written, or null when the range was empty. After a rollback, the common block at least. */
   lastBlock: bigint | null;
+  /** Blocks written, counting again those processed after a rollback. */
   blocksProcessed: number;
-  /** Every contract added to Contract while processing the range. */
+  /** Every contract added to Contract while processing the range and still there (a rollback removes some). */
   addedContracts: AddedContract[];
   /** True when the range ended early because `signal` was aborted; the next call resumes from the checkpoint. */
   stopped: boolean;
+  /** The reorgs rolled back during the range, in order. */
+  reorgs: ReorgResult[];
 };
 
 /**
@@ -298,44 +315,70 @@ export type ProcessRangeResult = {
  * The addresses come from Contract, read once at the start of the range; contracts added by a block join
  * the filter of the next chunk. The logs of an Index created inside a chunk are requested before the chunk is
  * processed (withDiscoveredIndexLogs), so none of them is missed.
+ * A reorg found by processBlock is rolled back (reorg.ts, db.md "Reorg"): the contracts are read again from
+ * Contract, `to` is lowered to the head if the new chain is shorter, and processing resumes from the common block + 1.
  * With `signal` aborted the range stops before the next block (or the next chunk's getLogs) and returns with
  * `stopped: true`; a stop is not an error. The block in progress when the signal arrives is finished first.
- * @throws whatever processBlock throws: the blocks before the failing one are already written and the
- *   checkpoint points at the last of them, so the next call resumes from there.
+ * @throws NoCommonAncestorError when a reorg has no common block, the reorg error after MAX_REORGS_PER_RANGE rollbacks,
+ *   or whatever else processBlock throws: the blocks before the failing one are already written and the checkpoint
+ *   points at the last of them, so the next call resumes from there.
  */
 export async function processRange(deps: RangeDeps, from: bigint, to: bigint): Promise<ProcessRangeResult> {
   if (!Number.isInteger(deps.batchSize) || deps.batchSize < 1) throw new RangeError(`batchSize must be a positive integer, got ${deps.batchSize}`);
-  const result: ProcessRangeResult = { lastBlock: null, blocksProcessed: 0, addedContracts: [], stopped: false };
+  const result: ProcessRangeResult = { lastBlock: null, blocksProcessed: 0, addedContracts: [], stopped: false, reorgs: [] };
   if (from > to) return result;
   const stopRequested = (): boolean => {
     if (deps.signal?.aborted !== true) return false;
     result.stopped = true;
     return true;
   };
-
-  const contractKinds = await loadContractKinds(deps.prisma, deps.chainId);
-  const blockDeps: PipelineDeps = { ...deps, contractKinds };
   const batch = BigInt(deps.batchSize);
+  let start = from;
+  let end = to;
 
-  for (let chunkStart = from; chunkStart <= to; chunkStart += batch) {
-    const chunkEnd = chunkStart + batch - 1n < to ? chunkStart + batch - 1n : to;
-    if (stopRequested()) return result;
-    const logs = await fetchRangeLogs(blockDeps, chunkStart, chunkEnd);
-    const byBlock = new Map<bigint, ChainLog[]>();
-    for (const log of logs) {
-      const group = byBlock.get(log.blockNumber);
-      if (group === undefined) byBlock.set(log.blockNumber, [log]);
-      else group.push(log);
-    }
+  // One pass per stretch of chain: the first from `from`, one more after each rollback, from the common block + 1.
+  for (;;) {
+    const contractKinds = await loadContractKinds(deps.prisma, deps.chainId);
+    const blockDeps: PipelineDeps = { ...deps, contractKinds };
+    let reorgAt: bigint | undefined;
 
-    for (let blockNumber = chunkStart; blockNumber <= chunkEnd; blockNumber++) {
+    chunks: for (let chunkStart = start; chunkStart <= end; chunkStart += batch) {
+      const chunkEnd = chunkStart + batch - 1n < end ? chunkStart + batch - 1n : end;
       if (stopRequested()) return result;
-      const processed = await processBlock(blockDeps, blockNumber, byBlock.get(blockNumber) ?? []);
-      for (const added of processed.addedContracts) contractKinds.set(added.address.toLowerCase(), added.kind);
-      result.addedContracts.push(...processed.addedContracts);
-      result.lastBlock = blockNumber;
-      result.blocksProcessed++;
+      const logs = await fetchRangeLogs(blockDeps, chunkStart, chunkEnd);
+      const byBlock = new Map<bigint, ChainLog[]>();
+      for (const log of logs) {
+        const group = byBlock.get(log.blockNumber);
+        if (group === undefined) byBlock.set(log.blockNumber, [log]);
+        else group.push(log);
+      }
+
+      for (let blockNumber = chunkStart; blockNumber <= chunkEnd; blockNumber++) {
+        if (stopRequested()) return result;
+        let processed: ProcessBlockResult;
+        try {
+          processed = await processBlock(blockDeps, blockNumber, byBlock.get(blockNumber) ?? []);
+        } catch (error) {
+          if (!isReorgError(error) || result.reorgs.length >= MAX_REORGS_PER_RANGE) throw error;
+          reorgAt = error.blockNumber;
+          break chunks;
+        }
+        for (const added of processed.addedContracts) contractKinds.set(added.address.toLowerCase(), added.kind);
+        result.addedContracts.push(...processed.addedContracts);
+        result.lastBlock = blockNumber;
+        result.blocksProcessed++;
+      }
     }
+    if (reorgAt === undefined) return result;
+
+    const reorg = await rollbackReorg(deps, reorgAt);
+    result.reorgs.push(reorg);
+    result.lastBlock = reorg.common.number;
+    const kept = await loadContractKinds(deps.prisma, deps.chainId);
+    result.addedContracts = result.addedContracts.filter((added) => kept.has(added.address.toLowerCase()));
+    // The new chain can be shorter than the old one (a node rewound with evm_revert): never ask for blocks past its head.
+    const head = await deps.client.getBlockNumber({ cacheTime: 0 });
+    if (head < end) end = head;
+    start = reorg.common.number + 1n;
   }
-  return result;
 }

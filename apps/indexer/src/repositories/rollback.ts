@@ -1,0 +1,94 @@
+// Rollback of a reorg (db.md, "Reorg", points 2-5): everything the indexer wrote after the last common block goes,
+// the current-state tables are recomputed for what the deleted rows touched, and the checkpoint goes back to the
+// common block. The caller runs it inside one database transaction: stopped halfway, it would leave a checkpoint on
+// a deleted block or rows of cancelled blocks behind a checkpoint already moved back.
+// IndexerError is never deleted (point 6). Today the event tables are Trade and ShareTransfer; every later step of
+// the roadmap adds its own tables here.
+import { zeroAddress } from "viem";
+import type { StoredBlock } from "./blocks.js";
+import { setCheckpoint } from "./checkpoint.js";
+import type { Db } from "./db.js";
+import { recomputeIndexState } from "./state.js";
+
+/** What a rollback removed and recomputed: for the log line and the tests. */
+export type RollbackSummary = {
+  blocks: number;
+  rawEvents: number;
+  trades: number;
+  shareTransfers: number;
+  /** Index rows created after the common block, deleted with their children (cascade). */
+  indexes: number;
+  /** Contract rows with startBlock after the common block: the Index discovered in the cancelled blocks. */
+  contracts: number;
+  /** Token rows no Index of the chain refers to any more. */
+  tokens: number;
+  /** Index rows that survived and were recomputed. */
+  recomputedIndexes: number;
+};
+
+/**
+ * Index → users that the rows after `blockNumber` touch: whose state must be recomputed once they are gone.
+ * Read before the delete. The zero address (mint and burn) is not a user.
+ */
+async function touchedAfter(db: Db, chainId: number, blockNumber: bigint): Promise<Map<string, Set<string>>> {
+  const where = { chainId, blockNumber: { gt: blockNumber } };
+  const [trades, transfers] = await Promise.all([
+    db.trade.findMany({ where, select: { indexAddress: true, user: true }, distinct: ["indexAddress", "user"] }),
+    db.shareTransfer.findMany({ where, select: { indexAddress: true, from: true, to: true }, distinct: ["indexAddress", "from", "to"] }),
+  ]);
+  const touched = new Map<string, Set<string>>();
+  const add = (index: string, user: string) => {
+    if (user === zeroAddress) return;
+    const users = touched.get(index) ?? new Set<string>();
+    users.add(user);
+    touched.set(index, users);
+  };
+  for (const row of trades) add(row.indexAddress, row.user);
+  for (const row of transfers) {
+    // An Index touched only by a mint or burn of the zero address still needs its supply recomputed.
+    if (!touched.has(row.indexAddress)) touched.set(row.indexAddress, new Set());
+    add(row.indexAddress, row.from);
+    add(row.indexAddress, row.to);
+  }
+  return touched;
+}
+
+/**
+ * Deletes everything after `common` and recomputes what is left (db.md, "Reorg", points 2, 3 and 5).
+ * Must run inside a transaction: it writes in many tables and must be all or nothing.
+ * @param common The last block that the stored chain and the node agree on; it becomes the checkpoint.
+ */
+export async function rollbackAfter(db: Db, chainId: number, common: StoredBlock): Promise<RollbackSummary> {
+  const after = { chainId, blockNumber: { gt: common.number } };
+  const touched = await touchedAfter(db, chainId, common.number);
+
+  const trades = await db.trade.deleteMany({ where: after });
+  const shareTransfers = await db.shareTransfer.deleteMany({ where: after });
+  const rawEvents = await db.rawEvent.deleteMany({ where: after });
+  const blocks = await db.block.deleteMany({ where: { chainId, number: { gt: common.number } } });
+  // The Index created in a cancelled block, and with it (cascade) every row that refers to it.
+  const indexes = await db.index.deleteMany({ where: { chainId, createdBlock: { gt: common.number } } });
+  // Left in Contract, the getLogs filter would keep listening to a contract born in a block that no longer exists.
+  const contracts = await db.contract.deleteMany({ where: { chainId, startBlock: { gt: common.number } } });
+  // Token rows exist only because an IndexCreated named the asset: a replay would not write those of a deleted Index.
+  const assets = await db.index.findMany({ where: { chainId }, select: { asset0: true, asset1: true } });
+  const kept = [...new Set(assets.flatMap((row) => [row.asset0, row.asset1]))];
+  const tokens = await db.token.deleteMany({ where: { chainId, address: { notIn: kept } } });
+
+  let recomputedIndexes = 0;
+  for (const [index, users] of touched) {
+    if (await recomputeIndexState(db, chainId, index, [...users])) recomputedIndexes++;
+  }
+
+  await setCheckpoint(db, chainId, { blockNumber: common.number, blockHash: common.hash });
+  return {
+    blocks: blocks.count,
+    rawEvents: rawEvents.count,
+    trades: trades.count,
+    shareTransfers: shareTransfers.count,
+    indexes: indexes.count,
+    contracts: contracts.count,
+    tokens: tokens.count,
+    recomputedIndexes,
+  };
+}

@@ -37,7 +37,19 @@ describe("loadConfig", () => {
       databaseUrl: "postgresql://oam:secret@localhost:5434/oam",
       batchSize: 500,
       pollIntervalMs: 1000,
+      reorgFinalityLimit: false,
     });
+  });
+
+  it("leaves the reorg finality limit off on the dev chains unless REORG_FINALITY_LIMIT turns it on", () => {
+    expect(loadConfig({ ...valid, CHAIN_ID: "31338" }).reorgFinalityLimit).toBe(false);
+    expect(loadConfig({ ...valid, REORG_FINALITY_LIMIT: " TRUE " }).reorgFinalityLimit).toBe(true);
+    expect(loadConfig({ ...valid, REORG_FINALITY_LIMIT: "false" }).reorgFinalityLimit).toBe(false);
+    expect(loadConfig({ ...valid, REORG_FINALITY_LIMIT: "" }).reorgFinalityLimit).toBe(false);
+  });
+
+  it("rejects a REORG_FINALITY_LIMIT that is not true or false", () => {
+    expect(problemsOf({ ...valid, REORG_FINALITY_LIMIT: "yes" })).toEqual(["REORG_FINALITY_LIMIT=yes must be true or false"]);
   });
 
   it("applies the defaults and treats an empty RPC_WS_URL as absent", () => {

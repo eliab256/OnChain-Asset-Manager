@@ -18,7 +18,8 @@
     "broadcast/",
     "coverage/",
     "packages/abi/src/generated.ts",
-    "packages/db/src/generated/"
+    "packages/db/src/generated/",
+    "indexerEx/"
   ],
   "rules": {
     "for-direction": "error",

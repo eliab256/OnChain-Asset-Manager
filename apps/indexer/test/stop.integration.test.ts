@@ -64,7 +64,7 @@ describe("processRange stopped by its signal", () => {
 
     const result = await processRange(deps(fake, { signal: controller.signal }), 1n, 5n);
 
-    expect(result).toEqual({ lastBlock: null, blocksProcessed: 0, addedContracts: [], stopped: true });
+    expect(result).toEqual({ lastBlock: null, blocksProcessed: 0, addedContracts: [], stopped: true, reorgs: [] });
     expect(fake.calls).toEqual([]);
     expect(await writtenBlocks()).toEqual([]);
   });
@@ -76,7 +76,7 @@ describe("processRange stopped by its signal", () => {
 
     const result = await processRange(deps(fake, { handlers: abortingIn(2n, controller), signal: controller.signal }), 1n, 5n);
 
-    expect(result).toEqual({ lastBlock: 2n, blocksProcessed: 2, addedContracts: [], stopped: true });
+    expect(result).toEqual({ lastBlock: 2n, blocksProcessed: 2, addedContracts: [], stopped: true, reorgs: [] });
     // Block 2 is written whole (Block, RawEvent, Checkpoint in one transaction), block 3 not at all.
     expect(await writtenBlocks()).toEqual([1n, 2n]);
     expect(await db().rawEvent.count()).toBe(2);
@@ -93,7 +93,7 @@ describe("processRange stopped by its signal", () => {
 
     const result = await processRange(deps(fake, { signal: controller.signal }), 1n, 5n);
 
-    expect(result).toMatchObject({ lastBlock: 3n, blocksProcessed: 3, stopped: true });
+    expect(result).toMatchObject({ lastBlock: 3n, blocksProcessed: 3, stopped: true, reorgs: [] });
     expect(await writtenBlocks()).toEqual([1n, 2n, 3n]);
   });
 
@@ -109,7 +109,7 @@ describe("processRange stopped by its signal", () => {
     const result = await processRange(deps(fake, { batchSize: 2, signal: controller.signal }), 1n, 5n);
 
     // Chunk [1, 2] written; the getLogs of [3, 4] answered, but none of its blocks was started.
-    expect(result).toMatchObject({ lastBlock: 2n, blocksProcessed: 2, stopped: true });
+    expect(result).toMatchObject({ lastBlock: 2n, blocksProcessed: 2, stopped: true, reorgs: [] });
     expect(await writtenBlocks()).toEqual([1n, 2n]);
     expect(fake.count("eth_getLogs")).toBe(2);
   });
@@ -123,7 +123,7 @@ describe("processRange stopped by its signal", () => {
     const checkpoint = await getCheckpoint(db(), CHAIN);
     const resumed = await processRange(deps(fake), (checkpoint?.blockNumber ?? 0n) + 1n, 5n);
 
-    expect(resumed).toMatchObject({ lastBlock: 5n, blocksProcessed: 3, stopped: false });
+    expect(resumed).toMatchObject({ lastBlock: 5n, blocksProcessed: 3, stopped: false, reorgs: [] });
     expect(await writtenBlocks()).toEqual([1n, 2n, 3n, 4n, 5n]);
     const events = await db().rawEvent.findMany({ orderBy: { blockNumber: "asc" } });
     expect(events.map((event) => event.blockNumber)).toEqual([1n, 2n, 3n, 4n, 5n]);

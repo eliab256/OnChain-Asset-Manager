@@ -23,10 +23,18 @@ export type Config = {
    * round runs via HTTP. Without RPC_WS_URL it fires at every interval, as a plain polling.
    */
   pollIntervalMs: number;
+  /**
+   * Whether a reorg may roll back only down to the chain's finalized block (indexer.md §6, "Limite di finalità"):
+   * a common block below it stops the indexer instead. Off by default on the dev chains, where a deep evm_revert is
+   * normal; on by default on any other chain.
+   */
+  reorgFinalityLimit: boolean;
 };
 
 export const DEFAULT_BATCH_SIZE = 2000;
 export const DEFAULT_POLL_INTERVAL_MS = 30_000;
+/** Chains where a deep rewind is part of development (anvil, the mainnet fork): no finality limit by default. */
+export const DEV_CHAIN_IDS: readonly number[] = [31337, 31338];
 
 /** Thrown when the environment is incomplete or malformed; the message lists every problem at once. */
 export class ConfigError extends Error {
@@ -59,6 +67,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 
   const batchSize = readPositiveInt(env, "BATCH_SIZE", DEFAULT_BATCH_SIZE, problems);
   const pollIntervalMs = readPositiveInt(env, "POLL_INTERVAL_MS", DEFAULT_POLL_INTERVAL_MS, problems);
+  const reorgFinalityLimit = readBoolean(env, "REORG_FINALITY_LIMIT", chainId === undefined || !DEV_CHAIN_IDS.includes(chainId), problems);
 
   if (
     problems.length > 0 ||
@@ -66,18 +75,19 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     databaseUrl === undefined ||
     chainId === undefined ||
     batchSize === undefined ||
-    pollIntervalMs === undefined
+    pollIntervalMs === undefined ||
+    reorgFinalityLimit === undefined
   ) {
     throw new ConfigError(problems);
   }
-  return { rpcUrl, rpcFallbackUrls, rpcWsUrl, chainId, databaseUrl, batchSize, pollIntervalMs };
+  return { rpcUrl, rpcFallbackUrls, rpcWsUrl, chainId, databaseUrl, batchSize, pollIntervalMs, reorgFinalityLimit };
 }
 
 /**
  * The configuration as it can be logged: only protocol and host of each URL, because RPC providers put
  * the API key in the path or in the query string, and the database URL carries a password.
  */
-export function describeConfig(config: Config): Record<string, string | number | null> {
+export function describeConfig(config: Config): Record<string, string | number | boolean | null> {
   return {
     rpcUrl: maskUrl(config.rpcUrl),
     rpcFallbackUrls: config.rpcFallbackUrls.length === 0 ? null : config.rpcFallbackUrls.map((url) => maskUrl(url)).join(", "),
@@ -86,6 +96,7 @@ export function describeConfig(config: Config): Record<string, string | number |
     databaseUrl: maskUrl(config.databaseUrl, "database"),
     batchSize: config.batchSize,
     pollIntervalMs: config.pollIntervalMs,
+    reorgFinalityLimit: config.reorgFinalityLimit,
   };
 }
 
@@ -157,6 +168,17 @@ function readPositiveInt(
     return undefined;
   }
   return Number(value);
+}
+
+/** Reads an optional "true" / "false" (case and spaces ignored); unset or empty gives `fallback`. */
+function readBoolean(env: NodeJS.ProcessEnv, name: string, fallback: boolean, problems: string[]): boolean | undefined {
+  const value = env[name];
+  if (!isSet(value)) return fallback;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "true") return true;
+  if (normalized === "false") return false;
+  problems.push(`${name}=${value} must be true or false`);
+  return undefined;
 }
 
 /** Every secret carried by the configured URLs, to register with logger.redact at startup. */

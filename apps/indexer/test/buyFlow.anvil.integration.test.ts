@@ -8,6 +8,7 @@ import { createTestClient, erc20Abi, http, parseEventLogs, type Address, type He
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handlers } from "../src/handlers/index.js";
 import { processRange, type RangeDeps } from "../src/pipeline.js";
+import { recomputeIndexState } from "../src/repositories/state.js";
 import { backfill } from "../src/runner.js";
 import { ANVIL_CHAIN_ID, probeAnvil, testRpcUrl } from "./helpers/anvil.js";
 import { resetDatabase, useTestDatabase } from "./helpers/db.js";
@@ -173,6 +174,13 @@ describe.skipIf(probe.client === undefined)(`buy flow against anvil${probe.reaso
       const n = receipt?.blockNumber as bigint;
       await processRange(deps(), n, n);
     }
+    expect(await dump(db())).toEqual(before);
+  });
+
+  it("recomputing Index and Position from Trade and ShareTransfer gives the handlers' increments", async () => {
+    await backfill(deps(), fixed);
+    const before = await dump(db());
+    for (const row of before.indexes) await db().$transaction((tx) => recomputeIndexState(tx, ANVIL_CHAIN_ID, row.address));
     expect(await dump(db())).toEqual(before);
   });
 

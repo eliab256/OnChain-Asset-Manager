@@ -1,0 +1,145 @@
+// Recomputation of the current-state tables from the event tables (db.md, "Reorg", point 3; roadmap step 7).
+// The handlers keep Index and Position up to date by increments; these functions rebuild the same values from
+// scratch, from the rows of Trade and ShareTransfer. A rollback calls them for the entities its deleted rows
+// touched; the replay check calls them on everything and expects no change.
+//
+// The rules mirror the handlers exactly (indexer.md §5, "Scelte del flusso di acquisto"), so that recomputing
+// gives what a replay from an empty database gives:
+// - a Position exists when the user has a Trade MINT or a non-zero ShareTransfer as `from` or `to`;
+// - its updatedBlock is the last block of those rows, the Index's the last block of its Trade MINT and non-zero
+//   ShareTransfer rows (createdBlock when there are none);
+// - holderCount is the number of positions with a positive balance.
+// Steps 9 and 11 of the roadmap (seed, redeem, rebalance, fees, weights) extend these functions with their tables.
+import { TradeKind } from "@oam/db";
+import { zeroAddress } from "viem";
+import type { Db } from "./db.js";
+
+type DecimalLike = { toFixed: () => string } | null;
+
+/** A Prisma Decimal (or a null sum) as a bigint. toFixed and not toString: Decimal.js uses exponents from 1e21 on. */
+const toBig = (value: DecimalLike): bigint => (value === null ? 0n : BigInt(value.toFixed()));
+
+const maxOf = (...values: (bigint | null | undefined)[]): bigint | null =>
+  values.reduce<bigint | null>((acc, value) => (value === null || value === undefined ? acc : acc === null || value > acc ? value : acc), null);
+
+/**
+ * Every user that has a row of the Index in Trade, ShareTransfer or Position, zero address excluded: the set a full
+ * recomputation (the replay check) works on.
+ */
+export async function usersOfIndex(db: Db, chainId: number, indexAddress: string): Promise<string[]> {
+  const where = { chainId, indexAddress: indexAddress.toLowerCase() };
+  const [trades, from, to, positions] = await Promise.all([
+    db.trade.findMany({ where, select: { user: true }, distinct: ["user"] }),
+    db.shareTransfer.findMany({ where, select: { from: true }, distinct: ["from"] }),
+    db.shareTransfer.findMany({ where, select: { to: true }, distinct: ["to"] }),
+    db.position.findMany({ where, select: { user: true } }),
+  ]);
+  const users = new Set([...trades.map((r) => r.user), ...from.map((r) => r.from), ...to.map((r) => r.to), ...positions.map((r) => r.user)]);
+  users.delete(zeroAddress);
+  return [...users].sort();
+}
+
+/**
+ * Rebuilds the positions of `users` in an Index from Trade and ShareTransfer: balance, sharesMinted, usdcIn,
+ * feesPaid and updatedBlock as absolute values. A user left with no row that the handlers would turn into a
+ * position loses the Position row, as a replay would never have created it.
+ * @param users Lowercase addresses; the zero address is ignored.
+ */
+export async function recomputePositions(db: Db, chainId: number, indexAddress: string, users: readonly string[]): Promise<void> {
+  const index = indexAddress.toLowerCase();
+  const list = [...new Set(users.map((u) => u.toLowerCase()))].filter((u) => u !== zeroAddress);
+  if (list.length === 0) return;
+
+  const [mints, received, sent] = await Promise.all([
+    db.trade.groupBy({
+      by: ["user"],
+      where: { chainId, indexAddress: index, kind: TradeKind.MINT, user: { in: list } },
+      _sum: { shares: true, usdcAmount: true, feeAmount: true },
+      _max: { blockNumber: true },
+    }),
+    db.shareTransfer.groupBy({
+      by: ["to"],
+      where: { chainId, indexAddress: index, to: { in: list }, value: { gt: 0 } },
+      _sum: { value: true },
+      _max: { blockNumber: true },
+    }),
+    db.shareTransfer.groupBy({
+      by: ["from"],
+      where: { chainId, indexAddress: index, from: { in: list }, value: { gt: 0 } },
+      _sum: { value: true },
+      _max: { blockNumber: true },
+    }),
+  ]);
+  const mintOf = new Map(mints.map((row) => [row.user, row]));
+  const inOf = new Map(received.map((row) => [row.to, row]));
+  const outOf = new Map(sent.map((row) => [row.from, row]));
+
+  for (const user of list) {
+    const key = { chainId, indexAddress: index, user };
+    const mint = mintOf.get(user);
+    const incoming = inOf.get(user);
+    const outgoing = outOf.get(user);
+    const updatedBlock = maxOf(mint?._max.blockNumber, incoming?._max.blockNumber, outgoing?._max.blockNumber);
+    if (updatedBlock === null) {
+      await db.position.deleteMany({ where: key });
+      continue;
+    }
+    const values = {
+      balance: (toBig(incoming?._sum.value ?? null) - toBig(outgoing?._sum.value ?? null)).toString(),
+      sharesMinted: toBig(mint?._sum.shares ?? null).toString(),
+      usdcIn: toBig(mint?._sum.usdcAmount ?? null).toString(),
+      feesPaid: toBig(mint?._sum.feeAmount ?? null).toString(),
+      updatedBlock,
+    };
+    await db.position.upsert({ where: { chainId_indexAddress_user: key }, create: { ...key, ...values }, update: values });
+  }
+}
+
+/**
+ * Rebuilds the amounts of an Index from Trade, ShareTransfer and Position: totalSupply, reserves, accruedFees,
+ * holderCount and updatedBlock. Call it after recomputePositions, since holderCount counts the positions.
+ * Name, assets, weights and the initialization fields are left as they are (no event of today's handlers changes them).
+ * @returns false if the Index does not exist (deleted by the rollback, nothing to do).
+ */
+export async function recomputeIndex(db: Db, chainId: number, indexAddress: string): Promise<boolean> {
+  const address = indexAddress.toLowerCase();
+  const row = await db.index.findUnique({ where: { chainId_address: { chainId, address } }, select: { createdBlock: true } });
+  if (row === null) return false;
+  const where = { chainId, indexAddress: address };
+
+  const [mints, minted, burned, lastTransfer, holderCount] = await Promise.all([
+    db.trade.aggregate({
+      where: { ...where, kind: TradeKind.MINT },
+      _sum: { asset0Amount: true, asset1Amount: true, feeAmount: true },
+      _max: { blockNumber: true },
+    }),
+    db.shareTransfer.aggregate({ where: { ...where, from: zeroAddress }, _sum: { value: true } }),
+    db.shareTransfer.aggregate({ where: { ...where, to: zeroAddress }, _sum: { value: true } }),
+    db.shareTransfer.aggregate({ where: { ...where, value: { gt: 0 } }, _max: { blockNumber: true } }),
+    db.position.count({ where: { ...where, balance: { gt: 0 } } }),
+  ]);
+
+  await db.index.update({
+    where: { chainId_address: { chainId, address } },
+    data: {
+      totalSupply: (toBig(minted._sum.value) - toBig(burned._sum.value)).toString(),
+      reserve0: toBig(mints._sum.asset0Amount).toString(),
+      reserve1: toBig(mints._sum.asset1Amount).toString(),
+      accruedFees: toBig(mints._sum.feeAmount).toString(),
+      holderCount,
+      updatedBlock: maxOf(row.createdBlock, mints._max.blockNumber, lastTransfer._max.blockNumber) ?? row.createdBlock,
+    },
+  });
+  return true;
+}
+
+/**
+ * Recomputes an Index and the positions of `users` in it (all its users when omitted): positions first, then the Index.
+ * @returns false if the Index does not exist.
+ */
+export async function recomputeIndexState(db: Db, chainId: number, indexAddress: string, users?: readonly string[]): Promise<boolean> {
+  const exists = await db.index.count({ where: { chainId, address: indexAddress.toLowerCase() } });
+  if (exists === 0) return false;
+  await recomputePositions(db, chainId, indexAddress, users ?? (await usersOfIndex(db, chainId, indexAddress)));
+  return recomputeIndex(db, chainId, indexAddress);
+}

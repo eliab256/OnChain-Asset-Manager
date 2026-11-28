@@ -27,6 +27,11 @@ export class FakeChain {
   readonly calls: { method: string; params: unknown[] }[] = [];
   /** What eth_blockNumber answers; undefined = the highest block added. A test lowers it to play a provider behind. */
   head: bigint | undefined;
+  /**
+   * What eth_getBlockByNumber("finalized") answers: the number of a block of the chain, or "unsupported" to play a node
+   * that rejects the tag. Undefined = block 0 (the dev chains answer head − 64, which on a short chain is 0).
+   */
+  finalized: bigint | "unsupported" | undefined;
   /** Called before every request is answered: a test can act at a precise moment (e.g. abort during a getLogs). */
   onRequest: ((method: string, params: unknown[]) => void) | undefined;
 
@@ -44,6 +49,10 @@ export class FakeChain {
         request: ({ method, params }: { method: string; params: unknown[] }) => {
           this.calls.push({ method, params });
           this.onRequest?.(method, params);
+          if (method === "eth_getBlockByNumber" && params[0] === "finalized") {
+            if (this.finalized === "unsupported") return Promise.reject(new Error("FakeChain: unknown block tag finalized"));
+            return Promise.resolve(this.rpcBlock(this.finalized ?? 0n));
+          }
           if (method === "eth_getBlockByNumber") return Promise.resolve(this.rpcBlock(hexToBigInt(params[0] as Hex)));
           if (method === "eth_getLogs") return Promise.resolve(this.rpcLogs(params[0] as LogFilter));
           if (method === "eth_blockNumber") return Promise.resolve(numberToHex(this.head ?? [...this.blocks.keys()].reduce((a, b) => (a > b ? a : b), 0n)));

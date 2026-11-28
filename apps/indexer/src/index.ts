@@ -53,7 +53,14 @@ async function main(): Promise<void> {
       else logger.warn("rpc provider unreachable at startup, not checked: used only if it answers later", { url: status.url, ...errorFields(status.error) });
     }
 
-    const deps = { prisma, client: clients.http, chainId: config.chainId, handlers, batchSize: config.batchSize };
+    const deps = {
+      prisma,
+      client: clients.http,
+      chainId: config.chainId,
+      handlers,
+      batchSize: config.batchSize,
+      reorgFinalityLimit: config.reorgFinalityLimit,
+    };
     const startedAt = Date.now();
     const result = await backfill({ ...deps, signal: stop.signal }, deployment);
     logger.info(result.range.stopped ? "backfill stopped" : "backfill done", {

@@ -2,7 +2,7 @@
 
 Regole e struttura dell'indexer off-chain. Legge i blocchi della chain, decodifica gli eventi del protocollo e scrive le tabelle di `@oam/db`. Se cambi una convenzione descritta in questo file, aggiornalo nello stesso commit.
 
-**Stato (2026-11-25): passi 1-4 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range con l'handler minimo di `IndexCreated`, con unit test e test d'integrazione anche contro anvil). `npm start` fa il backfill dal checkpoint all'head ed esce; il live arriva al passo 5. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
+**Stato (2026-11-28): passi 1-7 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
 
 Cosa sta dove:
 
@@ -45,6 +45,7 @@ Variabili in `apps/indexer/.env` (modello in `.env.example`), validate all'avvio
 | `DATABASE_URL` | Postgres di `docker-compose.yml`, lo stesso di `packages/db/.env` |
 | `BATCH_SIZE` | blocchi per chiamata `getLogs` nel backfill (default 2000) |
 | `TEST_DATABASE_URL` | solo per i test d'integrazione (§3): il database `oam_test` dello stesso Postgres. Il nome deve finire in `_test`. Non la legge il processo dell'indexer |
+| `REORG_FINALITY_LIMIT` | `true` o `false`. Con `true` un reorg si annulla solo fino al blocco finalizzato della chain; un blocco comune più in basso ferma l'indexer (§6, "Limite di finalità"). Default `false` su 31337 e 31338, `true` su ogni altra chain |
 | `POLL_INTERVAL_MS` | durata del timer di guardia del live (§4, "Live"): senza avvisi del WebSocket per questo tempo parte un giro via HTTP (default 30000). Senza `RPC_WS_URL` scatta a ogni intervallo e fa da polling (in quel caso conviene 1000) |
 
 **Segreti negli URL** (2026-11-17). I provider RPC mettono la API key nell'URL (Alchemy e Infura nel percorso, altri nella query o come password), e `DATABASE_URL` contiene la password. Due difese, in `src/secrets.ts`:
@@ -101,14 +102,17 @@ src/
     json.ts           toJsonArgs: args decodificati → JSON (bigint in stringa)
     checkpoint.ts     getCheckpoint, setCheckpoint
     errors.ts         recordIndexerError
-    blocks.ts         insertBlock, getStoredBlock
+    blocks.ts         insertBlock, getStoredBlock, getLowestStoredBlock
     contracts.ts      insertFixedContracts, insertIndexContract, loadContractKinds
     rawEvents.ts      insertRawEvents
     indexes.ts        insertIndex, applyIndexDelta (incrementi di supply, riserve, fee, holder)
     tokens.ts         hasToken, insertToken
     events.ts         insertTrade, insertShareTransfer: dicono se la riga è nuova
     positions.ts      applyPositionDelta: restituisce il saldo prima e dopo
-  pipeline.ts       processRange(from, to) e processBlock
+    state.ts          recomputeIndexState: Index e Position ricalcolati da Trade e ShareTransfer
+    rollback.ts       rollbackAfter: cancellazioni, ricalcolo e checkpoint di un reorg (dentro una transazione)
+  pipeline.ts       processRange(from, to) e processBlock; su un reorg chiama reorg.ts e riparte
+  reorg.ts          findCommonAncestor, rollbackReorg, rollbackIfRewound: risalita via RPC (limite di finalità), poi rollbackAfter in una transazione
   runner.ts         bootstrap, backfill, giri di catch-up (catchUpRound, createCatchUp)
   live.ts           segnali del live: WebSocket (wsBlockWatch) e timer di guardia (startLive)
   index.ts          avvio, live e chiusura pulita su SIGINT / SIGTERM
@@ -153,7 +157,7 @@ Il codice è `bootstrap(db, chainId, fixed)` in `src/runner.ts` (2026-11-24), co
 3. Log raggruppati per blocco e ordinati per `logIndex`.
 4. Per ogni blocco del range, in ordine, `processBlock`, anche per i blocchi senza log. I contratti di `addedContracts` entrano nel filtro dal pezzo successivo.
 
-Il codice è `processRange(deps, from, to)` in `pipeline.ts` (2026-11-24). Restituisce `{ lastBlock, blocksProcessed, addedContracts }`; con `from > to` non fa niente e non chiama il nodo, e un `batchSize` che non è un intero positivo è un errore. Se un blocco fallisce, l'errore risale così com'è: i blocchi prima sono già scritti e il checkpoint punta all'ultimo di loro, quindi la chiamata successiva riparte da lì. I retry e lo stop sono del runner (passo 5). Il limite noto del §4, "Index creati a metà range", vale finché il passo 4 della roadmap non è scritto.
+Il codice è `processRange(deps, from, to)` in `pipeline.ts` (2026-11-24). Restituisce `{ lastBlock, blocksProcessed, addedContracts, stopped, reorgs }`; con `from > to` non fa niente e non chiama il nodo, e un `batchSize` che non è un intero positivo è un errore. Un reorg trovato da `processBlock` non risale: `processRange` lo annulla e continua (§6). Se un blocco fallisce per un altro motivo, l'errore risale così com'è: i blocchi prima sono già scritti e il checkpoint punta all'ultimo di loro, quindi la chiamata successiva riparte da lì. I retry e lo stop sono del runner (passo 5). Il limite noto del §4, "Index creati a metà range", vale finché il passo 4 della roadmap non è scritto.
 
 **`processBlock(n)`.** Prima della transazione, `getBlock(n)` via RPC (numero, hash, `parentHash`, timestamp). I log del blocco arrivano già da `processRange`.
 
@@ -206,7 +210,7 @@ Regole:
 
 **Chiusura** (2026-11-25, parte 3 del passo 5; SIGINT / SIGTERM collegati il 2026-11-26, parte 5). `processRange` accetta un `AbortSignal` facoltativo in `RangeDeps.signal` e lo controlla in due punti soli: prima della `getLogs` di ogni pezzo e prima di ogni blocco. Mai dentro un blocco: il blocco in corso quando arriva lo stop finisce sempre, scritto per intero o fallito per intero, perché è una sola transazione. Con il segnale fermato `processRange` restituisce `stopped: true` con `lastBlock` sull'ultimo blocco scritto: uno stop non è un errore, e la chiamata successiva riparte da checkpoint + 1 senza buchi né doppioni. Il segnale non si passa alle chiamate RPC: una `getLogs` o una `getBlock` già partita finisce (al massimo `RPC_TIMEOUT_MS` per tentativo), e solo dopo il ciclo vede lo stop. Interromperla a metà non farebbe risparmiare niente di importante, e terrebbe aperta la domanda di cosa sia stato scritto.
 
-I segnali (2026-11-26, in `index.ts`). Il primo SIGINT o SIGTERM scrive una riga e ferma un `AbortController`, già attivo durante il backfill: se arriva lì, il backfill finisce con `stopped: true` e il live non parte. Nel live fa chiudere abbonamento e timer (`live.stop()`) e aspetta il giro in corso (`catchUp.stop()`); poi il `finally` chiude Prisma e il WebSocket e il processo esce con 0. Un errore permanente di un giro (`onFatal`) passa dalla stessa strada, poi viene rilanciato e il processo esce con 1. Un secondo segnale mentre si aspetta esce subito con 130, senza aspettare il blocco: serve quando una chiamata RPC è appesa e non si vuole aspettare il timeout. Il blocco a metà non si scrive (è una transazione) e il riavvio riparte dal checkpoint. Provato su anvil il 2026-11-26: un blocco minato arriva nel DB in 169 ms col WebSocket e in 782 ms senza (`POLL_INTERVAL_MS=1000`); dopo Ctrl-C, 3 blocchi minati a indexer spento e il riavvio, `Block` ha 52 righe distinte da 0 a 51.
+I segnali (2026-11-26, in `index.ts`). Il primo SIGINT o SIGTERM scrive una riga e ferma un `AbortController`, già attivo durante il backfill: se arriva lì, il backfill finisce con `stopped: true` e il live non parte. Nel live fa chiudere abbonamento e timer (`live.stop()`) e aspetta il giro in corso (`catchUp.stop()`); poi il `finally` chiude Prisma e il WebSocket e il processo esce con 0. Un errore permanente di un giro (`onFatal`) passa dalla stessa strada, poi viene rilanciato e il processo esce con 1. Un secondo segnale mentre si aspetta esce subito con 130, senza aspettare il blocco: serve quando una chiamata RPC è appesa e non si vuole aspettare il timeout. Il blocco a metà non si scrive (è una transazione) e il riavvio riparte dal checkpoint. Nelle prove da script: un processo lanciato con `&` da una shell non interattiva ignora SIGINT, e `kill -INT` al pid di `npx` non arriva all'indexer. Si usa SIGTERM, oppure `timeout -s INT` con il processo in primo piano. Provato su anvil il 2026-11-26: un blocco minato arriva nel DB in 169 ms col WebSocket e in 782 ms senza (`POLL_INTERVAL_MS=1000`); dopo Ctrl-C, 3 blocchi minati a indexer spento e il riavvio, `Block` ha 52 righe distinte da 0 a 51.
 
 **Index creati a metà range** (punto 3 della Fase 4, codice del 2026-11-25). `IndexCreated` aggiunge l'Index a `Contract`, ma il filtro di `getLogs` del pezzo in corso era già fissato e i log del nuovo Index in quel pezzo non sono arrivati. Regola: subito dopo la `getLogs` del pezzo, **prima di elaborarne i blocchi**, `withDiscoveredIndexLogs` di `pipeline.ts` cerca fra i log decodificati gli `IndexCreated` emessi da un contratto di kind `INDEX_MANAGER` con un `indexAddress` non ancora in `Contract`. Per quegli indirizzi fa una sola `getLogs` in più, dal blocco di creazione più basso alla fine del pezzo, tiene nel blocco di creazione solo i log con `logIndex` maggiore dell'`IndexCreated` e unisce tutto, ordinato per `(blockNumber, logIndex)`. Dai pezzi successivi l'Index è nel filtro normale, perché l'handler l'ha messo in `Contract` e `processRange` l'ha aggiunto alla mappa.
 
@@ -254,11 +258,41 @@ Scelte del flusso di acquisto (passo 6, 2026-11-26):
 
 ## 6. Reorg
 
-Le regole sono in `db.md`, sezione "Reorg". Nel ciclo il punto di ingresso è il controllo del `parentHash` in `processBlock`: se non coincide si risale all'ultimo blocco comune, si applicano quelle regole e si riparte da lì. Finché il punto 5 della Fase 4 non è scritto, un `parentHash` diverso (o un blocco già salvato con un altro hash) scrive una riga in `IndexerError` (fuori dalla transazione del blocco, §4) e ferma il processo con `ParentHashMismatchError` (o `StoredBlockMismatchError`). Su anvil un reorg si provoca con `anvil_reorg` o con `evm_snapshot` / `evm_revert`.
+Le regole sono in `db.md`, sezione "Reorg". Qui c'è come le applica il codice (passo 7 della roadmap, 2026-11-28).
+
+**Dove si prende.** `processBlock` riconosce il reorg prima di aprire la transazione: un `parentHash` diverso dall'hash di `Block[n − 1]` (`ParentHashMismatchError`) o il blocco `n` già salvato con un altro hash (`StoredBlockMismatchError`). In tutti e due i casi scrive la riga di `IndexerError` fuori dalla transazione e lancia. `processRange` intercetta solo questi due errori (`isReorgError`), chiama `rollbackReorg` di `src/reorg.ts` e riparte da blocco comune + 1. Backfill e live passano da lì, quindi un reorg avvenuto a indexer fermo e uno visto nel live seguono la stessa strada.
+
+**Risalita** (`findCommonAncestor`). Prima si confronta il blocco salvato più basso (`getLowestStoredBlock`, cioè `startBlock`) con la chain: se è diverso, il nodo serve un'altra chain sotto lo stesso chain id e non c'è niente da cercare. Così un anvil ripartito da zero si ferma dopo 2 `getBlock` invece di rileggere tutti i blocchi salvati. Altrimenti si scende da `n − 1` finché `Block.hash` coincide con `getBlock`. Senza blocco comune: `NoCommonAncestorError`, riga `noCommonAncestor` in `IndexerError`, niente cancellato, e il runner si ferma (errore permanente). Le righe di quella chain si cancellano a mano, come per `CheckpointAheadOfHeadError`.
+
+**Rollback** (`rollbackAfter` di `repositories/rollback.ts`, in una `$transaction` con `timeout` 120 s, costanti `ROLLBACK_TX_*` di `reorg.ts`):
+
+1. si leggono gli Index e gli utenti toccati dalle righe di `Trade` e `ShareTransfer` dopo il blocco comune;
+2. si cancellano per `blockNumber` `Trade`, `ShareTransfer`, `RawEvent` e `Block`, poi gli `Index` con `createdBlock` dopo il blocco comune (a cascata i figli), le righe di `Contract` con `startBlock` dopo il blocco comune e i `Token` che nessun Index della chain nomina più;
+3. si ricalcolano gli Index sopravvissuti e le posizioni toccate (`recomputeIndexState`);
+4. `Checkpoint` va al blocco comune.
+
+Il checkpoint è l'ultima scrittura: se la transazione fallisce il DB resta com'era, il checkpoint punta ancora a un blocco presente in `Block` e il reorg si ritrova al giro successivo. Dopo il commit `processRange` ricarica `contractKinds` dal DB (gli Index cancellati escono dal filtro delle `getLogs`), toglie da `addedContracts` quelli spariti e abbassa la fine del range all'head se la chain nuova è più corta (un `evm_revert` su anvil). Ogni passo successivo della roadmap aggiunge a `rollbackAfter` le sue tabelle.
+
+**Ricalcolo** (`repositories/state.ts`). Ricostruisce `Position` (`balance`, `sharesMinted`, `usdcIn`, `feesPaid`, `updatedBlock`) e `Index` (`totalSupply`, riserve, `accruedFees`, `holderCount`, `updatedBlock`) da `Trade` e `ShareTransfer`, con valori assoluti. Segue le stesse regole degli handler, così dà lo stesso risultato di un replay: una posizione esiste se l'utente ha un `Trade` `MINT` o una `ShareTransfer` di valore non zero, e un utente rimasto senza righe perde la `Position`; `holderCount` è il numero di posizioni con saldo positivo. Il test del flusso di acquisto lo usa anche come controllo: ricalcolare tutto dopo il backfill non cambia niente.
+
+**Chain più corta del checkpoint** (2026-11-28, trovato provando su `make dev`). Con l'head sotto il checkpoint il runner pensava sempre a un provider indietro e aspettava. Dopo un `evm_revert` su anvil la chain riparte sotto il checkpoint, e il reorg si sarebbe visto solo quando la chain fosse tornata oltre il checkpoint: fino ad allora il DB teneva blocchi che non esistono più. Regola: con l'head sotto il checkpoint, `rollbackIfRewound` di `reorg.ts` confronta il blocco `head` salvato con quello della chain. Uguali, è un provider indietro (o una chain riavvolta esattamente fino a lì, che a quell'altezza non si distingue) e si aspetta come prima; diversi, è un reorg e il rollback parte come se il blocco `head + 1` avesse fallito il controllo. Lo fanno sia `backfill` sia `catchUpRound`, con una `getBlock` sola. In pratica su anvil il rollback scatta al primo blocco nuovo dopo il revert. La soglia `MAX_HEAD_BEHIND_CHECKPOINT` resta per un head con lo stesso hash ma troppo indietro.
+
+**Limite di finalità** (2026-11-28). Su una chain pubblica un blocco finalizzato non cambia senza un guasto del consenso. Un reorg che arriva sotto quel blocco vuol dire quasi sempre un provider che sbaglia: un nodo su un ramo sbagliato, non sincronizzato, o un'altra rete dietro lo stesso URL. Annullare cancellerebbe righe corrette per seguirlo. Con `REORG_FINALITY_LIMIT` attivo:
+
+- prima della risalita `findCommonAncestor` legge `getBlock({ blockTag: "finalized" })`, una chiamata sola e fuori dalla transazione;
+- la risalita non scende sotto quel blocco: il blocco comune può essere il finalizzato, mai uno più basso. Se servirebbe scendere, `ReorgTooDeepError`, riga `reorgTooDeep` in `IndexerError`, niente cancellato e stop del runner (errore permanente). Vale anche per la chain riavvolta sotto il checkpoint, che passa dalla stessa funzione;
+- un nodo che rifiuta il tag (errore non transitorio) fa usare head − `FALLBACK_FINALITY_DEPTH` (64 blocchi, due epoche di Ethereum), con una riga di `warn` a ogni reorg. Un errore transitorio invece risale, e il runner riprova il giro;
+- il controllo del blocco salvato più basso viene prima: una chain diversa resta `NoCommonAncestorError`.
+
+Il limite segue il tag e non un numero fisso, perché durante una perdita di finalità (maggio 2023, circa un'ora in due episodi) la distanza fra head e finalizzato supera di molto 64 blocchi, e lì un reorg profondo è legittimo. Sulle chain di sviluppo è spento per default: anvil risponde `safe` = head − 32 e `finalized` = head − 64 (provato il 2026-11-28 con head 52: 20 e 0), quindi un `evm_revert` di più di 64 blocchi fermerebbe l'indexer. Provato a mano con il limite acceso: reorg trovato al blocco 133 con finalizzato a 69 e blocco comune a 52, indexer fermo con exit 1 e niente cancellato; senza il limite lo stesso reorg annulla 80 blocchi. Restano da fare, quando l'indexer andrà su una chain pubblica: la seconda opinione di un provider di riserva prima dello stop (chi ha ragione fra DB e provider principale) e l'allarme dello stop nelle metriche del passo 18.
+
+**Troppi reorg di fila.** Ogni rollback torna a un blocco confermato dal nodo, quindi un ciclo serve un nodo che cambia chain di continuo. Oltre `MAX_REORGS_PER_RANGE` = 8 rollback nella stessa chiamata `processRange` rilancia l'ultimo errore di reorg e il runner si ferma.
+
+Su anvil un reorg si provoca con `evm_snapshot` / `evm_revert` (più un blocco minato, perché l'head deve superare il checkpoint) o con `anvil_reorg(depth, [])`, che rimpiazza gli ultimi `depth` blocchi con blocchi vuoti alla stessa altezza. Test: `test/reorg.integration.test.ts` (chain finta: rollback nel live, chain riavvolta sotto il checkpoint, limite di finalità con il tag e con il ripiego a head − 64, reorg di più blocchi alla ripresa, blocco rielaborato con un altro hash, Index nato in un blocco annullato, rollback che fallisce a metà con un trigger Postgres sul `Checkpoint`, nessun blocco comune, ricalcolo) e `test/reorg.anvil.integration.test.ts` (mint annullato e sostituito, con i due metodi di anvil). Ogni caso finisce confrontando il DB con un replay da zero (`dumpChainState` di `test/helpers/dump.ts`).
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-6 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-7 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg).
 
 ## 8. Verifica a mano
 
