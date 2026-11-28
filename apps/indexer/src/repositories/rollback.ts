@@ -3,12 +3,13 @@
 // common block. The caller runs it inside one database transaction: stopped halfway, it would leave a checkpoint on
 // a deleted block or rows of cancelled blocks behind a checkpoint already moved back.
 // IndexerError is never deleted (point 6). Today the event tables are Trade, ShareTransfer, Rebalance, IndexActionLog,
-// WeightProposal and FeeCollection, and the current-state tables Index, Position and Allowance; every later step of the
-// roadmap adds its own tables here. WeightProposal is both: rows proposed after the common block go, rows closed after
-// it open again.
+// WeightProposal, FeeCollection, PricePoint, NavSnapshot and PriceFeedProposal, and the current-state tables Index,
+// Position, Allowance and PriceFeed; every later step of the roadmap adds its own tables here. The two proposal tables
+// are both: rows proposed after the common block go, rows closed after it open again.
 import { zeroAddress } from "viem";
 import { recomputeAllowancesAfter } from "./allowances.js";
-import { reopenWeightProposalsAfter } from "./proposals.js";
+import { rollbackPriceFeeds, type FeedConfig } from "./priceFeeds.js";
+import { reopenPriceFeedProposalsAfter, reopenWeightProposalsAfter } from "./proposals.js";
 import type { StoredBlock } from "./blocks.js";
 import { setCheckpoint } from "./checkpoint.js";
 import type { Db } from "./db.js";
@@ -26,6 +27,13 @@ export type RollbackSummary = {
   feeCollections: number;
   /** Proposals closed after the common block and open again, and EXPIRED ones back to PENDING. */
   weightProposalsReopened: number;
+  pricePoints: number;
+  navSnapshots: number;
+  priceFeedProposals: number;
+  priceFeedProposalsReopened: number;
+  /** PriceFeed rows registered after the common block (deleted) and pointed back at their old feed (restored). */
+  priceFeedsDeleted: number;
+  priceFeedsRestored: number;
   /** Index rows created after the common block, deleted with their children (cascade). */
   indexes: number;
   /** Contract rows with startBlock after the common block: the Index discovered in the cancelled blocks. */
@@ -77,12 +85,14 @@ async function touchedAfter(db: Db, chainId: number, blockNumber: bigint): Promi
  * @param common The last block that the stored chain and the node agree on; it becomes the checkpoint.
  * @param allowancesAtCommon allowance(owner, spender) at `common` for every row of allowancesUpdatedAfter, by allowanceId:
  *   read over RPC before the transaction (no RPC call inside it, db.md "Reorg", point 1).
+ * @param feedsAtCommon The feed each changed PriceFeed had at `common` (feedConfigsAt), with decimals read over RPC.
  */
 export async function rollbackAfter(
   db: Db,
   chainId: number,
   common: StoredBlock,
   allowancesAtCommon: ReadonlyMap<string, bigint> = new Map(),
+  feedsAtCommon: readonly FeedConfig[] = [],
 ): Promise<RollbackSummary> {
   const after = { chainId, blockNumber: { gt: common.number } };
   const touched = await touchedAfter(db, chainId, common.number);
@@ -96,6 +106,12 @@ export async function rollbackAfter(
   // The proposals that survive but were closed (or expired) in a cancelled block: open again. Their Index recomputes its weights.
   const reopened = await reopenWeightProposalsAfter(db, chainId, common);
   for (const index of reopened.indexes) if (!touched.has(index)) touched.set(index, new Set());
+  const pricePoints = await db.pricePoint.deleteMany({ where: after });
+  const navSnapshots = await db.navSnapshot.deleteMany({ where: after });
+  const priceFeedProposals = await db.priceFeedProposal.deleteMany({ where: after });
+  const priceFeedProposalsReopened = await reopenPriceFeedProposalsAfter(db, chainId, common);
+  // After PricePoint: last* goes back to the last round left of each feed.
+  const priceFeeds = await rollbackPriceFeeds(db, chainId, common.number, feedsAtCommon);
   const rawEvents = await db.rawEvent.deleteMany({ where: after });
   const blocks = await db.block.deleteMany({ where: { chainId, number: { gt: common.number } } });
   // The Index created in a cancelled block, and with it (cascade) every row that refers to it.
@@ -125,6 +141,12 @@ export async function rollbackAfter(
     weightProposals: weightProposals.count,
     feeCollections: feeCollections.count,
     weightProposalsReopened: reopened.reopened + reopened.unexpired,
+    pricePoints: pricePoints.count,
+    navSnapshots: navSnapshots.count,
+    priceFeedProposals: priceFeedProposals.count,
+    priceFeedProposalsReopened,
+    priceFeedsDeleted: priceFeeds.deleted,
+    priceFeedsRestored: priceFeeds.restored,
     indexes: indexes.count,
     contracts: contracts.count,
     tokens: tokens.count,

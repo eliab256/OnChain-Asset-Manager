@@ -11,8 +11,8 @@ import { getStoredBlock, insertBlock } from "./repositories/blocks.js";
 import { setCheckpoint } from "./repositories/checkpoint.js";
 import { recordIndexerError } from "./repositories/errors.js";
 import { loadContractKinds } from "./repositories/contracts.js";
-import { expireWeightProposals } from "./repositories/proposals.js";
 import { insertRawEvents } from "./repositories/rawEvents.js";
+import { prepareEndOfBlock, runEndOfBlock } from "./endOfBlock.js";
 import { rollbackReorg, type ReorgResult } from "./reorg.js";
 
 /**
@@ -218,6 +218,9 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
     throw error;
   }
 
+  // The read of every feed at this block, before the transaction: it runs at every block (indexer.md §4, "RPC e transazione").
+  const endOfBlock = await prepareEndOfBlock(prisma, deps.client, chainId, blockNumber, blockLogs);
+
   const decoded = blockLogs.filter((log): log is DecodedLog => log.kind === "decoded");
   const unknown = blockLogs.filter((log): log is UnknownLog => log.kind === "unknown");
   // Logged after the commit: a warning about a block that was then rolled back would describe nothing.
@@ -273,9 +276,9 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
         }
       }
 
-      // End-of-block steps, after every log of the block and before the checkpoint (db.md, "Proposte scadute"):
-      // the proposals past their expiresAt at this block's timestamp. Prices and NavSnapshot (step 12) go here too.
-      await expireWeightProposals(tx, chainId, block.timestamp);
+      // End-of-block steps, after every log of the block and before the checkpoint (endOfBlock.ts): expired proposals,
+      // new price rounds, NavSnapshot.
+      await runEndOfBlock(tx, chainId, block, endOfBlock);
 
       await setCheckpoint(tx, chainId, { blockNumber, blockHash: block.hash });
       return { block, blockInserted, rawEventsInserted, addedContracts };

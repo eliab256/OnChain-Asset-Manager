@@ -2,7 +2,7 @@
 
 Regole e struttura dell'indexer off-chain. Legge i blocchi della chain, decodifica gli eventi del protocollo e scrive le tabelle di `@oam/db`. Se cambi una convenzione descritta in questo file, aggiornalo nello stesso commit.
 
-**Stato (2026-11-28): passi 1-11 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
+**Stato (2026-11-28): passi 1-12 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, feed, prezzi e NAV, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
 
 Cosa sta dove:
 
@@ -115,6 +115,9 @@ src/
     actions.ts        insertIndexActionLog, insertRebalance
     proposals.ts      WeightProposal: insert, chiusura, expireWeightProposals (fine blocco), reopenWeightProposalsAfter (rollback)
     fees.ts           insertFeeCollection
+    priceFeeds.ts     PriceFeed e PricePoint: insert, cambio di feed, round nuovi, rollbackPriceFeeds
+    nav.ts            insertNavSnapshot
+  endOfBlock.ts     passi di fine blocco: lettura dei feed prima della transazione, scadenze, round e NavSnapshot dentro
   pipeline.ts       processRange(from, to) e processBlock; su un reorg chiama reorg.ts e riparte
   reorg.ts          findCommonAncestor, rollbackReorg, rollbackIfRewound: risalita via RPC (limite di finalità), poi rollbackAfter in una transazione
   runner.ts         bootstrap, backfill, giri di catch-up (catchUpRound, createCatchUp)
@@ -187,7 +190,7 @@ I log di avviso (log sconosciuto, emittente inatteso) si scrivono dopo il commit
 
 - `getBlock` e `getLogs` stanno sempre fuori dalla transazione. Non dipendono da niente di quello che si scrive, e con un `parentHash` diverso la transazione non serve nemmeno. Il confronto con `Block[n − 1]` si fa comunque dentro, con il blocco già letto.
 - Le letture RPC degli handler (`name()`, `symbol()`, `decimals`) per ora restano dentro: dipendono dall'evento, sono rare, e portarle fuori vorrebbe dire dividere ogni handler in una fase "prepara" (letture) e una "scrivi" (solo DB). Per coprirle, `timeout` e `maxWait` della transazione si alzano (ordine di 30 secondi) con due costanti definite in un solo punto di `pipeline.ts`.
-- Le letture che girano a **ogni** blocco, come `latestRoundData()` dei feed (passo 12 della roadmap), si fanno prima della transazione: sono una multicall che non dipende dai log, e dentro peserebbero su ogni blocco.
+- Le letture che girano a **ogni** blocco, come `latestRoundData()` dei feed (passo 12 della roadmap), si fanno prima della transazione: sono una multicall che non dipende dai log, e dentro peserebbero su ogni blocco. Fatto il 2026-11-28 in `src/endOfBlock.ts` (`prepareEndOfBlock` prima, `runEndOfBlock` dentro).
 - Se più avanti un handler ha bisogno di letture frequenti o lente, si passa alla divisione "prepara / scrivi" per quell'handler, non si alza ancora il timeout.
 
 **Live.** Finito il backfill l'indexer aspetta i blocchi nuovi con due segnali, e tutti e due fanno la stessa cosa: chiamano `catchUp()`, che legge l'head via HTTP e, se è oltre il checkpoint, lancia `processRange(checkpoint + 1, head)`.
@@ -286,6 +289,14 @@ Scelte del passo 11 (pesi e fee, 2026-11-28):
 - **Rollback.** Cancella `WeightProposal` e `FeeCollection` per blocco, poi `reopenWeightProposalsAfter` riapre le proposte chiuse dopo il blocco comune (`EXPIRED` se `expiresAt` è prima del suo timestamp, altrimenti `PENDING`, `closed*` a null, `overwritten` falso) e riporta a `PENDING` le `EXPIRED` che al blocco comune non erano ancora scadute.
 - **Eventi senza parametri.** viem decodifica `WeightsUpdateRebalanceSkipped` con `args` undefined, che `toJsonArgs` rifiuta: il blocco falliva. `decodeLog` di `chain/logs.ts` ora restituisce `{}`. Trovato dal test di questo passo con la chain finta.
 
+Scelte del passo 12 (feed, prezzi e `NavSnapshot`, 2026-11-28):
+
+- **Due metà.** `prepareEndOfBlock` gira prima della transazione: legge `PriceFeed` e aggiunge i feed che i log del blocco registrano o attivano (`PriceFeedRegistered.feed`, `PriceFeedUpdated.newFeed`), poi fa una sola multicall di `latestRoundData()` al blocco (`readFeedRounds` di `chain/feeds.ts`). Senza feed non chiama il nodo, ed è per questo che i test con la chain finta, che non serve `eth_call`, continuano a funzionare. `runEndOfBlock` gira dentro la transazione dopo gli handler: scadenze delle proposte, round nuovi, `NavSnapshot`.
+- **Round nuovi.** Per ogni riga di `PriceFeed` (riletta dentro la transazione, perché gli handler del blocco possono averla aggiunta o cambiata) un `roundId` diverso da `lastRoundId` scrive `PricePoint` (`skipDuplicates`: tornando a un feed vecchio lo stesso round può esserci già) e `last*`. Una lettura fallita scrive `priceRead` in `IndexerError` e il blocco prosegue; il messaggio è lo `shortMessage` di viem, perché quello completo può contenere l'URL del provider.
+- **`NavSnapshot`.** Una riga per Index toccato nel blocco: `EVENT` se un suo `IndexInitialized`, `SharesMinted`, `SharesBurned` o `IndexRebalanced` è nel blocco, altrimenti `PRICE` se è cambiato il round di `asset0` o `asset1`. Valori di fine blocco, nessuna riga con supply zero. Il NAV lo calcola `Index.fromSnapshot(...).getValuation()` dell'SDK (la matematica del contratto) con i prezzi normalizzati a 18 decimali da `toUsd18`, come `PriceFeedManager.getPrice`. Il test lo confronta con `getAssetsUsdValue()` dell'Index letto allo stesso blocco. Senza prezzo, senza `decimals` del feed o senza `Token` la riga si salta con `navSkipped` in `IndexerError`.
+- **Handler del `PriceFeedManager`** (`src/handlers/priceFeeds.ts`). `PriceFeedRegistered` scrive la riga con i `decimals` letti al blocco (lettura secondaria: se fallisce restano null con `feedDecimals` in `IndexerError`). Le proposte seguono le regole dei pesi del passo 11, per asset. `PriceFeedUpdated` chiude la proposta e cambia feed; per un asset senza riga scrive `unknownPriceFeed`. Registrazione, aggiornamento e cancel scrivono solo su un blocco nuovo (`blockIsNew`).
+- **Rollback.** Cancella per blocco `PricePoint`, `NavSnapshot` e `PriceFeedProposal`, riapre le proposte dei feed come quelle dei pesi, e sistema `PriceFeed` (`rollbackPriceFeeds`): righe registrate dopo il blocco comune cancellate, feed cambiati riportati a quello di prima con i `decimals` letti via RPC al blocco comune (`readFeedsAtCommon` di `reorg.ts`, prima della transazione), `last*` al round più alto rimasto.
+
 ## 6. Reorg
 
 Le regole sono in `db.md`, sezione "Reorg". Qui c'è come le applica il codice (passo 7 della roadmap, 2026-11-28).
@@ -323,7 +334,7 @@ Su anvil un reorg si provoca con `evm_snapshot` / `evm_revert` (più un blocco m
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-11 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-12 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV).
 
 ## 8. Verifica a mano
 

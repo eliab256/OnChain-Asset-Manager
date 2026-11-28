@@ -1,6 +1,7 @@
 // Every handler of the indexer, by event name. An event missing here is only stored in RawEvent.
 import { approval, indexInitialized, indexRebalanced, sharesBurned, sharesMinted, transfer } from "./indexContract.js";
 import { indexActionFailed, indexActionTriggered, indexCreated } from "./indexManager.js";
+import { priceFeedRegistered, priceFeedUpdateCancelled, priceFeedUpdated, priceFeedUpdateProposed } from "./priceFeeds.js";
 import type { HandlerMap } from "./types.js";
 import {
   feesCollected,
@@ -19,6 +20,10 @@ export const handlers: HandlerMap = {
   IndexCreated: indexCreated,
   IndexInitialized: indexInitialized,
   IndexRebalanced: indexRebalanced,
+  PriceFeedRegistered: priceFeedRegistered,
+  PriceFeedUpdateCancelled: priceFeedUpdateCancelled,
+  PriceFeedUpdated: priceFeedUpdated,
+  PriceFeedUpdateProposed: priceFeedUpdateProposed,
   SharesBurned: sharesBurned,
   SharesMinted: sharesMinted,
   Transfer: transfer,

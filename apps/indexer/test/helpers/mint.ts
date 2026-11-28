@@ -59,8 +59,12 @@ export type Minter = {
   addressOf: (who: Buyer) => Address;
   /** Address of a keeper. */
   keeperOf: (who: Keeper) => Address;
-  /** The mock feed of `asset` answers `num / den` times its current price, and the mock router follows: 2+ blocks. */
-  movePrice: (asset: Address, num: bigint, den: bigint) => Promise<void>;
+  /** The mock feed of `asset` answers `num / den` times its current price, and the mock router follows: 2+ blocks. Returns the feed update. */
+  movePrice: (asset: Address, num: bigint, den: bigint) => Promise<TransactionReceipt>;
+  /** A new round of a mock feed with the same answer (a fresh updatedAt): 1 transaction, 1 block. */
+  refreshFeed: (feed: Address) => Promise<TransactionReceipt>;
+  /** A buy of "buyer" and a price move of `asset` in the same block (automine off for it). */
+  mintAndMovePriceInOneBlock: (usdcAmount: bigint, asset: Address, num: bigint, den: bigint) => Promise<{ mint: TransactionReceipt; price: TransactionReceipt }>;
   /** Sends a call built by the SDK from a keeper: 1 transaction, 1 block. Throws if it reverts. */
   sendAsKeeper: (who: Keeper, call: MethodParameters) => Promise<TransactionReceipt>;
   /** Sends a call built by the SDK from the impersonated MultiSig: 1 transaction, 1 block. Throws if it reverts. */
@@ -166,11 +170,46 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
   }
   await syncRouter();
 
-  async function movePrice(asset: Address, num: bigint, den: bigint): Promise<void> {
+  /** The updateAnswer call that moves the mock feed of `asset` to `num / den` of its current answer. */
+  async function priceMoveCall(asset: Address, num: bigint, den: bigint): Promise<MethodParameters> {
     const { feed } = await publicClient.readContract(PriceFeedReads.feedConfigRead({ priceFeedManager, asset }));
     const answer = await publicClient.readContract({ address: feed, abi: mockFeedAbi, functionName: "latestAnswer" });
-    await send(deployer, { to: feed, calldata: encodeFunctionData({ abi: mockFeedAbi, functionName: "updateAnswer", args: [(answer * num) / den] }), value: 0n });
+    return { to: feed, calldata: encodeFunctionData({ abi: mockFeedAbi, functionName: "updateAnswer", args: [(answer * num) / den] }), value: 0n };
+  }
+
+  async function movePrice(asset: Address, num: bigint, den: bigint): Promise<TransactionReceipt> {
+    const receipt = await send(deployer, await priceMoveCall(asset, num, den));
     await syncRouter();
+    return receipt;
+  }
+
+  async function refreshFeed(feed: Address): Promise<TransactionReceipt> {
+    const answer = await publicClient.readContract({ address: feed, abi: mockFeedAbi, functionName: "latestAnswer" });
+    return send(deployer, { to: feed, calldata: encodeFunctionData({ abi: mockFeedAbi, functionName: "updateAnswer", args: [answer] }), value: 0n });
+  }
+
+  async function mintAndMovePriceInOneBlock(usdcAmount: bigint, asset: Address, num: bigint, den: bigint): Promise<{ mint: TransactionReceipt; price: TransactionReceipt }> {
+    const buyer = buyers.buyer;
+    await mintMock(usdc, buyer.account.address, usdcAmount);
+    await send(buyer, Erc20Manager.approveCallParameters({ token: usdc, spender: index, amount: usdcAmount }));
+    const priceCall = await priceMoveCall(asset, num, den);
+    const buyCall = RouterManager.buyCallParameters({ router, index, usdcAmount, tolerance: TOLERANCE });
+    // Automine off for one block: both transactions wait in the mempool, then one evm_mine puts them in the same block.
+    // The gas is explicit, because an estimate against the pending state is not needed and the buy reverts on none.
+    await testClient.setAutomine(false);
+    try {
+      const priceHash = await deployer.sendTransaction({ to: priceCall.to, data: priceCall.calldata, chain: anvil, account: deployer.account, gas: 200_000n });
+      const mintHash = await buyer.sendTransaction({ to: buyCall.to, data: buyCall.calldata, chain: anvil, account: buyer.account, gas: 3_000_000n });
+      await testClient.mine({ blocks: 1 });
+      const price = await publicClient.waitForTransactionReceipt({ hash: priceHash });
+      const mint = await publicClient.waitForTransactionReceipt({ hash: mintHash });
+      if (price.status !== "success" || mint.status !== "success") throw new Error("the mint or the price move of the shared block reverted");
+      if (price.blockNumber !== mint.blockNumber) throw new Error("the mint and the price move landed in different blocks");
+      return { mint, price };
+    } finally {
+      await testClient.setAutomine(true);
+      await syncRouter();
+    }
   }
 
   async function mint(usdcAmount: bigint, who: Buyer = "buyer"): Promise<TransactionReceipt> {
@@ -206,6 +245,8 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     addressOf: (who) => buyers[who].account.address,
     keeperOf: (who) => keepers[who].account.address,
     movePrice,
+    refreshFeed,
+    mintAndMovePriceInOneBlock,
     sendAsKeeper: (who, call) => send(keepers[who], call),
     sendAsMultiSig: (call) => send(multiSig, call),
     async timeTravel(seconds) {

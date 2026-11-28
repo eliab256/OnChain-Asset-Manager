@@ -5,12 +5,14 @@
 import type { PrismaClient } from "@oam/db";
 import { erc20Abi, type Address, type PublicClient } from "viem";
 import { fetchBlockHeader } from "./chain/blocks.js";
+import { readFeedDecimals } from "./chain/feeds.js";
 import { readContractAt } from "./chain/reads.js";
 import { isTransientRpcError } from "./chain/errors.js";
 import { errorFields, logger } from "./logger.js";
 import { allowanceId, allowancesUpdatedAfter } from "./repositories/allowances.js";
 import { getLowestStoredBlock, getStoredBlock, type StoredBlock } from "./repositories/blocks.js";
 import { recordIndexerError } from "./repositories/errors.js";
+import { feedConfigsAt, type FeedConfig } from "./repositories/priceFeeds.js";
 import { rollbackAfter, type RollbackSummary } from "./repositories/rollback.js";
 
 /** Timeout of the rollback transaction: it deletes and recomputes many rows, more than a block ever writes. */
@@ -151,6 +153,17 @@ async function readAllowancesAtCommon(deps: ReorgDeps, common: bigint): Promise<
   return values;
 }
 
+/**
+ * The feed each PriceFeed changed after `common` had at it, with its decimals read at `common` over RPC: before the
+ * rollback's transaction, as readAllowancesAtCommon. decimals() is not kept anywhere, so only the chain can give it back.
+ */
+async function readFeedsAtCommon(deps: ReorgDeps, common: bigint): Promise<FeedConfig[]> {
+  const configs = await feedConfigsAt(deps.prisma, deps.chainId, common);
+  const restored: FeedConfig[] = [];
+  for (const config of configs) restored.push({ ...config, decimals: await readFeedDecimals(deps.client, config.feed, common) });
+  return restored;
+}
+
 export type ReorgResult = {
   /** The block whose check failed. */
   detectedAt: bigint;
@@ -190,7 +203,8 @@ export async function rollbackReorg(deps: ReorgDeps, detectedAt: bigint): Promis
   }
 
   const allowancesAtCommon = await readAllowancesAtCommon(deps, common.number);
-  const summary = await prisma.$transaction((tx) => rollbackAfter(tx, chainId, common, allowancesAtCommon), {
+  const feedsAtCommon = await readFeedsAtCommon(deps, common.number);
+  const summary = await prisma.$transaction((tx) => rollbackAfter(tx, chainId, common, allowancesAtCommon, feedsAtCommon), {
     timeout: ROLLBACK_TX_TIMEOUT_MS,
     maxWait: ROLLBACK_TX_MAX_WAIT_MS,
   });
