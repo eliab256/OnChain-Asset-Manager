@@ -3,7 +3,8 @@
 //   every block and must not hold a DB connection while it waits on the node (indexer.md §4, "RPC e transazione");
 // - runEndOfBlock, inside the transaction after every handler: expired proposals, the new rounds (PricePoint and
 //   PriceFeed.last*), the NavSnapshot of every Index whose reserves, supply or prices changed in the block, and the
-//   personal cost (PositionCost, TransferCost) of every wallet group the block touched (roadmap step 13).
+//   personal cost (PositionCost, TransferCost) of every wallet group the block touched (roadmap step 13), and the
+//   PRICE_FEED_STALE notifications of the feeds older than their maxDelay at the block (roadmap step 17).
 import { NavTrigger, recomputeCostsOfUsers, type PrismaClient } from "@oam/db";
 import { Index as SdkIndex } from "@oam/sdk";
 import type { PublicClient } from "viem";
@@ -13,8 +14,10 @@ import type { BlockHeader } from "./chain/blocks.js";
 import type { Db } from "./repositories/db.js";
 import { recordIndexerError } from "./repositories/errors.js";
 import { insertNavSnapshot } from "./repositories/nav.js";
+import { holdersOfAsset, insertNotifications } from "./repositories/notifications.js";
 import { getPriceFeeds, recordRound } from "./repositories/priceFeeds.js";
 import { expirePriceFeedProposals, expireWeightProposals } from "./repositories/proposals.js";
+import { usdcOf } from "./handlers/common.js";
 
 /** Events of an Index that change its reserves or its supply: its NavSnapshot of the block is EVENT. */
 const STATE_EVENTS = new Set(["IndexInitialized", "SharesMinted", "SharesBurned", "IndexRebalanced"]);
@@ -66,8 +69,11 @@ export function toUsd18(answer: bigint, decimals: number): bigint {
   return decimals <= STANDARD_DECIMALS ? answer * 10n ** BigInt(STANDARD_DECIMALS - decimals) : answer / 10n ** BigInt(decimals - STANDARD_DECIMALS);
 }
 
-/** The block's end steps, inside its transaction and after every handler (see the file header). */
-export async function runEndOfBlock(db: Db, chainId: number, block: BlockHeader, input: EndOfBlockInput): Promise<void> {
+/**
+ * The block's end steps, inside its transaction and after every handler (see the file header).
+ * @param blockIsNew The Block row was inserted now: the notifications are written only then, as the handlers' are.
+ */
+export async function runEndOfBlock(db: Db, chainId: number, block: BlockHeader, input: EndOfBlockInput, blockIsNew: boolean): Promise<void> {
   await expireWeightProposals(db, chainId, block.timestamp);
   await expirePriceFeedProposals(db, chainId, block.timestamp);
 
@@ -94,6 +100,35 @@ export async function runEndOfBlock(db: Db, chainId: number, block: BlockHeader,
   }
   if (input.eventIndexes.size > 0 || changedAssets.size > 0) await writeNavSnapshots(db, chainId, block, input.eventIndexes, changedAssets);
   await recomputeTouchedCosts(db, chainId, input.costUsers);
+  if (blockIsNew) await notifyStaleFeeds(db, chainId, block);
+}
+
+/**
+ * PRICE_FEED_STALE (db.md, "Notifiche"): a feed is stale when timestamp of the block − lastUpdatedAt > maxDelay, with
+ * the block's time, never the server's, so a block processed again gives the same key. After the new rounds, so a round
+ * read in this block counts. dedupKey "stale:<feed>:<lastUpdatedAt in seconds>": one notification per stale round, at
+ * the first block that sees it stale, to the holders of that block; a new round that goes stale again is a new key.
+ * When the first stale block had no holder, the next one tries again.
+ */
+export async function notifyStaleFeeds(db: Db, chainId: number, block: BlockHeader): Promise<void> {
+  const now = Math.floor(block.timestamp.getTime() / 1000);
+  const feeds = await db.priceFeed.findMany({ where: { chainId, lastUpdatedAt: { not: null } }, orderBy: { asset: "asc" } });
+  for (const row of feeds) {
+    if (row.lastUpdatedAt === null) continue;
+    const lastUpdatedAt = Math.floor(row.lastUpdatedAt.getTime() / 1000);
+    if (now - lastUpdatedAt <= row.maxDelay) continue;
+    const dedupKey = `stale:${row.feed}:${lastUpdatedAt}`;
+    if ((await db.notification.count({ where: { chainId, type: "PRICE_FEED_STALE", dedupKey } })) > 0) continue;
+    await insertNotifications(db, {
+      chainId,
+      recipients: await holdersOfAsset(db, chainId, row.asset, usdcOf(chainId)),
+      indexAddress: null,
+      payload: { type: "PRICE_FEED_STALE", asset: row.asset, feed: row.feed, lastUpdatedAt, maxDelay: row.maxDelay },
+      dedupKey,
+      blockNumber: block.number,
+      txHash: null,
+    });
+  }
 }
 
 /**

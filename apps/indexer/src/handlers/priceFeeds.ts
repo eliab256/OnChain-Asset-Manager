@@ -7,8 +7,10 @@ import { BaseError } from "viem";
 import { errorMessage } from "../logger.js";
 import { readFeedDecimals } from "../chain/feeds.js";
 import { recordIndexerError } from "../repositories/errors.js";
+import { holdersOfAsset } from "../repositories/notifications.js";
 import { insertPriceFeed, setPriceFeedConfig } from "../repositories/priceFeeds.js";
 import { closePriceFeedProposal, insertPriceFeedProposal, openPriceFeedProposals } from "../repositories/proposals.js";
+import { notifyFromLog, usdcOf } from "./common.js";
 import type { Handler, HandlerContext } from "./types.js";
 
 /**
@@ -52,6 +54,16 @@ export const priceFeedUpdateProposed: Handler<"PriceFeedUpdateProposed"> = {
   async handle(context) {
     const { db, chainId, block, log } = context;
     const { asset, feed, maxDelay, executableAt } = log.args;
+    // The feed in use before the proposal: read before anything of this event is written.
+    const current = await db.priceFeed.findUnique({ where: { chainId_asset: { chainId, asset: asset.toLowerCase() } }, select: { feed: true } });
+    await notifyFromLog(context, await holdersOfAsset(db, chainId, asset, usdcOf(chainId)), null, {
+      type: "PRICE_FEED_PROPOSED",
+      asset: asset.toLowerCase(),
+      oldFeed: current?.feed ?? null,
+      newFeed: feed.toLowerCase(),
+      maxDelay: Number(maxDelay),
+      executableAt: Number(executableAt),
+    });
     const open = await openPriceFeedProposals(db, chainId, asset);
     const inserted = await insertPriceFeedProposal(db, {
       chainId,

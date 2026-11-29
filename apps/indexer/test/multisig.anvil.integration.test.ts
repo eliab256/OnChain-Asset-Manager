@@ -149,6 +149,54 @@ describe.skipIf(probe.client === undefined)(`MultiSig against anvil${probe.reaso
     expect(used.usedTxHash).toBe(usedWithSig.transactionHash);
   });
 
+  /** The MultiSig notifications of a proposal of the scenario, as [type, recipient, read], sorted. */
+  const notificationsOf = async (txId: bigint) =>
+    (
+      await db().notification.findMany({
+        where: { chainId: ANVIL_CHAIN_ID, type: { in: ["MULTISIG_TO_SIGN", "MULTISIG_READY"] }, AND: [{ payload: { path: ["multisig"], equals: lower(ms.multiSig) } }, { payload: { path: ["txId"], equals: txId.toString() } }] },
+        orderBy: [{ type: "asc" }, { recipient: "asc" }],
+      })
+    ).map((n) => [n.type, n.recipient, n.read]);
+
+  it("every owner gets MULTISIG_TO_SIGN at submit and MULTISIG_READY at the threshold; a confirmation closes its own, an execution all", async () => {
+    await indexWithSignatures();
+    const owners = ([0, 1, 2] as const).map((i) => lower(ms.addressOf(i))).sort();
+    // Executed: everything closed. tx1 reached the threshold once (the revoke had brought it back to one).
+    for (const txId of [tx0, tx1]) {
+      // Enum order of the schema: MULTISIG_TO_SIGN before MULTISIG_READY.
+      expect(await notificationsOf(txId)).toEqual([...owners.map((o) => ["MULTISIG_TO_SIGN", o, true]), ...owners.map((o) => ["MULTISIG_READY", o, true])]);
+    }
+    // tx2: owner 0 confirmed, the other two still have to sign; below the threshold, no READY.
+    expect(await notificationsOf(tx2)).toEqual(owners.map((o) => ["MULTISIG_TO_SIGN", o, o === lower(ms.addressOf(0))]));
+    const ready = await db().notification.findFirstOrThrow({ where: { chainId: ANVIL_CHAIN_ID, type: "MULTISIG_READY", payload: { path: ["txId"], equals: tx0.toString() } } });
+    expect({ payload: ready.payload, readAt: ready.readAt }).toEqual({
+      payload: { type: "MULTISIG_READY", multisig: lower(ms.multiSig), txId: tx0.toString(), target: lower(TARGET), confirmations: 2, required: 2 },
+      readAt: null,
+    });
+  });
+
+  it("a notification read by a person stays read through a reorg; one closed by the indexer opens again", async () => {
+    await indexWithSignatures();
+    const owner1 = lower(ms.addressOf(1));
+    const owner2 = lower(ms.addressOf(2));
+    const where = (recipient: string) => ({ chainId: ANVIL_CHAIN_ID, type: "MULTISIG_TO_SIGN" as const, recipient, payload: { path: ["txId"], equals: tx2.toString() } });
+    // As markNotificationsRead of the API would: owner 2 reads its notification.
+    await db().notification.updateMany({ where: where(owner2), data: { read: true, readAt: new Date() } });
+    const fork = await testClient.snapshot();
+    await ms.send(2, MultiSigCalls.confirmCallParameters({ multiSig: ms.multiSig, txId: tx2 }));
+    await ms.send(1, MultiSigCalls.executeCallParameters({ multiSig: ms.multiSig, txId: tx2 }));
+    await backfill(deps(), fixed);
+    expect((await db().notification.findFirstOrThrow({ where: where(owner1) })).read).toBe(true);
+
+    await testClient.revert({ id: fork });
+    await testClient.mine({ blocks: 3 });
+    const result = await backfill(deps(), fixed);
+    expect(result.range.reorgs[0]?.summary).toMatchObject({ multisigNotificationsReopened: 1 });
+    expect((await db().notification.findFirstOrThrow({ where: where(owner1) })).read).toBe(false);
+    expect((await db().notification.findFirstOrThrow({ where: where(owner2) })).read).toBe(true);
+    expect(await db().notification.count({ where: { chainId: ANVIL_CHAIN_ID, type: "MULTISIG_READY", payload: { path: ["txId"], equals: tx2.toString() } } })).toBe(0);
+  });
+
   // Last: it moves the chain (its own snapshot, reverted inside).
   it("a reorg that cancels a confirmation with a signature and an execution brings the signature back to VALID", async () => {
     await indexWithSignatures();
@@ -169,6 +217,9 @@ describe.skipIf(probe.client === undefined)(`MultiSig against anvil${probe.reaso
     expect({ executed: after.executed, executor: after.executor, confirmations: after.confirmations }).toEqual({ executed: before.executed, executor: before.executor, confirmations: before.confirmations });
     const used = await db().multisigSignature.findFirstOrThrow({ where: { chainId: ANVIL_CHAIN_ID, signer: lower(ms.addressOf(1)), txId: tx2.toString() } });
     expect(used.usedTxHash).toBeNull();
+
+    // The closures made by the cancelled confirmation and execution are undone: owners 1 and 2 have to sign again.
+    expect(await notificationsOf(tx2)).toEqual(([0, 1, 2] as const).map((i) => lower(ms.addressOf(i))).sort().map((o) => ["MULTISIG_TO_SIGN", o, o === lower(ms.addressOf(0))]));
 
     // The chain tables match a replay (signatures are not chain state: the dump leaves them out).
     const afterRollback = await dumpChainState(db(), ANVIL_CHAIN_ID);

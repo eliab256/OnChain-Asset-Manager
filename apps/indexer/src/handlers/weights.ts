@@ -4,13 +4,15 @@
 // expiresAt marks it EXPIRED (pipeline.ts). The rebalance tried by executeWeightUpdate gives a Rebalance row with origin
 // WEIGHTS_UPDATE: IndexRebalanced (indexContract.ts), WeightsUpdateRebalanceFailed or WeightsUpdateRebalanceSkipped (here).
 import { ContractKind, ProposalStatus, RebalanceOrigin, RebalanceOutcome } from "@oam/db";
+import { decodeProtocolError } from "@oam/sdk";
 import { insertRebalance } from "../repositories/actions.js";
 import type { Db } from "../repositories/db.js";
 import { recordIndexerError } from "../repositories/errors.js";
 import { insertFeeCollection } from "../repositories/fees.js";
 import { resetAccruedFees, setIndexWeights } from "../repositories/indexes.js";
+import { holdersOf } from "../repositories/notifications.js";
 import { closeWeightProposal, insertWeightProposal, openWeightProposals } from "../repositories/proposals.js";
-import { callerOf, locationOf } from "./common.js";
+import { callerOf, locationOf, notifyFromLog } from "./common.js";
 import type { EventName, Handler, HandlerContext } from "./types.js";
 
 /** An IndexerError of this file: same block, a context made of a tag and the log's position. */
@@ -39,6 +41,14 @@ export const weightsUpdateProposed: Handler<"WeightsUpdateProposed"> = {
       newWeight1: Number(newAsset1Weight),
       executableAt,
       proposer: await callerOf(context),
+    });
+    await notifyFromLog(context, await holdersOf(db, chainId, [log.address]), log.address, {
+      type: "WEIGHTS_PROPOSED",
+      oldWeight0: Number(oldAsset0Weight),
+      oldWeight1: Number(oldAsset1Weight),
+      newWeight0: Number(newAsset0Weight),
+      newWeight1: Number(newAsset1Weight),
+      executableAt: Number(executableAt),
     });
     if (inserted && open.length > 0) {
       await recordProblem(context, "twoOpenWeightProposals", `WeightsUpdateProposed while ${open.length} proposal(s) of the Index are still open: an earlier WeightsUpdated or WeightsUpdateCancelled is missing`);
@@ -89,8 +99,13 @@ async function closeOpenProposal(
 export const weightsUpdateCancelled: Handler<"WeightsUpdateCancelled"> = {
   kinds: [ContractKind.INDEX],
   async handle(context) {
-    const { log, txLogs, blockIsNew } = context;
+    const { db, chainId, log, txLogs, blockIsNew } = context;
     if (!blockIsNew) return undefined;
+    await notifyFromLog(context, await holdersOf(db, chainId, [log.address]), log.address, {
+      type: "WEIGHTS_CANCELLED",
+      weight0: Number(log.args.cancelledAsset0Weight),
+      weight1: Number(log.args.cancelledAsset1Weight),
+    });
     const overwritten = txLogs.some(
       (other) => other.kind === "decoded" && other.eventName === "WeightsUpdateProposed" && other.address === log.address && other.logIndex > log.logIndex,
     );
@@ -107,6 +122,11 @@ export const weightsUpdated: Handler<"WeightsUpdated"> = {
     if (!blockIsNew) return undefined;
     await closeOpenProposal({ ...context, closedBy: await callerOf(context) }, ProposalStatus.EXECUTED, false);
     await setIndexWeights(db, chainId, log.address, Number(log.args.asset0Weight), Number(log.args.asset1Weight), block.number);
+    await notifyFromLog(context, await holdersOf(db, chainId, [log.address]), log.address, {
+      type: "WEIGHTS_UPDATED",
+      weight0: Number(log.args.asset0Weight),
+      weight1: Number(log.args.asset1Weight),
+    });
     return undefined;
   },
 };
@@ -115,9 +135,14 @@ export const weightsUpdated: Handler<"WeightsUpdated"> = {
 export const weightsUpdateRebalanceFailed: Handler<"WeightsUpdateRebalanceFailed"> = {
   kinds: [ContractKind.INDEX],
   async handle(context) {
-    const { db, log } = context;
+    const { db, chainId, log } = context;
     const reasonData = log.args.reasonData.length <= 2 ? "0x" : log.args.reasonData.toLowerCase();
     await insertRebalance(db, { ...locationOf(context), origin: RebalanceOrigin.WEIGHTS_UPDATE, outcome: RebalanceOutcome.FAILED, caller: await callerOf(context), reasonData });
+    await notifyFromLog(context, await holdersOf(db, chainId, [log.address]), log.address, {
+      type: "REBALANCE_FAILED",
+      origin: RebalanceOrigin.WEIGHTS_UPDATE,
+      error: decodeProtocolError(reasonData as `0x${string}`)?.errorName ?? null,
+    });
     return undefined;
   },
 };

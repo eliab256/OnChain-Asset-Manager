@@ -18,6 +18,7 @@ import { setCheckpoint } from "./checkpoint.js";
 import type { Db } from "./db.js";
 import { recomputeCostsOfUsers } from "@oam/db";
 import { recomputeIndexState } from "./state.js";
+import { reopenMultisigNotifications } from "./notifications.js";
 
 /** What a rollback removed and recomputed: for the log line and the tests. */
 export type RollbackSummary = {
@@ -46,6 +47,9 @@ export type RollbackSummary = {
   multisigConfirmations: number;
   multisigSignaturesRestored: number;
   proxyUpgrades: number;
+  notifications: number;
+  /** MultiSig notifications closed by a cancelled confirmation or execution, unread again. */
+  multisigNotificationsReopened: number;
   /** Timelock operations with events after the common block, rebuilt from the events left. */
   timelockOperations: number;
   /** Index rows created after the common block, deleted with their children (cascade). */
@@ -137,6 +141,10 @@ export async function rollbackAfter(
   const roleMembers = await rebuildRoleMembers(db, chainId);
   const multisig = await rollbackMultisig(db, chainId, common, signatures.toCheck, signatures.nonces);
   const proxyUpgrades = await db.proxyUpgrade.deleteMany({ where: after });
+  // PRICE_FEED_STALE carries the block in which the feed was first seen stale, so it goes with the others.
+  const notifications = await db.notification.deleteMany({ where: after });
+  // After the MultiSig rollback and the delete: the closures made by cancelled confirmations and executions undone.
+  const multisigNotificationsReopened = await reopenMultisigNotifications(db, chainId);
   const timelock = await rebuildTimelock(db, chainId, timelockOperations);
   const blocks = await db.block.deleteMany({ where: { chainId, number: { gt: common.number } } });
   // The Index created in a cancelled block, and with it (cascade) every row that refers to it.
@@ -182,6 +190,8 @@ export async function rollbackAfter(
     multisigConfirmations: multisig.confirmations,
     multisigSignaturesRestored: multisig.signaturesRestored,
     proxyUpgrades: proxyUpgrades.count,
+    notifications: notifications.count,
+    multisigNotificationsReopened,
     timelockOperations: timelock.operations,
     indexes: indexes.count,
     contracts: contracts.count,

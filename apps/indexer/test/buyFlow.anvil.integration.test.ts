@@ -122,6 +122,19 @@ describe.skipIf(probe.client === undefined)(`buy flow against anvil${probe.reaso
     expect(rows.filter((r) => scenario.has(r.txHash as Hex)).map((r) => big(r.value))).toContain(0n);
   });
 
+  it("a transfer between two people notifies the receiver with SHARES_RECEIVED; mint, zero-value and self-transfers do not", async () => {
+    await backfill(deps(), fixed);
+    const rows = await db().notification.findMany({ where: { chainId: ANVIL_CHAIN_ID, indexAddress: index, type: "SHARES_RECEIVED" }, orderBy: [{ blockNumber: "asc" }] });
+    const [toOther, toThird] = transfers.map((receipt) => parseEventLogs({ abi: indexAbi, eventName: "Transfer", logs: receipt.logs })[0]);
+    expect(rows.map((n) => ({ recipient: n.recipient, dedupKey: n.dedupKey, payload: n.payload }))).toEqual(
+      [toOther, toThird].map((log) => ({
+        recipient: log?.args.to.toLowerCase(),
+        dedupKey: `${log?.transactionHash}:${log?.logIndex}`,
+        payload: { type: "SHARES_RECEIVED", from: log?.args.from.toLowerCase(), shares: log?.args.value.toString() },
+      })),
+    );
+  });
+
   it("SharesMinted writes one Trade MINT per buy and adds what the user paid to the position and the Index", async () => {
     await backfill(deps(), fixed);
     const events = mints.flatMap((receipt) => parseEventLogs({ abi: indexAbi, eventName: "SharesMinted", logs: receipt.logs }));

@@ -4,28 +4,61 @@
 // functions the rebuild after a reorg replays (repositories/timelock.ts), in the same order: CallScheduled, then the
 // CallSalt that OZ emits after the calls of a schedule, then CallExecuted or Cancelled.
 import { ContractKind, TimelockOpStatus } from "@oam/db";
-import { BaseError, parseAbi } from "viem";
+import { BaseError, decodeFunctionData, parseAbi } from "viem";
 import { readContractAt } from "../chain/reads.js";
 import type { ChainLog, DecodedLog } from "../chain/logs.js";
 import { errorMessage } from "../logger.js";
 import { recordIndexerError } from "../repositories/errors.js";
+import { holdersOf } from "../repositories/notifications.js";
 import { closeOperation, insertProxyUpgrade, isFirstUpgrade, scheduleCall, setMinDelay, setOperationSalt, timelockAddress } from "../repositories/timelock.js";
-import type { Handler } from "./types.js";
+import { notifyFromLog } from "./common.js";
+import type { Handler, HandlerContext } from "./types.js";
 
 const KINDS = [ContractKind.TIMELOCK];
 /** The UUPS proxies of the protocol: their Upgraded events. */
 const PROXY_KINDS = [ContractKind.SWAP_MANAGER, ContractKind.PRICE_FEED_MANAGER, ContractKind.ROUTER];
 const upgraderAbi = parseAbi(["function getUpgrader() view returns (address)"]);
+const upgradeAbi = parseAbi(["function upgradeToAndCall(address newImplementation, bytes data)"]);
+/** Selector of upgradeToAndCall(address,bytes). */
+const UPGRADE_SELECTOR = "0x4f1ef286";
 
 const at = (block: { number: bigint; timestamp: Date }, txHash: string) => ({ blockNumber: block.number, txHash, timestamp: block.timestamp });
 
-/** CallScheduled: the operation (new, or a new cycle of a cancelled id) and the call at its index. */
+/**
+ * UPGRADE_SCHEDULED to the holders of every Index when the scheduled call is upgradeToAndCall on one of the three
+ * proxies (db.md, "Notifiche"): an upgrade changes the code behind every Index, and the delay is the time to leave.
+ * Calldata that does not decode (an upgradeToAndCall with a broken payload) gives no notification: the call would revert.
+ */
+async function notifyUpgradeScheduled(context: HandlerContext<"CallScheduled">): Promise<void> {
+  const { db, chainId, block, log } = context;
+  const { id, target, data, delay } = log.args;
+  if (!data.toLowerCase().startsWith(UPGRADE_SELECTOR)) return;
+  const proxy = await db.contract.findFirst({ where: { chainId, address: target.toLowerCase(), kind: { in: PROXY_KINDS } }, select: { address: true } });
+  if (proxy === null) return;
+  let newImplementation: string;
+  try {
+    [newImplementation] = decodeFunctionData({ abi: upgradeAbi, data }).args;
+  } catch {
+    return;
+  }
+  await notifyFromLog(context, await holdersOf(db, chainId, "all"), null, {
+    type: "UPGRADE_SCHEDULED",
+    proxy: proxy.address,
+    newImplementation: newImplementation.toLowerCase(),
+    operationId: id.toLowerCase(),
+    readyAt: Math.floor(block.timestamp.getTime() / 1000) + Number(delay),
+  });
+}
+
+/** CallScheduled: the operation (new, or a new cycle of a cancelled id) and the call at its index; an upgrade also notifies. */
 export const callScheduled: Handler<"CallScheduled"> = {
   kinds: KINDS,
-  async handle({ db, chainId, block, log, blockIsNew }) {
+  async handle(context) {
+    const { db, chainId, block, log, blockIsNew } = context;
     if (!blockIsNew) return undefined;
     const { id, index, target, value, data, predecessor, delay } = log.args;
     await scheduleCall(db, { chainId, timelock: log.address, operationId: id, callIndex: Number(index), target, value, data, predecessor, delay }, at(block, log.txHash));
+    await notifyUpgradeScheduled(context);
     return undefined;
   },
 };

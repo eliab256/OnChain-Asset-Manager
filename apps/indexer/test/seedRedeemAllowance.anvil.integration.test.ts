@@ -138,6 +138,30 @@ describe.skipIf(probe.client === undefined)(`seed, redeem and allowances against
     }
   });
 
+  it("every SharesMinted and SharesBurned notifies its user once with TRADE_CONFIRMED, the seed does not", async () => {
+    await backfill(deps(), fixed);
+    const trades = await db().trade.findMany({ where: { chainId: ANVIL_CHAIN_ID, indexAddress: index }, orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }] });
+    expect(trades.filter((t) => t.kind === TradeKind.REDEEM)).toHaveLength(2);
+    const notifications = await db().notification.findMany({
+      where: { chainId: ANVIL_CHAIN_ID, indexAddress: index, type: "TRADE_CONFIRMED" },
+      orderBy: [{ blockNumber: "asc" }, { dedupKey: "asc" }],
+    });
+    expect(
+      notifications.map((n) => ({ recipient: n.recipient, dedupKey: n.dedupKey, blockNumber: n.blockNumber, txHash: n.txHash, read: n.read, payload: n.payload })),
+    ).toEqual(
+      trades
+        .filter((t) => t.kind !== TradeKind.SEED)
+        .map((t) => ({
+          recipient: t.user,
+          dedupKey: `${t.txHash}:${t.logIndex}`,
+          blockNumber: t.blockNumber,
+          txHash: t.txHash,
+          read: false,
+          payload: { type: "TRADE_CONFIRMED", kind: t.kind, shares: t.shares.toFixed(), usdcAmount: t.usdcAmount?.toFixed(), feeAmount: t.feeAmount?.toFixed() },
+        })),
+    );
+  });
+
   it("the Index's reserves, fees, supply and holders match the chain after seed, mints and redeems", async () => {
     await backfill(deps(), fixed);
     const row = await db().index.findUniqueOrThrow({ where: { chainId_address: { chainId: ANVIL_CHAIN_ID, address: index } } });

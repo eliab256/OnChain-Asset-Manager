@@ -11,6 +11,7 @@ import { handlers } from "../src/handlers/index.js";
 import { processRange, type RangeDeps } from "../src/pipeline.js";
 import { insertIndexContract } from "../src/repositories/contracts.js";
 import { insertIndex } from "../src/repositories/indexes.js";
+import { applyPositionDelta } from "../src/repositories/positions.js";
 import { resetDatabase, useTestDatabase } from "./helpers/db.js";
 import { dumpChainState } from "./helpers/dump.js";
 import { FakeChain, eventLog, hash, indexEventLog } from "./helpers/fakeChain.js";
@@ -154,6 +155,37 @@ describe("weights and fees with a fake node", () => {
     expect(rows.map((r) => ({ origin: r.origin, outcome: r.outcome, reasonData: r.reasonData, caller: r.caller }))).toEqual([
       { origin: RebalanceOrigin.WEIGHTS_UPDATE, outcome: RebalanceOutcome.FAILED, reasonData: reason.toLowerCase(), caller: KEEPER },
       { origin: RebalanceOrigin.WEIGHTS_UPDATE, outcome: RebalanceOutcome.SKIPPED, reasonData: null, caller: KEEPER },
+    ]);
+  });
+
+  it("proposal, cancel, execution and the failed rebalance after it notify the holders of the Index with the event's weights", async () => {
+    const fake = await setup();
+    const HOLDER = "0x00000000000000000000000000000000000000d1";
+    await applyPositionDelta(db(), CHAIN, INDEX, HOLDER, { balance: 5n }, 1n);
+    const reason = encodeProtocolError({ errorName: "Index__ToleranceExceeded" });
+    const executableAt = T0 + 2n * DAY;
+    write(fake, 2n, "a", [
+      { timestamp: T0 + 12n, logs: (at) => [proposedLog(at("p2", 0), 600_000n, executableAt), trigger(at("p2", 1), PROPOSE, MULTISIG)] },
+      { timestamp: T0 + 24n, logs: (at) => [indexEventLog(INDEX, at("c3", 0), "WeightsUpdateCancelled", { cancelledAsset0Weight: 600_000n, cancelledAsset1Weight: 400_000n }), trigger(at("c3", 1), CANCEL, MULTISIG)] },
+      { timestamp: T0 + 36n, logs: (at) => [proposedLog(at("p4", 0), 700_000n, executableAt), trigger(at("p4", 1), PROPOSE, MULTISIG)] },
+      {
+        timestamp: executableAt + 1n,
+        logs: (at) => [
+          indexEventLog(INDEX, at("x5", 0), "WeightsUpdated", { asset0Weight: 700_000n, asset1Weight: 300_000n }),
+          indexEventLog(INDEX, at("x5", 1), "WeightsUpdateRebalanceFailed", { reasonData: reason }),
+          trigger(at("x5", 2), EXECUTE, KEEPER),
+        ],
+      },
+    ]);
+    await processRange(deps(fake), 2n, 5n);
+    const rows = await db().notification.findMany({ where: { chainId: CHAIN }, orderBy: [{ blockNumber: "asc" }, { dedupKey: "asc" }] });
+    expect(rows.every((n) => n.recipient === HOLDER && n.indexAddress === INDEX)).toBe(true);
+    expect(rows.map((n) => n.payload)).toEqual([
+      { type: "WEIGHTS_PROPOSED", oldWeight0: 500_000, oldWeight1: 500_000, newWeight0: 600_000, newWeight1: 400_000, executableAt: Number(executableAt) },
+      { type: "WEIGHTS_CANCELLED", weight0: 600_000, weight1: 400_000 },
+      { type: "WEIGHTS_PROPOSED", oldWeight0: 500_000, oldWeight1: 500_000, newWeight0: 700_000, newWeight1: 300_000, executableAt: Number(executableAt) },
+      { type: "WEIGHTS_UPDATED", weight0: 700_000, weight1: 300_000 },
+      { type: "REBALANCE_FAILED", origin: "WEIGHTS_UPDATE", error: "Index__ToleranceExceeded" },
     ]);
   });
 

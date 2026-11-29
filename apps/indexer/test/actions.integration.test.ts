@@ -12,8 +12,9 @@ import { handlers } from "../src/handlers/index.js";
 import { processRange, type RangeDeps } from "../src/pipeline.js";
 import { insertIndexContract } from "../src/repositories/contracts.js";
 import { insertIndex } from "../src/repositories/indexes.js";
+import { applyPositionDelta } from "../src/repositories/positions.js";
 import { useTestDatabase } from "./helpers/db.js";
-import { FakeChain, eventLog, hash, indexEventLog } from "./helpers/fakeChain.js";
+import { FakeChain, eventLog, hash, indexEventLog, transferLog } from "./helpers/fakeChain.js";
 
 const CHAIN = 31337;
 const MANAGER: Address = "0x00000000000000000000000000000000000000e1";
@@ -34,8 +35,11 @@ describe("IndexManager actions with a fake node", () => {
   const db = useTestDatabase();
 
   /** Blocks 1..`last` with the logs, MANAGER and both Indexes registered, Index rows with the reserves given. */
-  async function run(last: bigint, build: (at: (p: At) => Pos) => Log[], reserves: { a: [bigint, bigint] } = { a: [100n, 200n] }) {
+  /** @param holders Positions of INDEX_A written before the blocks, by user: the holders the notifications go to. */
+  let lastFake: FakeChain;
+  async function run(last: bigint, build: (at: (p: At) => Pos) => Log[], reserves: { a: [bigint, bigint] } = { a: [100n, 200n] }, holders: Record<string, bigint> = {}) {
     const fake = new FakeChain();
+    lastFake = fake;
     for (let n = 1n; n <= last; n++) fake.addBlock(n, `${n}a`);
     const at = (p: At): Pos => ({ blockNumber: p.block, blockHash: fake.blocks.get(p.block)?.hash ?? hash("00"), txHash: hash(p.tx), logIndex: p.logIndex });
     fake.logs = build(at);
@@ -61,6 +65,7 @@ describe("IndexManager actions with a fake node", () => {
     }
     const [r0, r1] = reserves.a;
     await prisma.index.update({ where: { chainId_address: { chainId: CHAIN, address: INDEX_A } }, data: { reserve0: r0.toString(), reserve1: r1.toString() } });
+    for (const [user, balance] of Object.entries(holders)) await applyPositionDelta(prisma, CHAIN, INDEX_A, user, { balance }, 1n);
     const deps: RangeDeps = { prisma, client: fake.client(), chainId: CHAIN, handlers, batchSize: 10, mismatchRetryDelayMs: 0 };
     await processRange(deps, 1n, last);
   }
@@ -92,6 +97,45 @@ describe("IndexManager actions with a fake node", () => {
       { outcome: RebalanceOutcome.FAILED, reasonData: tolerance.toLowerCase() },
       { outcome: RebalanceOutcome.SKIPPED, reasonData: notNeeded.toLowerCase() },
     ]);
+  });
+
+  it("a failed rebalance notifies the holders of its Index with REBALANCE_FAILED and the decoded error; a skipped one does not", async () => {
+    const tolerance = encodeProtocolError({ errorName: "Index__ToleranceExceeded" });
+    const notNeeded = encodeProtocolError({ errorName: "Index__RebalanceNotNeeded" });
+    await run(
+      2n,
+      (at) => [
+        failed(at({ block: 2n, tx: "f2", logIndex: 0 }), INDEX_A, REBALANCE, tolerance),
+        failed(at({ block: 2n, tx: "f3", logIndex: 1 }), INDEX_A, REBALANCE, notNeeded),
+        failed(at({ block: 2n, tx: "f4", logIndex: 2 }), INDEX_A, REBALANCE, "0x"),
+      ],
+      undefined,
+      { [KEEPER]: 10n, [OTHER_CALLER]: 0n },
+    );
+    const rows = await db().notification.findMany({ where: { chainId: CHAIN }, orderBy: { dedupKey: "asc" } });
+    expect(rows.map((n) => ({ recipient: n.recipient, type: n.type, indexAddress: n.indexAddress, dedupKey: n.dedupKey, payload: n.payload }))).toEqual([
+      { recipient: KEEPER, type: "REBALANCE_FAILED", indexAddress: INDEX_A, dedupKey: `${hash("f2")}:0`, payload: { type: "REBALANCE_FAILED", origin: "DIRECT", error: "Index__ToleranceExceeded" } },
+      { recipient: KEEPER, type: "REBALANCE_FAILED", indexAddress: INDEX_A, dedupKey: `${hash("f4")}:2`, payload: { type: "REBALANCE_FAILED", origin: "DIRECT", error: null } },
+    ]);
+  });
+
+  it("a block processed again writes no notification for a holder who joined after the log in the same block", async () => {
+    const NEWCOMER: Address = "0x00000000000000000000000000000000000000d9";
+    const tolerance = encodeProtocolError({ errorName: "Index__ToleranceExceeded" });
+    await run(
+      2n,
+      (at) => [
+        failed(at({ block: 2n, tx: "f2", logIndex: 0 }), INDEX_A, REBALANCE, tolerance),
+        transferLog(INDEX_A, at({ block: 2n, tx: "m2", logIndex: 1 }), "0x0000000000000000000000000000000000000000", NEWCOMER, 7n),
+      ],
+      undefined,
+      { [KEEPER]: 10n },
+    );
+    const recipients = async () => (await db().notification.findMany({ where: { chainId: CHAIN, type: "REBALANCE_FAILED" }, orderBy: { recipient: "asc" } })).map((n) => n.recipient);
+    expect(await recipients()).toEqual([KEEPER]);
+    // The NEWCOMER is a holder now, at the end of block 2: processed again, the block must not notify it.
+    await processRange({ prisma: db(), client: lastFake.client(), chainId: CHAIN, handlers, batchSize: 10, mismatchRetryDelayMs: 0 }, 2n, 2n);
+    expect(await recipients()).toEqual([KEEPER]);
   });
 
   it("a failure of another action writes only IndexActionLog", async () => {

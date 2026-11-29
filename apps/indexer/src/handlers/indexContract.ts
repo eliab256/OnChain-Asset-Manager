@@ -11,8 +11,9 @@ import { rereadableSpenders, setAllowance } from "../repositories/allowances.js"
 import { recordIndexerError } from "../repositories/errors.js";
 import { insertShareTransfer, insertTrade } from "../repositories/events.js";
 import { applyIndexDelta, getReserves, markIndexInitialized } from "../repositories/indexes.js";
+import { holdersOf } from "../repositories/notifications.js";
 import { applyPositionDelta, type BalanceChange } from "../repositories/positions.js";
-import { callerOf, locationOf } from "./common.js";
+import { callerOf, locationOf, notifyFromLog } from "./common.js";
 import type { Handler, HandlerContext } from "./types.js";
 
 
@@ -22,6 +23,23 @@ export function holderCountChange({ before, after }: BalanceChange): number {
   if (before <= 0n && after > 0n) return 1;
   if (before > 0n && after <= 0n) return -1;
   return 0;
+}
+
+/**
+ * TRADE_CONFIRMED for the user of a SharesMinted or SharesBurned (db.md, "Notifiche"), keyed by the log.
+ */
+async function notifyTradeConfirmed(
+  context: HandlerContext<"SharesMinted"> | HandlerContext<"SharesBurned">,
+  user: string,
+  trade: { kind: "MINT" | "REDEEM"; shares: bigint; usdcAmount: bigint; feeAmount: bigint },
+): Promise<void> {
+  await notifyFromLog(context, [user], context.log.address, {
+    type: "TRADE_CONFIRMED",
+    kind: trade.kind,
+    shares: trade.shares.toString(),
+    usdcAmount: trade.usdcAmount.toString(),
+    feeAmount: trade.feeAmount.toString(),
+  });
 }
 
 /**
@@ -48,6 +66,7 @@ export const sharesMinted: Handler<"SharesMinted"> = {
     if (!inserted) return undefined;
     await applyPositionDelta(db, chainId, log.address, user, { sharesMinted: shares, usdcIn: usdcAmountIn, feesPaid: feeAmount }, block.number);
     await applyIndexDelta(db, chainId, log.address, { accruedFees: feeAmount, reserve0: asset0Amount, reserve1: asset1Amount }, block.number);
+    await notifyTradeConfirmed(context, user, { kind: "MINT", shares, usdcAmount: usdcAmountIn, feeAmount });
     return undefined;
   },
 };
@@ -105,6 +124,7 @@ export const sharesBurned: Handler<"SharesBurned"> = {
     if (!inserted) return undefined;
     await applyPositionDelta(db, chainId, log.address, user, { sharesBurned: shares, usdcOut: usdcAmountOut, feesPaid: feeAmount }, block.number);
     await applyIndexDelta(db, chainId, log.address, { accruedFees: feeAmount, reserve0: -asset0Amount, reserve1: -asset1Amount }, block.number);
+    await notifyTradeConfirmed(context, user, { kind: "REDEEM", shares, usdcAmount: usdcAmountOut, feeAmount });
     return undefined;
   },
 };
@@ -143,6 +163,10 @@ export const indexRebalanced: Handler<"IndexRebalanced"> = {
       });
     }
     await applyIndexDelta(db, chainId, log.address, { reserve0: after0 - before0, reserve1: after1 - before1 }, block.number);
+    await notifyFromLog(context, await holdersOf(db, chainId, [log.address]), log.address, {
+      type: "REBALANCE_EXECUTED",
+      origin: afterWeights ? RebalanceOrigin.WEIGHTS_UPDATE : RebalanceOrigin.DIRECT,
+    });
     return undefined;
   },
 };
@@ -221,6 +245,11 @@ export const transfer: Handler<"Transfer"> = {
     else holders += holderCountChange(await applyPositionDelta(db, chainId, log.address, to, { balance: value }, block.number));
 
     await applyIndexDelta(db, chainId, log.address, { totalSupply: supply, holderCount: holders }, block.number);
+    // Between two different addresses, not mint or burn. Linked wallets are left to the API, which reads the groups
+    // when it serves the notifications: a link can change after the block, and the row must depend only on the chain.
+    if (from !== zeroAddress && to !== zeroAddress && from.toLowerCase() !== to.toLowerCase()) {
+      await notifyFromLog(context, [to], log.address, { type: "SHARES_RECEIVED", from: from.toLowerCase(), shares: value.toString() });
+    }
     return undefined;
   },
 };

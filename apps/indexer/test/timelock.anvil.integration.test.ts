@@ -4,9 +4,9 @@
 // MultiSig (proposer, executor and canceller of the Timelock) is impersonated; every upgrade re-installs the proxy's
 // current implementation, which UUPS accepts and which emits Upgraded. Needs anvil with the deployment of
 // deployments/31337.json (make dev, or anvil --load-state .anvil/31337.json); the transactions are reverted at the end.
-import { protocolAddresses, swapManagerAbi, timelockControllerAbi } from "@oam/abi";
+import { indexAbi, protocolAddresses, swapManagerAbi, timelockControllerAbi } from "@oam/abi";
 import { TimelockOpStatus } from "@oam/db";
-import { createTestClient, encodeFunctionData, http, keccak256, stringToHex, zeroHash, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
+import { createTestClient, decodeFunctionData, encodeFunctionData, http, keccak256, stringToHex, zeroHash, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handlers } from "../src/handlers/index.js";
 import { type RangeDeps } from "../src/pipeline.js";
@@ -125,6 +125,34 @@ describe.skipIf(probe.client === undefined)(`Timelock and upgrades against anvil
     expect(calls.map((c) => ({ index: c.callIndex, target: c.target, data: c.data }))).toEqual([{ index: 0, target: lower(fixed.swapManager), data: await reinstall(fixed.swapManager) }]);
     const upgrade = await db().proxyUpgrade.findFirstOrThrow({ where: { chainId: ANVIL_CHAIN_ID, txHash: executedA.transactionHash } });
     expect({ proxy: upgrade.proxy, operation: upgrade.timelockOperationId }).toEqual({ proxy: lower(fixed.swapManager), operation: opA });
+  });
+
+  it("every scheduled upgradeToAndCall on a proxy notifies the holders of every Index with UPGRADE_SCHEDULED", async () => {
+    const { head } = await backfill(deps(), fixed);
+    const scheduled = await client.getContractEvents({ address: fixed.timelock, abi: timelockControllerAbi, eventName: "CallScheduled", fromBlock: scheduledA.blockNumber, toBlock: head });
+    // A, B twice, and the two calls of C.
+    expect(scheduled).toHaveLength(5);
+    const rows = await db().notification.findMany({ where: { chainId: ANVIL_CHAIN_ID, type: "UPGRADE_SCHEDULED" }, orderBy: [{ blockNumber: "asc" }, { dedupKey: "asc" }, { recipient: "asc" }] });
+    const positions = await db().position.findMany({ where: { chainId: ANVIL_CHAIN_ID }, select: { indexAddress: true, user: true } });
+    const expected = [];
+    for (const log of scheduled) {
+      const { timestamp } = await client.getBlock({ blockNumber: log.blockNumber });
+      const holders = new Set<string>();
+      for (const p of positions) {
+        const balance = await client.readContract({ address: p.indexAddress as Address, abi: indexAbi, functionName: "balanceOf", args: [p.user as Address], blockNumber: log.blockNumber });
+        if (balance > 0n) holders.add(p.user);
+      }
+      expect(holders.size).toBeGreaterThan(0);
+      const [implementation] = decodeFunctionData({ abi: swapManagerAbi, data: log.args.data ?? "0x" }).args as readonly [Address, Hex];
+      for (const recipient of [...holders].sort()) {
+        expected.push({
+          recipient,
+          dedupKey: `${log.transactionHash}:${log.logIndex}`,
+          payload: { type: "UPGRADE_SCHEDULED", proxy: lower(log.args.target ?? "0x"), newImplementation: lower(implementation), operationId: log.args.id, readyAt: Number(timestamp) + Number(log.args.delay) },
+        });
+      }
+    }
+    expect(rows.map((n) => ({ recipient: n.recipient, dedupKey: n.dedupKey, payload: n.payload }))).toEqual(expected);
   });
 
   it("an id cancelled and scheduled again reuses its row: SCHEDULED, the new schedule, no close", async () => {

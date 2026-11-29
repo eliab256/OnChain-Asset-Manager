@@ -9,7 +9,9 @@ import { insertIndexActionLog, insertRebalance } from "../repositories/actions.j
 import { insertIndexContract } from "../repositories/contracts.js";
 import { recordIndexerError } from "../repositories/errors.js";
 import { indexExists, insertIndex } from "../repositories/indexes.js";
+import { holdersOf } from "../repositories/notifications.js";
 import { hasToken, insertToken } from "../repositories/tokens.js";
+import { notifyFromLog } from "./common.js";
 import { actionName } from "./pairing.js";
 import type { Handler, HandlerContext } from "./types.js";
 
@@ -151,7 +153,8 @@ export const indexActionFailed: Handler<"IndexActionFailed"> = {
     const at = { chainId, indexAddress: log.args.indexAddress, blockNumber: block.number, txHash: log.txHash, logIndex: log.logIndex, timestamp: block.timestamp };
     await insertIndexActionLog(db, { ...at, caller: log.args.caller, action, success: false, reasonData });
     if (action !== IndexAction.REBALANCE) return undefined;
-    const skipped = decodeProtocolError(reasonData as `0x${string}`)?.errorName === REBALANCE_NOT_NEEDED;
+    const error = decodeProtocolError(reasonData as `0x${string}`)?.errorName ?? null;
+    const skipped = error === REBALANCE_NOT_NEEDED;
     await insertRebalance(db, {
       ...at,
       origin: RebalanceOrigin.DIRECT,
@@ -159,6 +162,10 @@ export const indexActionFailed: Handler<"IndexActionFailed"> = {
       caller: log.args.caller,
       reasonData,
     });
+    // An Index already within its threshold is not a failure (db.md, "Origine ed esito di Rebalance"): no notification.
+    if (!skipped) {
+      await notifyFromLog(context, await holdersOf(db, chainId, [log.args.indexAddress]), log.args.indexAddress, { type: "REBALANCE_FAILED", origin: RebalanceOrigin.DIRECT, error });
+    }
     return undefined;
   },
 };

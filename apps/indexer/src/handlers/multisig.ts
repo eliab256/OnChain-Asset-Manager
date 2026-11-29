@@ -18,6 +18,8 @@ import {
   setSignatureStatus,
   validSignatureOf,
 } from "../repositories/multisig.js";
+import { closeMultisigNotifications } from "../repositories/notifications.js";
+import { notifyFromLog } from "./common.js";
 import type { Handler, HandlerContext } from "./types.js";
 
 const KINDS = [ContractKind.MULTISIG_WALLET];
@@ -44,6 +46,42 @@ async function requireRow(context: TxContext, exists: boolean, what: string): Pr
   return false;
 }
 
+/**
+ * MULTISIG_TO_SIGN (TransactionSubmitted) or MULTISIG_READY (the TransactionConfirmed that brings the count to the
+ * threshold) to every owner of the wallet, the proposer included: submitTransaction does not confirm.
+ */
+async function notifyOwners(
+  context: HandlerContext<"TransactionSubmitted"> | HandlerContext<"TransactionConfirmed">,
+  type: "MULTISIG_TO_SIGN" | "MULTISIG_READY",
+): Promise<void> {
+  const { db, chainId, log } = context;
+  const wallet = await db.multisigWallet.findUnique({ where: { chainId_address: { chainId, address: log.address.toLowerCase() } }, select: { owners: true, requiredConfirmations: true } });
+  const proposal = await db.multisigTransaction.findUnique({
+    where: { chainId_wallet_txId: { chainId, wallet: log.address.toLowerCase(), txId: log.args.txId.toString() } },
+    select: { target: true, confirmations: true },
+  });
+  if (wallet === null || proposal === null) return;
+  await notifyFromLog(context, wallet.owners, null, {
+    type,
+    multisig: log.address.toLowerCase(),
+    txId: log.args.txId.toString(),
+    target: proposal.target,
+    confirmations: proposal.confirmations,
+    required: wallet.requiredConfirmations,
+  });
+}
+
+/** True when the proposal, not executed, has now exactly the wallet's required confirmations. */
+async function reachesThreshold(context: HandlerContext<"TransactionConfirmed">): Promise<boolean> {
+  const { db, chainId, log } = context;
+  const wallet = await db.multisigWallet.findUnique({ where: { chainId_address: { chainId, address: log.address.toLowerCase() } }, select: { requiredConfirmations: true } });
+  const proposal = await db.multisigTransaction.findUnique({
+    where: { chainId_wallet_txId: { chainId, wallet: log.address.toLowerCase(), txId: log.args.txId.toString() } },
+    select: { confirmations: true, executed: true },
+  });
+  return wallet !== null && proposal !== null && !proposal.executed && proposal.confirmations === wallet.requiredConfirmations;
+}
+
 /** MultiSigInitialized (constructor): the wallet with its owners and threshold. */
 export const multiSigInitialized: Handler<"MultiSigInitialized"> = {
   kinds: KINDS,
@@ -61,6 +99,7 @@ export const transactionSubmitted: Handler<"TransactionSubmitted"> = {
     if (!(await requireRow(context, await multisigWalletExists(db, chainId, log.address), "Wallet"))) return undefined;
     const { txId, proposer, target, value, data } = log.args;
     await insertMultisigTransaction(db, { chainId, wallet: log.address, txId, proposer, target, value, data, blockNumber: block.number, txHash: log.txHash, logIndex: log.logIndex, timestamp: block.timestamp });
+    await notifyOwners(context, "MULTISIG_TO_SIGN");
     return undefined;
   },
 };
@@ -80,6 +119,9 @@ export const transactionConfirmed: Handler<"TransactionConfirmed"> = {
     const { txId, owner } = log.args;
     if (!(await requireRow(context, await multisigTransactionExists(db, chainId, log.address, txId), "Transaction"))) return undefined;
     await confirmMultisigTransaction(db, chainId, log.address, txId, owner, { blockNumber: block.number, txHash: log.txHash });
+    await closeMultisigNotifications(db, chainId, log.address, txId);
+    // Exactly at the threshold: a confirmation after a revoke that brings the count back to it notifies again, with its own key.
+    if (await reachesThreshold(context)) await notifyOwners(context, "MULTISIG_READY");
     const signature = await validSignatureOf(db, chainId, log.address, txId, owner);
     if (signature === null) return undefined;
     const nonce = await readContractAt(client, { address: log.address, abi: multiSigWalletAbi, functionName: "getConfirmNonce", args: [txId, owner], blockNumber: block.number });
@@ -113,6 +155,7 @@ export const transactionExecuted: Handler<"TransactionExecuted"> = {
     if (!(await requireRow(context, await multisigTransactionExists(db, chainId, log.address, txId), "Transaction"))) return undefined;
     await executeMultisigTransaction(db, chainId, log.address, txId, executor, { blockNumber: block.number, txHash: log.txHash, timestamp: block.timestamp });
     await archiveSignatures(db, chainId, log.address, txId);
+    await closeMultisigNotifications(db, chainId, log.address, txId);
     return undefined;
   },
 };

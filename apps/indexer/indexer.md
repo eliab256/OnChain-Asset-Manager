@@ -327,6 +327,18 @@ Scelte del passo 16 (Timelock e upgrade, 2026-11-28):
 - **`Upgraded`.** Si abbina al primo `CallExecuted` successivo nella tx con `target` uguale al proxy. Il primo `Upgraded` di un proxy (nessun `ProxyUpgrade` prima) è la creazione nel costruttore dell'IndexManager: niente operazione, niente controlli. Dopo, un `Upgraded` senza abbinamento scrive `upgradeWithoutTimelock`, e `getUpgrader()` letto al blocco diverso dal Timelock di `Contract` scrive `upgraderChanged`; una lettura fallita scrive `upgraderRead` e il blocco prosegue.
 - **Rollback.** Gli id toccati si leggono in cima a `rollbackAfter` (`operationsTouchedAfter`), prima del taglio di `RawEvent`; `ProxyUpgrade` si cancella per blocco; poi `rebuildTimelock`.
 
+Scelte del passo 17 (notifiche, 2026-11-29):
+
+- **Dove stanno.** Il tipo del payload è in `@oam/db` (`packages/db/src/notifications.ts`, `NotificationPayload`: un tipo mappato su `NotificationType` che non compila se un tipo resta senza payload). Le scritture sono in `src/repositories/notifications.ts` (`insertNotifications` con `skipDuplicates` sul vincolo unico, `holdersOf`, `holdersOfAsset`, chiusura e riapertura di quelle del MultiSig). Gli handler passano da `notifyFromLog` di `src/handlers/common.ts`, che costruisce `dedupKey`, blocco e tx dal log. `PRICE_FEED_STALE` è un passo di fine blocco (`notifyStaleFeeds` di `src/endOfBlock.ts`).
+- **Solo su un blocco nuovo.** `notifyFromLog` e la fine del blocco scrivono solo con `blockIsNew` (ora passato anche a `runEndOfBlock`). Il vincolo unico non basta: rielaborando un blocco gli holder letti dal DB sono quelli di fine blocco, e un holder entrato dopo il log avrebbe una riga nuova. Lo prova `test/actions.integration.test.ts` (togliendo il controllo, il test fallisce).
+- **Destinatari.** Gli holder sono le `Position` con saldo positivo lette nella transazione del blocco, quindi al punto del log. Per un feed: gli Index con quell'asset, o tutti per USDC (`usdcOf`, da `protocolAddresses` di `@oam/abi`, cioè `config.usdc` del file di deploy). Per il MultiSig: tutti gli owner del wallet, compreso chi propone, perché `submitTransaction` non conferma.
+- **`SHARES_RECEIVED`.** Per ogni `Transfer` fra due indirizzi diversi di valore maggiore di zero, senza guardare i wallet collegati: li filtra l'API (`db.md`, "Notifiche"), così la riga dipende solo dalla chain.
+- **`REBALANCE_FAILED`.** `error` è il nome del custom error decodificato con `decodeProtocolError` dell'SDK, null se non è del protocollo (anche con revert data vuoto). `Index__RebalanceNotNeeded` e `WeightsUpdateRebalanceSkipped` non notificano.
+- **`UPGRADE_SCHEDULED`.** `CallScheduled` con selettore `upgradeToAndCall` verso un indirizzo di `Contract` di tipo SwapManager, PriceFeedManager o Router. La nuova implementazione si decodifica dalla calldata; se non si decodifica non c'è notifica. `readyAt` = timestamp del blocco + `delay`. Ogni chiamata di un batch ha la sua notifica.
+- **`MULTISIG_READY`** quando, dopo la conferma, `confirmations` è esattamente la soglia e la proposta non è eseguita: una conferma dopo una revoca che riporta il conteggio alla soglia notifica di nuovo, con la sua chiave.
+- **Chiusura e reorg del MultiSig.** `closeMultisigNotifications` (dopo ogni conferma ed esecuzione) mette `read = true` lasciando `readAt` null, che resta dell'API. Nel rollback, dopo `rollbackMultisig`, `reopenMultisigNotifications` riapre quelle con `read = true` e `readAt` null e le richiude in base allo stato rimasto. Una notifica letta da una persona resta letta.
+- **Test.** Un test per tipo sulle suite che hanno già lo scenario vero: `seedRedeemAllowance` (trade), `buyFlow` (trasferimenti), `actions` (rebalance), `prices` (proposta di feed, feed vecchi confrontati con `latestRoundData` e `getPriceFeedConfig` al blocco), `multisig` (invio, soglia, chiusure, riapertura dopo un reorg, lettura dell'API che sopravvive), `timelock` (upgrade, singoli e batch). I casi che la chain non produce (rebalance falliti, pesi con rebalance fallito) sono sulla chain finta. Il dump del replay include `Notification`, quindi rielaborazione, replay e reorg delle suite esistenti la controllano già.
+
 ## 6. Reorg
 
 Le regole sono in `db.md`, sezione "Reorg". Qui c'è come le applica il codice (passo 7 della roadmap, 2026-11-28).
@@ -364,7 +376,7 @@ Su anvil un reorg si provoca con `evm_snapshot` / `evm_revert` (più un blocco m
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-16 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV, costo personale, ruoli, MultiSig, Timelock).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-17 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV, costo personale, ruoli, MultiSig, Timelock, notifiche).
 
 ## 8. Verifica a mano
 

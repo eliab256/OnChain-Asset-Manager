@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { indexAbi, priceFeedManagerAbi, protocolAddresses } from "@oam/abi";
 import { NavTrigger, ProposalStatus } from "@oam/db";
 import { PriceFeedManagerCalls } from "@oam/sdk";
-import { createTestClient, erc20Abi, getAddress, http, parseAbi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
+import { createTestClient, erc20Abi, getAddress, http, parseAbi, parseEventLogs, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handlers } from "../src/handlers/index.js";
 import { type RangeDeps } from "../src/pipeline.js";
@@ -52,6 +52,17 @@ describe.skipIf(probe.client === undefined)(`prices and NAV against anvil${probe
   const usdValueAt = async (blockNumber: bigint) => (await client.readContract({ address: index, abi: indexAbi, functionName: "getAssetsUsdValue", blockNumber }))[2];
   const feedOf = async (asset: Address, blockNumber?: bigint) =>
     (await client.readContract({ address: fixed.priceFeedManager, abi: priceFeedManagerAbi, functionName: "getPriceFeedConfig", args: [asset], ...(blockNumber === undefined ? {} : { blockNumber }) })).feed;
+
+  /** The holders of `indexes` at the end of `blockNumber`, by balanceOf on the chain, among every user the DB has seen. Distinct, sorted. */
+  const holdersAt = async (blockNumber: bigint, indexes: readonly string[]) => {
+    const positions = await db().position.findMany({ where: { chainId: ANVIL_CHAIN_ID, indexAddress: { in: [...indexes] } }, select: { indexAddress: true, user: true } });
+    const holders = new Set<string>();
+    for (const p of positions) {
+      const balance = await client.readContract({ address: p.indexAddress as Address, abi: indexAbi, functionName: "balanceOf", args: [p.user as Address], blockNumber });
+      if (balance > 0n) holders.add(p.user);
+    }
+    return [...holders].sort();
+  };
 
   beforeAll(async () => {
     snapshotId = await testClient.snapshot();
@@ -141,6 +152,54 @@ describe.skipIf(probe.client === undefined)(`prices and NAV against anvil${probe
     expect(await db().pricePoint.count({ where: { chainId: ANVIL_CHAIN_ID, feed: lower(LINK_FEED), asset: lower(asset0), blockNumber: switchExecuted.blockNumber } })).toBe(1);
     // The NAV of that block uses the new feed, as the contract does.
     expect(big((await navAt(switchExecuted.blockNumber))?.navUsd ?? { toFixed: () => "0" })).toBe(await usdValueAt(switchExecuted.blockNumber));
+  });
+
+  it("a feed proposal notifies the holders of the Indexes with that asset with PRICE_FEED_PROPOSED, old and new feed", async () => {
+    await backfill(deps(), fixed);
+    const event = parseEventLogs({ abi: priceFeedManagerAbi, eventName: "PriceFeedUpdateProposed", logs: switchProposed.logs })[0];
+    const withAsset0 = (await db().index.findMany({ where: { chainId: ANVIL_CHAIN_ID, OR: [{ asset0: lower(asset0) }, { asset1: lower(asset0) }] } })).map((row) => row.address);
+    expect(withAsset0).toContain(index);
+    const holders = await holdersAt(switchProposed.blockNumber, withAsset0);
+    const rows = await db().notification.findMany({ where: { chainId: ANVIL_CHAIN_ID, type: "PRICE_FEED_PROPOSED", txHash: switchProposed.transactionHash }, orderBy: { recipient: "asc" } });
+    expect(rows.map((n) => ({ recipient: n.recipient, indexAddress: n.indexAddress, dedupKey: n.dedupKey, payload: n.payload }))).toEqual(
+      holders.map((recipient) => ({
+        recipient,
+        indexAddress: null,
+        dedupKey: `${switchProposed.transactionHash}:${event?.logIndex}`,
+        payload: { type: "PRICE_FEED_PROPOSED", asset: lower(asset0), oldFeed: lower(oldFeed0), newFeed: lower(LINK_FEED), maxDelay: Number(event?.args.maxDelay), executableAt: Number(event?.args.executableAt) },
+      })),
+    );
+  });
+
+  it("PRICE_FEED_STALE comes at the first block where the round is older than maxDelay, to the holders of that block, USDC to every Index's", async () => {
+    await backfill(deps(), fixed);
+    const rows = await db().notification.findMany({ where: { chainId: ANVIL_CHAIN_ID, type: "PRICE_FEED_STALE" }, orderBy: [{ blockNumber: "asc" }, { recipient: "asc" }] });
+    // The two days of the feed switch leave USDC without a new round.
+    expect(rows.some((n) => (n.payload as { asset: string }).asset === lower(fixed.usdc) && (n.blockNumber ?? 0n) > switchProposed.blockNumber)).toBe(true);
+    const allIndexes = (await db().index.findMany({ where: { chainId: ANVIL_CHAIN_ID }, select: { address: true } })).map((row) => row.address);
+    for (const key of new Set(rows.map((n) => n.dedupKey))) {
+      const group = rows.filter((n) => n.dedupKey === key);
+      const first = group[0];
+      if (first === undefined) continue;
+      const payload = first.payload as { asset: Address; feed: Address; lastUpdatedAt: number; maxDelay: number };
+      const blockNumber = first.blockNumber ?? 0n;
+      expect(group.every((n) => n.blockNumber === blockNumber && n.txHash === null && n.indexAddress === null)).toBe(true);
+      expect(key).toBe(`stale:${payload.feed}:${payload.lastUpdatedAt}`);
+      // Stale at its block, by the chain's round and maxDelay at that block.
+      const staleAt = async (n: bigint) => {
+        const [, , , updatedAt] = await client.readContract({ address: payload.feed, abi: feedAbi, functionName: "latestRoundData", blockNumber: n });
+        const { timestamp } = await client.getBlock({ blockNumber: n });
+        return { updatedAt: Number(updatedAt), stale: Number(timestamp) - Number(updatedAt) > payload.maxDelay };
+      };
+      const config = await client.readContract({ address: fixed.priceFeedManager, abi: priceFeedManagerAbi, functionName: "getPriceFeedConfig", args: [payload.asset], blockNumber });
+      expect({ feed: lower(config.feed), maxDelay: Number(config.maxDelay) }).toEqual({ feed: payload.feed, maxDelay: payload.maxDelay });
+      expect(await staleAt(blockNumber)).toEqual({ updatedAt: payload.lastUpdatedAt, stale: true });
+      // The first block for that round: one block earlier it was another round, or not stale yet.
+      const before = await staleAt(blockNumber - 1n);
+      expect(before.updatedAt !== payload.lastUpdatedAt || !before.stale).toBe(true);
+      const indexes = payload.asset === lower(fixed.usdc) ? allIndexes : (await db().index.findMany({ where: { chainId: ANVIL_CHAIN_ID, OR: [{ asset0: payload.asset }, { asset1: payload.asset }] } })).map((row) => row.address);
+      expect(group.map((n) => n.recipient)).toEqual(await holdersAt(blockNumber, indexes));
+    }
   });
 
   it("a feed whose read fails writes an IndexerError and the block goes on", async () => {

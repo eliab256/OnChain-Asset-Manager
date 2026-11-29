@@ -113,6 +113,24 @@ describe.skipIf(probe.client === undefined)(`IndexManager actions against anvil$
     expect(await db().indexerError.count({ where: { chainId: ANVIL_CHAIN_ID } })).toBe(0);
   });
 
+  it("each IndexRebalanced notifies every holder of the Index with REBALANCE_EXECUTED; the skipped ones notify nobody", async () => {
+    await backfill(deps(), fixed);
+    // No transfer between the rebalances: the holders of each are those of the end of the scenario, checked against the chain.
+    const holders = (await db().position.findMany({ where: { chainId: ANVIL_CHAIN_ID, indexAddress: index, balance: { gt: 0 } }, orderBy: { user: "asc" } })).map((p) => p.user);
+    for (const user of holders) expect(await client.readContract({ address: index, abi: indexAbi, functionName: "balanceOf", args: [user as Address] })).toBeGreaterThan(0n);
+    expect(holders.length).toBeGreaterThan(1);
+    const events = [rebalanced, batch].flatMap((receipt) => parseEventLogs({ abi: indexAbi, eventName: "IndexRebalanced", logs: receipt.logs }));
+    expect(events).toHaveLength(2);
+    // The two SKIPPED (single and second batch entry) are not failures.
+    expect(await db().notification.count({ where: { chainId: ANVIL_CHAIN_ID, type: "REBALANCE_FAILED" } })).toBe(0);
+    const rows = await db().notification.findMany({ where: { chainId: ANVIL_CHAIN_ID, type: "REBALANCE_EXECUTED" }, orderBy: [{ blockNumber: "asc" }, { recipient: "asc" }] });
+    expect(rows.map((n) => ({ type: n.type, recipient: n.recipient, indexAddress: n.indexAddress, dedupKey: n.dedupKey, payload: n.payload }))).toEqual(
+      events.flatMap((e) =>
+        holders.map((recipient) => ({ type: "REBALANCE_EXECUTED", recipient, indexAddress: index, dedupKey: `${e.transactionHash}:${e.logIndex}`, payload: { type: "REBALANCE_EXECUTED", origin: "DIRECT" } })),
+      ),
+    );
+  });
+
   it("the Index's reserves match the chain after two rebalances", async () => {
     await backfill(deps(), fixed);
     const row = await db().index.findUniqueOrThrow({ where: { chainId_address: { chainId: ANVIL_CHAIN_ID, address: index } } });

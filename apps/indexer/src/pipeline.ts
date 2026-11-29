@@ -277,8 +277,8 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
       }
 
       // End-of-block steps, after every log of the block and before the checkpoint (endOfBlock.ts): expired proposals,
-      // new price rounds, NavSnapshot.
-      await runEndOfBlock(tx, chainId, block, endOfBlock);
+      // new price rounds, NavSnapshot, personal costs, stale-feed notifications.
+      await runEndOfBlock(tx, chainId, block, endOfBlock, blockInserted);
 
       await setCheckpoint(tx, chainId, { blockNumber, blockHash: block.hash });
       return { block, blockInserted, rawEventsInserted, addedContracts };
