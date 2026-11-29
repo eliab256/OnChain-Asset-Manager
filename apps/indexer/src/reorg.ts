@@ -209,11 +209,11 @@ export async function rollbackReorg(deps: ReorgDeps, detectedAt: bigint): Promis
     common = await findCommonAncestor(deps, detectedAt);
   } catch (error) {
     if (error instanceof NoCommonAncestorError) {
-      await recordIndexerError(prisma, { chainId, blockNumber: detectedAt, context: "noCommonAncestor", message: error.message });
+      await recordIndexerError(prisma, { chainId, blockNumber: detectedAt, kind: "noCommonAncestor", message: error.message });
       logger.error("reorg without a common block: the node serves another chain, stopping", { chainId, detectedAt });
     }
     if (error instanceof ReorgTooDeepError) {
-      await recordIndexerError(prisma, { chainId, blockNumber: detectedAt, context: "reorgTooDeep", message: error.message });
+      await recordIndexerError(prisma, { chainId, blockNumber: detectedAt, kind: "reorgTooDeep", message: error.message });
       logger.error("reorg below the finalized block: nothing rolled back, stopping", {
         chainId,
         detectedAt,

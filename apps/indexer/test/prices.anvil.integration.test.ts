@@ -214,7 +214,7 @@ describe.skipIf(probe.client === undefined)(`prices and NAV against anvil${probe
       await backfill(deps(), fixed);
       expect((await db().checkpoint.findUniqueOrThrow({ where: { chainId: ANVIL_CHAIN_ID } })).lastBlockNumber).toBe(head);
       const errors = await db().indexerError.findMany({ where: { chainId: ANVIL_CHAIN_ID, blockNumber: head } });
-      expect(errors.map((e) => e.context?.split(" ")[0])).toEqual(["priceRead"]);
+      expect(errors.map((e) => e.kind)).toEqual(["priceRead"]);
     } finally {
       await testClient.revert({ id: fork });
     }

@@ -78,7 +78,7 @@ describe("price feed proposals with a fake node", () => {
     ]);
     await processRange(deps(fake), 2n, 3n);
     expect((await proposals()).map((p) => p.status)).toEqual([ProposalStatus.EXECUTED]);
-    const tags = (await db().indexerError.findMany({ where: { chainId: CHAIN }, orderBy: { id: "asc" } })).map((e) => e.context?.split(" ")[0]);
+    const tags = (await db().indexerError.findMany({ where: { chainId: CHAIN }, orderBy: { id: "asc" } })).map((e) => e.kind);
     expect(tags).toContain("unknownPriceFeed");
     expect(await db().priceFeed.count({ where: { chainId: CHAIN } })).toBe(0);
   });

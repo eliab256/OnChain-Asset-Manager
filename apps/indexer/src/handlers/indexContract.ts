@@ -8,7 +8,7 @@ import { erc20Abi, zeroAddress, type Address } from "viem";
 import { readContractAt } from "../chain/reads.js";
 import { insertRebalance } from "../repositories/actions.js";
 import { rereadableSpenders, setAllowance } from "../repositories/allowances.js";
-import { recordIndexerError } from "../repositories/errors.js";
+import { logContext, recordIndexerError } from "../repositories/errors.js";
 import { insertShareTransfer, insertTrade } from "../repositories/events.js";
 import { applyIndexDelta, getReserves, markIndexInitialized } from "../repositories/indexes.js";
 import { holdersOf } from "../repositories/notifications.js";
@@ -158,7 +158,8 @@ export const indexRebalanced: Handler<"IndexRebalanced"> = {
       await recordIndexerError(db, {
         chainId,
         blockNumber: block.number,
-        context: `reserveMismatch ${log.address} at ${log.txHash}:${log.logIndex}`,
+        kind: "reserveMismatch",
+        context: logContext(log, log.address),
         message: `IndexRebalanced says reserves before were ${before0}/${before1}, the DB has ${stored.reserve0}/${stored.reserve1}: an earlier event is missing`,
       });
     }
@@ -236,7 +237,8 @@ export const transfer: Handler<"Transfer"> = {
         await recordIndexerError(db, {
           chainId,
           blockNumber: block.number,
-          context: `negativeBalance ${log.address} ${from} at ${log.txHash}:${log.logIndex}`,
+          kind: "negativeBalance",
+          context: logContext(log, log.address, from),
           message: `Position balance of ${from} in ${log.address} went to ${change.after} after a Transfer of ${value}: an earlier event is missing`,
         });
       }

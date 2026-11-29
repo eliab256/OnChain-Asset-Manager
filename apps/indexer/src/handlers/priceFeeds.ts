@@ -6,7 +6,7 @@ import { ContractKind, ProposalStatus } from "@oam/db";
 import { BaseError } from "viem";
 import { errorMessage } from "../logger.js";
 import { readFeedDecimals } from "../chain/feeds.js";
-import { recordIndexerError } from "../repositories/errors.js";
+import { logContext, recordIndexerError } from "../repositories/errors.js";
 import { holdersOfAsset } from "../repositories/notifications.js";
 import { insertPriceFeed, setPriceFeedConfig } from "../repositories/priceFeeds.js";
 import { closePriceFeedProposal, insertPriceFeedProposal, openPriceFeedProposals } from "../repositories/proposals.js";
@@ -25,7 +25,8 @@ async function decimalsOf(context: HandlerContext<"PriceFeedRegistered"> | Handl
     await recordIndexerError(db, {
       chainId,
       blockNumber: block.number,
-      context: `feedDecimals ${feed} at ${log.txHash}:${log.logIndex}`,
+      kind: "feedDecimals",
+      context: logContext(log, feed),
       // shortMessage: viem's full message can carry the provider URL with its API key, and this row stays in the DB.
       message: `decimals() of the feed failed: ${error instanceof BaseError ? error.shortMessage : errorMessage(error)}`,
     });
@@ -80,7 +81,8 @@ export const priceFeedUpdateProposed: Handler<"PriceFeedUpdateProposed"> = {
       await recordIndexerError(db, {
         chainId,
         blockNumber: block.number,
-        context: `twoOpenPriceFeedProposals ${asset} at ${log.txHash}:${log.logIndex}`,
+        kind: "twoOpenPriceFeedProposals",
+        context: logContext(log, asset),
         message: `PriceFeedUpdateProposed while ${open.length} proposal(s) of the asset are still open: an earlier PriceFeedUpdated or PriceFeedUpdateCancelled is missing`,
       });
     }
@@ -101,7 +103,8 @@ async function closeOpen(
     await recordIndexerError(db, {
       chainId,
       blockNumber: block.number,
-      context: `noOpenPriceFeedProposal ${asset} at ${log.txHash}:${log.logIndex}`,
+      kind: "noOpenPriceFeedProposal",
+      context: logContext(log, asset),
       message: `${log.eventName} but no open PriceFeedProposal for the asset: its PriceFeedUpdateProposed is missing`,
     });
     return;
@@ -125,7 +128,8 @@ export const priceFeedUpdated: Handler<"PriceFeedUpdated"> = {
       await recordIndexerError(db, {
         chainId,
         blockNumber: block.number,
-        context: `unknownPriceFeed ${asset} at ${log.txHash}:${log.logIndex}`,
+        kind: "unknownPriceFeed",
+        context: logContext(log, asset),
         message: "PriceFeedUpdated for an asset without a PriceFeed row: its PriceFeedRegistered is missing",
       });
       return undefined;

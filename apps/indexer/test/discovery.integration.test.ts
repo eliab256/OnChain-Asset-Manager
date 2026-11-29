@@ -185,7 +185,7 @@ describe("Index discovered during a range", () => {
     expect(await db().contract.count()).toBe(1);
     expect(await storedEvents()).toEqual([`2:1 IndexCreated ${ROUTER}`]);
     const [error] = await db().indexerError.findMany();
-    expect(error?.context).toMatch(/^unexpectedEmitter /);
+    expect(error?.kind).toBe("unexpectedEmitter");
   });
 
   it("requests the new Index's logs again when the creation block is read again after a blockHash mismatch", async () => {

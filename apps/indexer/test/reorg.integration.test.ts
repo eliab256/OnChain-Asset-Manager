@@ -171,7 +171,7 @@ describe("reorg", () => {
     expect({ totalSupply: big(index.totalSupply), holderCount: index.holderCount, updatedBlock: index.updatedBlock }).toEqual({ totalSupply: 17n, holderCount: 2, updatedBlock: 6n });
     expect(await db().shareTransfer.count({ where: { txHash: { in: [hash("a4"), hash("a5")] } } })).toBe(0);
     // The IndexerError of the detection is a diary entry: it stays.
-    expect(await db().indexerError.findMany({ select: { blockNumber: true, context: true } })).toEqual([{ blockNumber: 6n, context: "parentHashMismatch" }]);
+    expect(await db().indexerError.findMany({ select: { blockNumber: true, kind: true, context: true } })).toEqual([{ blockNumber: 6n, kind: "parentHashMismatch", context: null }]);
 
     const after = await dumpChainState(db(), CHAIN);
     expect(await replay(fake, 6n)).toEqual(after);
@@ -327,8 +327,8 @@ describe("reorg", () => {
       expect(error).toBeInstanceOf(ReorgTooDeepError);
       expect(error).toMatchObject({ detectedAt: 6n, finalizedBlock: 4n, finalitySource: "finalized tag" });
       expect(await dumpChainState(db(), CHAIN)).toEqual(before);
-      const contexts = (await db().indexerError.findMany({ orderBy: { id: "asc" } })).map((row) => row.context);
-      expect(contexts).toEqual(["parentHashMismatch", "reorgTooDeep"]);
+      const kinds = (await db().indexerError.findMany({ orderBy: { id: "asc" } })).map((row) => row.kind);
+      expect(kinds).toEqual(["parentHashMismatch", "reorgTooDeep"]);
     });
 
     it("stops on a chain rewound under the finalized block too", async () => {
@@ -498,8 +498,8 @@ describe("reorg", () => {
     expect(await dumpChainState(db(), CHAIN)).toEqual(before);
     // Block 6, then block 1, the lowest stored one: the walk does not read blocks 5..2 to find out.
     expect(fake.count("eth_getBlockByNumber") - reads).toBe(2);
-    const contexts = (await db().indexerError.findMany({ orderBy: { id: "asc" } })).map((row) => row.context);
-    expect(contexts).toEqual(["parentHashMismatch", "noCommonAncestor"]);
+    const kinds = (await db().indexerError.findMany({ orderBy: { id: "asc" } })).map((row) => row.kind);
+    expect(kinds).toEqual(["parentHashMismatch", "noCommonAncestor"]);
   });
 });
 

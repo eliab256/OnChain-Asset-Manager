@@ -10,6 +10,7 @@ import { Prisma, type PrismaClient } from "@oam/db";
 /** Models left out of the dump, with the reason (db.md, "Metriche dell'index e metriche personali" and "Reorg"). */
 export const NOT_CHAIN_STATE = {
   IndexerError: "a log of errors, not state (db.md, Reorg, point 6)",
+  IndexerStatus: "the head read against the clock by the metrics reporter",
   WalletGroup: "user input, written by the API",
   WalletLink: "user input, written by the API",
   TransferCostDeclaration: "user input, written by the API",

@@ -77,7 +77,7 @@ describe("weights and fees with a fake node", () => {
   }
   const deps = (fake: FakeChain): RangeDeps => ({ prisma: db(), client: fake.client(), chainId: CHAIN, handlers, batchSize: 10, mismatchRetryDelayMs: 0 });
   const proposals = () => db().weightProposal.findMany({ where: { chainId: CHAIN }, orderBy: [{ blockNumber: "asc" }, { logIndex: "asc" }] });
-  const errorTags = async () => (await db().indexerError.findMany({ where: { chainId: CHAIN }, orderBy: { id: "asc" } })).map((e) => e.context?.split(" ")[0]);
+  const errorTags = async () => (await db().indexerError.findMany({ where: { chainId: CHAIN }, orderBy: { id: "asc" } })).map((e) => e.kind);
   /** Replays the node's chain on an emptied database: the reference a rollback must match. */
   async function replay(fake: FakeChain, to: bigint) {
     await resetDatabase(db());

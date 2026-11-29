@@ -2,7 +2,7 @@
 
 Regole e struttura dell'indexer off-chain. Legge i blocchi della chain, decodifica gli eventi del protocollo e scrive le tabelle di `@oam/db`. Se cambi una convenzione descritta in questo file, aggiornalo nello stesso commit.
 
-**Stato (2026-11-28): passi 1-16 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, feed, prezzi e NAV, costo personale delle posizioni, ruoli, MultiSig, Timelock e upgrade, con unit test e test d'integrazione anche contro anvil). `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
+**Stato (2026-11-29): passi 1-18 di `localHelpers/indexer-roadmap.md` fatti** (configurazione, logger, layer `chain/`, repository di base, `processBlock`, `processRange`, bootstrap e backfill, Index scoperti durante il range, live con chiusura pulita, flusso di acquisto, ricalcolo dello stato e rollback dei reorg, replay come controllo generale, seed, redeem e allowance, azioni dell'IndexManager e rebalance, pesi e fee, feed, prezzi e NAV, costo personale delle posizioni, ruoli, MultiSig, Timelock e upgrade, notifiche, metriche ed errori, con unit test e test d'integrazione anche contro anvil). Gira su anvil e sul fork; cosa manca per una chain pubblica è in §9. `npm start` indicizza dal checkpoint all'head e resta in ascolto; un reorg si annulla e si riparte dal blocco comune. Al 2026-11-15 c'erano solo `package.json` e `tsconfig.json`. Questo file descrive come va scritto il codice della Fase 4 di `localHelpers/roadmap.md` e sostituisce `blockchain-indexer-roadmap.md`, una guida generica per un indexer di un solo evento `Transfer`, scritta prima dello schema del DB e tolta lo stesso giorno. Da lì resta solo la regola dei layer (§3).
 
 Cosa sta dove:
 
@@ -46,6 +46,7 @@ Variabili in `apps/indexer/.env` (modello in `.env.example`), validate all'avvio
 | `BATCH_SIZE` | blocchi per chiamata `getLogs` nel backfill (default 2000) |
 | `TEST_DATABASE_URL` | solo per i test d'integrazione (§3): il database `oam_test` dello stesso Postgres. Il nome deve finire in `_test`. Non la legge il processo dell'indexer |
 | `REORG_FINALITY_LIMIT` | `true` o `false`. Con `true` un reorg si annulla solo fino al blocco finalizzato della chain; un blocco comune più in basso ferma l'indexer (§6, "Limite di finalità"). Default `false` su 31337 e 31338, `true` su ogni altra chain |
+| `METRICS_INTERVAL_MS` | intervallo del reporter delle metriche (§4, "Metriche"): una riga di log `metrics` e l'aggiornamento di `IndexerStatus` (default 60000) |
 | `POLL_INTERVAL_MS` | durata del timer di guardia del live (§4, "Live"): senza avvisi del WebSocket per questo tempo parte un giro via HTTP (default 30000). Senza `RPC_WS_URL` scatta a ogni intervallo e fa da polling (in quel caso conviene 1000) |
 
 **Segreti negli URL** (2026-11-17). I provider RPC mettono la API key nell'URL (Alchemy e Infura nel percorso, altri nella query o come password), e `DATABASE_URL` contiene la password. Due difese, in `src/secrets.ts`:
@@ -223,6 +224,14 @@ Regole:
 
 I segnali (2026-11-26, in `index.ts`). Il primo SIGINT o SIGTERM scrive una riga e ferma un `AbortController`, già attivo durante il backfill: se arriva lì, il backfill finisce con `stopped: true` e il live non parte. Nel live fa chiudere abbonamento e timer (`live.stop()`) e aspetta il giro in corso (`catchUp.stop()`); poi il `finally` chiude Prisma e il WebSocket e il processo esce con 0. Un errore permanente di un giro (`onFatal`) passa dalla stessa strada, poi viene rilanciato e il processo esce con 1. Un secondo segnale mentre si aspetta esce subito con 130, senza aspettare il blocco: serve quando una chiamata RPC è appesa e non si vuole aspettare il timeout. Il blocco a metà non si scrive (è una transazione) e il riavvio riparte dal checkpoint. Nelle prove da script: un processo lanciato con `&` da una shell non interattiva ignora SIGINT, e `kill -INT` al pid di `npx` non arriva all'indexer. Si usa SIGTERM, oppure `timeout -s INT` con il processo in primo piano. Provato su anvil il 2026-11-26: un blocco minato arriva nel DB in 169 ms col WebSocket e in 782 ms senza (`POLL_INTERVAL_MS=1000`); dopo Ctrl-C, 3 blocchi minati a indexer spento e il riavvio, `Block` ha 52 righe distinte da 0 a 51.
 
+**Metriche** (2026-11-29, passo 18, `src/metrics.ts`). Un oggetto `Metrics` in memoria conta i blocchi e i log dei blocchi andati a buon fine (`processRange`, tramite `RangeDeps.metrics`) e i giri del live ripetuti dopo un errore RPC transitorio (`createCatchUp`). `startMetricsReporter`, avviato da `index.ts` prima del backfill e fermato alla chiusura, fa un giro ogni `METRICS_INTERVAL_MS`, uno alla volta:
+- legge l'head via HTTP e il checkpoint, e calcola il ritardo (mai sotto zero: un provider indietro non è un indexer in ritardo);
+- calcola blocchi ed eventi al secondo dall'intervallo precedente;
+- conta gli `IndexerError` per `kind` con `id` maggiore dell'ultimo visto. Non usa `createdAt`, perché in Postgres `now()` è l'inizio della transazione: una riga di un blocco lungo nascerebbe "nel passato". Gli `id` crescono con i commit perché l'indexer è l'unico a scrivere e scrive in ordine;
+- scrive la riga `metrics` del log e fa l'upsert di `IndexerStatus`. Se l'head non risponde, scrive un `warn` e lascia `IndexerStatus` com'era. Un giro fallito non ferma mai l'indexer.
+
+Misura del 2026-11-29 (snapshot di anvil più 3.000 blocchi vuoti minati, DB `oam_test`): backfill di 3.049 blocchi in 35 s, circa 90 blocchi al secondo, 11 ms a blocco, quasi tutti vuoti. Ogni blocco vuoto fa comunque la multicall dei feed, due letture di `Block` e una transazione. Su mainnet (un blocco ogni 12 s) il live non ha problemi; un backfill di un anno, circa 2,6 milioni di blocchi, richiederebbe circa 8 ore a questa velocità. La nota del 2026-11-25 sulle due letture di `Block` resta aperta: quale delle tre voci pesi di più non è misurato, e va guardato prima di indicizzare una chain pubblica da un blocco lontano.
+
 **Index creati a metà range** (punto 3 della Fase 4, codice del 2026-11-25). `IndexCreated` aggiunge l'Index a `Contract`, ma il filtro di `getLogs` del pezzo in corso era già fissato e i log del nuovo Index in quel pezzo non sono arrivati. Regola: subito dopo la `getLogs` del pezzo, **prima di elaborarne i blocchi**, `withDiscoveredIndexLogs` di `pipeline.ts` cerca fra i log decodificati gli `IndexCreated` emessi da un contratto di kind `INDEX_MANAGER` con un `indexAddress` non ancora in `Contract`. Per quegli indirizzi fa una sola `getLogs` in più, dal blocco di creazione più basso alla fine del pezzo, tiene nel blocco di creazione solo i log con `logIndex` maggiore dell'`IndexCreated` e unisce tutto, ordinato per `(blockNumber, logIndex)`. Dai pezzi successivi l'Index è nel filtro normale, perché l'handler l'ha messo in `Contract` e `processRange` l'ha aggiunto alla mappa.
 
 Perché prima di elaborare il pezzo e non dopo il blocco di creazione (scelta del 2026-11-25, la roadmap diceva il contrario): dopo `processBlock(n)` il blocco `n` è già scritto, e i log dell'Index nello stesso blocco dopo l'`IndexCreated` (un `initializeIndex` incluso nello stesso blocco di `createIndex`, normale su una chain pubblica) andrebbero persi. Così tutte le chiamate RPC restano fuori dalle transazioni (§4, "RPC e transazione"). Il prezzo è che la pipeline conosce un evento per nome, `IndexCreated`, e legge il suo `indexAddress`; la riga di `Contract` la scrive comunque l'handler (`handlers/indexManager.ts`), che restituisce l'Index in `addedContracts`.
@@ -327,6 +336,8 @@ Scelte del passo 16 (Timelock e upgrade, 2026-11-28):
 - **`Upgraded`.** Si abbina al primo `CallExecuted` successivo nella tx con `target` uguale al proxy. Il primo `Upgraded` di un proxy (nessun `ProxyUpgrade` prima) è la creazione nel costruttore dell'IndexManager: niente operazione, niente controlli. Dopo, un `Upgraded` senza abbinamento scrive `upgradeWithoutTimelock`, e `getUpgrader()` letto al blocco diverso dal Timelock di `Contract` scrive `upgraderChanged`; una lettura fallita scrive `upgraderRead` e il blocco prosegue.
 - **Rollback.** Gli id toccati si leggono in cima a `rollbackAfter` (`operationsTouchedAfter`), prima del taglio di `RawEvent`; `ProxyUpgrade` si cancella per blocco; poi `rebuildTimelock`.
 
+Errori (passo 18, 2026-11-29). Ogni `IndexerError` ha la stessa forma: blocco (obbligatorio, tutti gli errori ne hanno uno), `kind` (uno di `INDEXER_ERROR_KINDS` di `src/repositories/errors.ts`, che `recordIndexerError` controlla al compile time), `context` (il luogo: `logContext(log, ...soggetti)` dà `"<soggetti> at <txHash>:<logIndex>"` per un errore nato da un log, altrimenti il soggetto o niente) e un messaggio per una persona. Un tipo nuovo si aggiunge all'elenco, senza migrazione. I test leggono `kind`, non più la prima parola di `context`.
+
 Scelte del passo 17 (notifiche, 2026-11-29):
 
 - **Dove stanno.** Il tipo del payload è in `@oam/db` (`packages/db/src/notifications.ts`, `NotificationPayload`: un tipo mappato su `NotificationType` che non compila se un tipo resta senza payload). Le scritture sono in `src/repositories/notifications.ts` (`insertNotifications` con `skipDuplicates` sul vincolo unico, `holdersOf`, `holdersOfAsset`, chiusura e riapertura di quelle del MultiSig). Gli handler passano da `notifyFromLog` di `src/handlers/common.ts`, che costruisce `dedupKey`, blocco e tx dal log. `PRICE_FEED_STALE` è un passo di fine blocco (`notifyStaleFeeds` di `src/endOfBlock.ts`).
@@ -376,7 +387,7 @@ Su anvil un reorg si provoca con `evm_snapshot` / `evm_revert` (più un blocco m
 
 ## 7. Stato dei lavori
 
-Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-17 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV, costo personale, ruoli, MultiSig, Timelock, notifiche).
+Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `localHelpers/indexer-roadmap.md`, non qui. Lo schema del DB (punto 1) è fatto; del codice ci sono i passi 1-18 (configurazione, layer `chain/`, pipeline, backfill e scoperta degli Index, live e chiusura, flusso di acquisto, reorg, replay, seed, redeem e allowance, azioni e rebalance, pesi e fee, prezzi e NAV, costo personale, ruoli, MultiSig, Timelock, notifiche, metriche ed errori).
 
 ## 8. Verifica a mano
 
@@ -384,3 +395,53 @@ Lo stato di ogni passo (e dei punti della Fase 4 a cui corrisponde) sta in `loca
 2. Un mint dal Router: `Trade`, `ShareTransfer` e `Position` si aggiornano, e `Position.balance` coincide con `balanceOf` sulla chain.
 3. Indexer fermo, un altro mint, riavvio: riprende dal checkpoint senza duplicati.
 4. Tabelle svuotate e nuovo avvio: lo stato ricostruito è identico. È il criterio "fatto quando" della Fase 4, insieme al reorg simulato che lascia il DB coerente.
+
+## 9. Verso una chain pubblica (mainnet)
+
+Nota del 2026-11-29, scritta in risposta alla domanda "funzionerebbe su Ethereum mainnet?". **Oggi no.** L'architettura è pensata per una chain pubblica, ma l'indexer è stato provato solo su anvil e sul fork (31338), dove ogni richiesta passa da anvil in locale. Il progetto resta didattico e non auditato (`CLAUDE.md`): questa sezione elenca cosa servirebbe, non è un via libera al deploy.
+
+### Cosa lo blocca oggi
+
+1. **Il protocollo non è deployato.** Esistono solo `deployments/31337.json` e `deployments/31338.json`: su mainnet non c'è niente da indicizzare.
+2. **`CHAIN_ID=1` non è accettato.** `supportedChainIds` di `@oam/abi` (`packages/abi/src/addresses.ts`) contiene solo 31337 e 31338. Da lì dipendono `loadConfig`, gli indirizzi di `protocolAddresses` e l'USDC delle notifiche (`usdcOf` di `src/handlers/common.ts` darebbe null). Servono 1 nell'elenco e un `deployments/1.json` scritto dagli script di deploy.
+
+### Cosa non è mai stato provato fuori da anvil
+
+3. **Nodo archive.** L'indexer legge lo stato ai blocchi passati: `latestRoundData` dei feed a ogni blocco, `name()` / `symbol()` alla creazione di un Index, le allowance, `getConfirmNonce`, `getUpgrader`. Un provider senza stato storico fallisce subito al controllo archive dell'avvio (`chain/providers.ts`). È lo stesso errore che dà anvil caricato senza `--preserve-historical-states` (passo 18 della roadmap).
+4. **Limiti del provider.** `BATCH_SIZE` (default 2000 blocchi per `eth_getLogs`) va sotto il massimo del provider. Ogni blocco, anche vuoto, fa più chiamate RPC in sequenza (la sua parte di `getLogs`, `getBlock`, la multicall dei feed): i limiti di richieste e di crediti si sentono nel backfill.
+5. **Multicall "deployless"** (`chain/reads.ts`). Il bytecode dell'aggregatore viaggia dentro la `eth_call`, perché anvil puro non ha Multicall3. Alcuni provider limitano dimensione o gas delle `eth_call`, e il limite non dipende dal piano. Va provata una chiamata sul provider scelto. Se non passa, si usa il Multicall3 già deployato (`0xcA11bde05977b3631167028862bE2a173976CA11`) nella definizione della chain: la modifica resta in `chain/reads.ts` e `chain/clients.ts`. Con molti feed va alzato anche il `batchSize` della multicall (default di viem 1.024 byte di calldata). Sono i due punti "rimandati" del passo 2 di `localHelpers/indexer-roadmap.md`.
+6. **Velocità del backfill.** I circa 90 blocchi al secondo del §4, "Metriche", sono su anvil in locale, senza latenza di rete. Con un provider remoto ogni chiamata costa decine di millisecondi, e le chiamate di un blocco sono in sequenza: la velocità cala molto, e non è misurata. Pesa solo se il blocco del deploy è lontano dall'head, perché il backfill parte da `startBlock`. Per andare più veloci serve una modifica al codice, per esempio leggere in anticipo i blocchi successivi mentre si scrive quello corrente; pagare il provider non basta.
+
+### Cosa è già pronto
+
+- Reorg con risalita al blocco comune e rollback in una transazione. Su una chain che non è 31337 o 31338 il limite di finalità (`REORG_FINALITY_LIMIT`, §6) è acceso di default: non si scende sotto il blocco `finalized`, o sotto due epoch se il nodo non risponde al tag.
+- Provider di riserva (`RPC_FALLBACK_URLS`), riprova sugli errori transitori, WebSocket facoltativo con timer di guardia (§4, "Live").
+- La chiave dell'RPC non finisce mai nei log (§2, "Segreti negli URL"); chain id controllato all'avvio; ogni blocco è tutto o niente e un blocco rielaborato non duplica righe.
+- Metriche e `IndexerStatus` (§4, "Metriche"): ritardo ed errori visibili senza aprire il DB.
+- Feed Chainlink letti sui proxy, gli stessi che legge il contratto. Su mainnet questo va meglio di `AnswerUpdated`, che lì emette l'aggregatore, e l'aggregatore cambia sotto il proxy (`packages/db/db.md`, "Prezzi").
+
+### Un piano a pagamento di Alchemy
+
+Dati raccolti il 2026-11-29 dalle pagine di Alchemy. Prezzi e limiti cambiano: vanno ricontrollati prima di scegliere.
+
+- **Archive**: Alchemy dichiara i dati archive inclusi anche nel piano gratuito. Non è verificato piano per piano: la prima prova è il controllo archive dell'indexer all'avvio.
+- **`eth_getLogs`**: nel piano gratuito, 10 blocchi per chiamata (`BATCH_SIZE=10`, già scritto in `.env.example`). Su Pay As You Go le fonti di Alchemy non concordano: l'articolo di supporto (agosto 2026) dice massimo 10.000 blocchi oppure risposte fino a 10.000 log, con un tetto di 150 MB; il blog dice intervallo illimitato su Ethereum. In tutti e due i casi `BATCH_SIZE=2000` ci sta, e con i pochi eventi del protocollo il tetto dei log è lontano.
+- **Throughput**: Pay As You Go dà 300 richieste al secondo (10.000 CU/s), molto più di quanto serve al live.
+- **Costo, stima da verificare con le metriche**: ogni blocco fa almeno una `eth_call` per i feed (26 CU), più `getBlock` e la sua parte di `getLogs`, di cui non ho controllato il costo. Con circa 7.200 blocchi al giorno, le sole multicall fanno circa 190.000 CU al giorno, cioè meno di 6 milioni al mese. Anche raddoppiando o triplicando per le altre chiamate, il live potrebbe stare nei 30 milioni di CU gratuiti al mese; nel piano gratuito il limite vero è quello dei 10 blocchi di `getLogs`, che rallenta il backfill senza bloccarlo. Su Pay As You Go, a 0,52 $ per milione di CU, sono pochi dollari al mese.
+
+Quindi l'abbonamento risolve il punto 4 e aiuta con il 3. Non risolve l'1 e il 2 (deploy e chain id), il 5 (la multicall va provata comunque) e il 6 (la latenza resta).
+
+### Ordine consigliato
+
+1. Passo 19 della roadmap sul fork (31338): contratti e feed veri di mainnet, ma richieste ancora da anvil.
+2. Chain id configurabile oltre 31337 e 31338, in `@oam/abi` e nella configurazione.
+3. Deploy su una testnet (per esempio Sepolia) e indexer contro un provider vero: controllo archive, una multicall deployless, `BATCH_SIZE` al massimo del piano, velocità del backfill misurata con le metriche.
+4. Solo dopo, e dopo una security review, mainnet.
+
+Fonti (consultate il 2026-11-29):
+- [Alchemy support: free tier error con eth_getLogs su intervalli grandi](https://support.alchemy.com/articles/1883074130-why-do-i-see-a-free-tier-error-when-calling-eth-getlogs-with-a-large-block-range)
+- [Alchemy blog: How we rebuilt historical logs for speed](https://www.alchemy.com/blog/how-we-rebuilt-historical-logs-for-speed)
+- [Alchemy docs: eth_getLogs](https://alchemy.com/docs/chains/base/base-api-endpoints/eth-get-logs)
+- [Alchemy pricing](https://alchemy.com:443/pricing)
+- [Alchemy docs: compute unit costs](https://www.alchemy.com/docs/reference/compute-unit-costs)
+- [Alchemy blog: More capacity, lower prices](https://www.alchemy.com/blog/more-capacity-lower-prices)

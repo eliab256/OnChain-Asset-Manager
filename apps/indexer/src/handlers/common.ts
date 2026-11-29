@@ -3,7 +3,7 @@
 import { isSupportedChainId, protocolAddresses } from "@oam/abi";
 import type { NotificationPayload } from "@oam/db";
 import type { Db } from "../repositories/db.js";
-import { recordIndexerError } from "../repositories/errors.js";
+import { logContext, recordIndexerError } from "../repositories/errors.js";
 import type { EventLocation } from "../repositories/events.js";
 import { insertNotifications, logDedupKey } from "../repositories/notifications.js";
 import { pairedAction } from "./pairing.js";
@@ -26,7 +26,8 @@ export async function callerOf<E extends EventName>(context: HandlerContext<E>):
   await recordIndexerError(db, {
     chainId,
     blockNumber: block.number,
-    context: `unpairedIndexEvent ${log.txHash}:${log.logIndex}`,
+    kind: "unpairedIndexEvent",
+    context: logContext(log, log.address),
     message: `${log.eventName} of ${log.address} has no IndexActionTriggered of the same Index after it in the transaction: caller left null`,
   });
   return null;

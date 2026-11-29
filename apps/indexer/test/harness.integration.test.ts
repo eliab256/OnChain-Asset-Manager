@@ -67,13 +67,13 @@ describe("test database", () => {
     await prisma.checkpoint.create({
       data: { chainId: 31337, lastBlockNumber: 1n, lastBlockHash: `0x${"cd".repeat(32)}` },
     });
-    const first = await prisma.indexerError.create({ data: { chainId: 31337, message: "first" } });
+    const first = await prisma.indexerError.create({ data: { chainId: 31337, kind: "unknownLog", message: "first" } });
 
     await resetDatabase(prisma);
 
     expect(await prisma.checkpoint.count()).toBe(0);
     expect(await prisma.indexerError.count()).toBe(0);
-    const again = await prisma.indexerError.create({ data: { chainId: 31337, message: "again" } });
+    const again = await prisma.indexerError.create({ data: { chainId: 31337, kind: "unknownLog", message: "again" } });
     expect(again.id).toBe(first.id);
   });
 });

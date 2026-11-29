@@ -83,7 +83,7 @@ export async function runEndOfBlock(db: Db, chainId: number, block: BlockHeader,
     const read = input.rounds.get(row.feed);
     if (read === undefined) continue;
     if (!read.ok) {
-      await recordIndexerError(db, { chainId, blockNumber: block.number, context: `priceRead ${row.asset} ${row.feed}`, message: `latestRoundData() failed: ${read.error}` });
+      await recordIndexerError(db, { chainId, blockNumber: block.number, kind: "priceRead", context: `${row.asset} ${row.feed}`, message: `latestRoundData() failed: ${read.error}` });
       continue;
     }
     if (read.round.roundId === row.lastRoundId) continue;
@@ -166,7 +166,7 @@ async function writeNavSnapshots(db: Db, chainId: number, block: BlockHeader, ev
   for (const row of indexes) {
     const totalSupply = BigInt(row.totalSupply.toFixed());
     if (totalSupply === 0n) continue;
-    const problem = (message: string) => recordIndexerError(db, { chainId, blockNumber: block.number, context: `navSkipped ${row.address}`, message });
+    const problem = (message: string) => recordIndexerError(db, { chainId, blockNumber: block.number, kind: "navSkipped", context: row.address, message });
     const feed0 = feeds.get(row.asset0);
     const feed1 = feeds.get(row.asset1);
     const decimals0 = tokens.get(row.asset0);

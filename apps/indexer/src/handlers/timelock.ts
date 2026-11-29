@@ -8,7 +8,7 @@ import { BaseError, decodeFunctionData, parseAbi } from "viem";
 import { readContractAt } from "../chain/reads.js";
 import type { ChainLog, DecodedLog } from "../chain/logs.js";
 import { errorMessage } from "../logger.js";
-import { recordIndexerError } from "../repositories/errors.js";
+import { logContext, recordIndexerError, type IndexerErrorKind } from "../repositories/errors.js";
 import { holdersOf } from "../repositories/notifications.js";
 import { closeOperation, insertProxyUpgrade, isFirstUpgrade, scheduleCall, setMinDelay, setOperationSalt, timelockAddress } from "../repositories/timelock.js";
 import { notifyFromLog } from "./common.js";
@@ -133,8 +133,8 @@ export const upgraded: Handler<"Upgraded"> = {
       ...at(block, log.txHash),
     });
     if (!inserted || first) return undefined;
-    const problem = (tag: string, message: string) =>
-      recordIndexerError(db, { chainId, blockNumber: block.number, context: `${tag} ${log.address} at ${log.txHash}:${log.logIndex}`, message });
+    const problem = (kind: IndexerErrorKind, message: string) =>
+      recordIndexerError(db, { chainId, blockNumber: block.number, kind, context: logContext(log, log.address), message });
     if (execution === undefined) await problem("upgradeWithoutTimelock", "Upgraded of a proxy with no CallExecuted of the Timelock for it in the tx: only the Timelock may upgrade");
     const expected = await timelockAddress(db, chainId);
     try {

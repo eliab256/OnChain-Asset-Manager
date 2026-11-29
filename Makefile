@@ -120,9 +120,10 @@ deploy-fork: fund deploy-periphery deploy-index
 snapshot:
 	STATE_DIR=$(STATE_DIR) bin/snapshot.sh
 
-# Restart from the snapshot, then run make refresh-feeds in another terminal
+# Restart from the snapshot, then run make refresh-feeds in another terminal. --preserve-historical-states on the
+# load too: without it every read at a block of the snapshot fails (the indexer's archive check, its backfill).
 anvil-load:
-	anvil --load-state $(STATE_DIR)/31337.json
+	anvil --load-state $(STATE_DIR)/31337.json --preserve-historical-states
 
 # Postgres + chain + contracts + funded accounts. DEV_PROFILE=fork for the mainnet fork.
 dev:

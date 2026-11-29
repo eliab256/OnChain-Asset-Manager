@@ -8,6 +8,7 @@ import { rollbackIfRewound } from "./reorg.js";
 import { getCheckpoint, type CheckpointPosition } from "./repositories/checkpoint.js";
 import { insertFixedContracts, type FixedContracts } from "./repositories/contracts.js";
 import type { Db } from "./repositories/db.js";
+import type { Metrics } from "./metrics.js";
 
 /** Where the indexer resumes on a chain. */
 export type BootstrapResult = {
@@ -148,6 +149,8 @@ export type CatchUpOptions = {
   retryMaxMs?: number;
   /** Waits `ms` or until `signal` aborts, whichever comes first. Tests replace it to avoid real waits. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Counters of the metrics reporter: a round retried after a transient RPC error is counted. */
+  metrics?: Metrics;
 };
 
 export type CatchUp = {
@@ -215,6 +218,7 @@ export function createCatchUp(round: CatchUpRound, options: CatchUpOptions): Cat
         }
         if (controller.signal.aborted) return;
         failures++;
+        options.metrics?.recordTransientFailure();
         const delay = retryDelay(failures);
         logger.warn("catch-up failed on a transient RPC error, retrying", { failures, retryInMs: delay, ...errorFields(error) });
         await sleep(delay, controller.signal);

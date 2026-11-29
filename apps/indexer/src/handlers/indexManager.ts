@@ -7,7 +7,7 @@ import { erc20Abi, type Address } from "viem";
 import { multicallAt, readContractAt } from "../chain/reads.js";
 import { insertIndexActionLog, insertRebalance } from "../repositories/actions.js";
 import { insertIndexContract } from "../repositories/contracts.js";
-import { recordIndexerError } from "../repositories/errors.js";
+import { logContext, recordIndexerError } from "../repositories/errors.js";
 import { indexExists, insertIndex } from "../repositories/indexes.js";
 import { holdersOf } from "../repositories/notifications.js";
 import { hasToken, insertToken } from "../repositories/tokens.js";
@@ -36,7 +36,8 @@ async function ensureToken(context: HandlerContext<"IndexCreated">, asset: Addre
     await recordIndexerError(db, {
       chainId,
       blockNumber: block.number,
-      context: `tokenMetadata ${asset} for IndexCreated ${log.txHash}:${log.logIndex}`,
+      kind: "tokenMetadata",
+      context: logContext(log, asset),
       message: `name/symbol/decimals of ${asset} did not answer at block ${block.number}: ${failed?.error?.message ?? "unknown error"}`,
     });
     return;
@@ -97,17 +98,17 @@ async function checkAction(
   context: HandlerContext<"IndexActionTriggered"> | HandlerContext<"IndexActionFailed">,
 ): Promise<IndexAction | undefined> {
   const { db, chainId, block, log } = context;
-  const where = `${log.txHash}:${log.logIndex}`;
   const action = actionName(Number(log.args.action));
   if (action === undefined) {
-    await recordIndexerError(db, { chainId, blockNumber: block.number, context: `unknownIndexAction ${where}`, message: `${log.eventName} with action ${log.args.action}, not in IndexAction` });
+    await recordIndexerError(db, { chainId, blockNumber: block.number, kind: "unknownIndexAction", context: logContext(log, log.args.indexAddress), message: `${log.eventName} with action ${log.args.action}, not in IndexAction` });
     return undefined;
   }
   if (!(await indexExists(db, chainId, log.args.indexAddress))) {
     await recordIndexerError(db, {
       chainId,
       blockNumber: block.number,
-      context: `unknownIndex ${where}`,
+      kind: "unknownIndex",
+      context: logContext(log, log.args.indexAddress),
       message: `${log.eventName} for ${log.args.indexAddress}, which is not in Index: no IndexCreated was seen for it`,
     });
     return undefined;

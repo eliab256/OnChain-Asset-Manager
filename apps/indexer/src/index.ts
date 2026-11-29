@@ -1,6 +1,7 @@
 // Entry point of the indexer (indexer.md §4): configuration, checks of every RPC provider, backfill from the
-// checkpoint to the head, then the live loop until SIGINT / SIGTERM or a permanent error. A stop waits for the
-// block in progress, then closes Prisma and the clients: the next start resumes from the checkpoint.
+// checkpoint to the head, then the live loop until SIGINT / SIGTERM or a permanent error, with the metrics reporter
+// running through both (metrics.ts). A stop waits for the block in progress, then closes Prisma and the clients: the
+// next start resumes from the checkpoint.
 import { fileURLToPath } from "node:url";
 import { protocolAddresses } from "@oam/abi";
 import { createPrismaClient } from "@oam/db";
@@ -11,6 +12,7 @@ import { configSecrets, describeConfig, loadConfig } from "./config.js";
 import { handlers } from "./handlers/index.js";
 import { startLive, wsBlockWatch } from "./live.js";
 import { errorFields, logger } from "./logger.js";
+import { Metrics, startMetricsReporter, type MetricsReporter } from "./metrics.js";
 import { backfill, catchUpRound, createCatchUp } from "./runner.js";
 
 /** Exit code of a forced stop (second signal), the shell's convention for SIGINT. */
@@ -45,6 +47,8 @@ async function main(): Promise<void> {
 
   const clients = createChainClients(config);
   const prisma = createPrismaClient(config.databaseUrl);
+  const metrics = new Metrics();
+  let reporter: MetricsReporter | undefined;
   try {
     const deployment = protocolAddresses[config.chainId];
     const statuses = await checkProviders(clients.providers, { chainId: config.chainId, ...deployment });
@@ -60,7 +64,9 @@ async function main(): Promise<void> {
       handlers,
       batchSize: config.batchSize,
       reorgFinalityLimit: config.reorgFinalityLimit,
+      metrics,
     };
+    reporter = startMetricsReporter({ prisma, client: clients.http, chainId: config.chainId, metrics, intervalMs: config.metricsIntervalMs });
     const startedAt = Date.now();
     const result = await backfill({ ...deps, signal: stop.signal }, deployment);
     logger.info(result.range.stopped ? "backfill stopped" : "backfill done", {
@@ -76,6 +82,7 @@ async function main(): Promise<void> {
 
     let fatal: { error: unknown } | undefined;
     const catchUp = createCatchUp(catchUpRound(deps, deployment.startBlock), {
+      metrics,
       onFatal: (error) => {
         fatal = { error };
         stop.abort();
@@ -98,6 +105,7 @@ async function main(): Promise<void> {
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    await reporter?.stop();
     // A failure while closing must not hide the error that stopped the process.
     await prisma.$disconnect().catch((error: unknown) => logger.warn("prisma disconnect failed", errorFields(error)));
     await closeChainClients(clients);

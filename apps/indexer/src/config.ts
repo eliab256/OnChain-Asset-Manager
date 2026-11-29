@@ -23,6 +23,8 @@ export type Config = {
    * round runs via HTTP. Without RPC_WS_URL it fires at every interval, as a plain polling.
    */
   pollIntervalMs: number;
+  /** Interval in milliseconds of the metrics reporter (metrics.ts): one "metrics" log line and IndexerStatus each time. */
+  metricsIntervalMs: number;
   /**
    * Whether a reorg may roll back only down to the chain's finalized block (indexer.md §6, "Limite di finalità"):
    * a common block below it stops the indexer instead. Off by default on the dev chains, where a deep evm_revert is
@@ -33,6 +35,7 @@ export type Config = {
 
 export const DEFAULT_BATCH_SIZE = 2000;
 export const DEFAULT_POLL_INTERVAL_MS = 30_000;
+export const DEFAULT_METRICS_INTERVAL_MS = 60_000;
 /** Chains where a deep rewind is part of development (anvil, the mainnet fork): no finality limit by default. */
 export const DEV_CHAIN_IDS: readonly number[] = [31337, 31338];
 
@@ -67,6 +70,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 
   const batchSize = readPositiveInt(env, "BATCH_SIZE", DEFAULT_BATCH_SIZE, problems);
   const pollIntervalMs = readPositiveInt(env, "POLL_INTERVAL_MS", DEFAULT_POLL_INTERVAL_MS, problems);
+  const metricsIntervalMs = readPositiveInt(env, "METRICS_INTERVAL_MS", DEFAULT_METRICS_INTERVAL_MS, problems);
   const reorgFinalityLimit = readBoolean(env, "REORG_FINALITY_LIMIT", chainId === undefined || !DEV_CHAIN_IDS.includes(chainId), problems);
 
   if (
@@ -76,11 +80,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     chainId === undefined ||
     batchSize === undefined ||
     pollIntervalMs === undefined ||
+    metricsIntervalMs === undefined ||
     reorgFinalityLimit === undefined
   ) {
     throw new ConfigError(problems);
   }
-  return { rpcUrl, rpcFallbackUrls, rpcWsUrl, chainId, databaseUrl, batchSize, pollIntervalMs, reorgFinalityLimit };
+  return { rpcUrl, rpcFallbackUrls, rpcWsUrl, chainId, databaseUrl, batchSize, pollIntervalMs, metricsIntervalMs, reorgFinalityLimit };
 }
 
 /**
@@ -96,6 +101,7 @@ export function describeConfig(config: Config): Record<string, string | number |
     databaseUrl: maskUrl(config.databaseUrl, "database"),
     batchSize: config.batchSize,
     pollIntervalMs: config.pollIntervalMs,
+    metricsIntervalMs: config.metricsIntervalMs,
     reorgFinalityLimit: config.reorgFinalityLimit,
   };
 }

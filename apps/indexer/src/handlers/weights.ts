@@ -7,7 +7,7 @@ import { ContractKind, ProposalStatus, RebalanceOrigin, RebalanceOutcome } from 
 import { decodeProtocolError } from "@oam/sdk";
 import { insertRebalance } from "../repositories/actions.js";
 import type { Db } from "../repositories/db.js";
-import { recordIndexerError } from "../repositories/errors.js";
+import { logContext, recordIndexerError, type IndexerErrorKind } from "../repositories/errors.js";
 import { insertFeeCollection } from "../repositories/fees.js";
 import { resetAccruedFees, setIndexWeights } from "../repositories/indexes.js";
 import { holdersOf } from "../repositories/notifications.js";
@@ -15,10 +15,10 @@ import { closeWeightProposal, insertWeightProposal, openWeightProposals } from "
 import { callerOf, locationOf, notifyFromLog } from "./common.js";
 import type { EventName, Handler, HandlerContext } from "./types.js";
 
-/** An IndexerError of this file: same block, a context made of a tag and the log's position. */
-async function recordProblem<E extends EventName>(context: HandlerContext<E>, tag: string, message: string): Promise<void> {
+/** An IndexerError of this file: same block, the Index and the log's position as context. */
+async function recordProblem<E extends EventName>(context: HandlerContext<E>, kind: IndexerErrorKind, message: string): Promise<void> {
   const { db, chainId, block, log } = context;
-  await recordIndexerError(db, { chainId, blockNumber: block.number, context: `${tag} ${log.address} at ${log.txHash}:${log.logIndex}`, message });
+  await recordIndexerError(db, { chainId, blockNumber: block.number, kind, context: logContext(log, log.address), message });
 }
 
 /**
@@ -83,7 +83,8 @@ async function closeOpenProposal(
     await recordIndexerError(db, {
       chainId,
       blockNumber: block.number,
-      context: `noOpenWeightProposal ${log.address} at ${log.txHash}:${log.logIndex}`,
+      kind: "noOpenWeightProposal",
+      context: logContext(log, log.address),
       message: `${log.eventName} but no open WeightProposal for the Index: its WeightsUpdateProposed is missing`,
     });
     return false;

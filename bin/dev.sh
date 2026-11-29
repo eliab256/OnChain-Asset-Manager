@@ -26,7 +26,8 @@ case "$DEV_PROFILE" in
     CHAIN_ID=31337
     STATE_FILE="$STATE_DIR/31337.json"
     if [ -f "$STATE_FILE" ]; then
-      start_anvil --load-state "$STATE_FILE"
+      # --preserve-historical-states on the load too: without it the reads at the snapshot's blocks fail.
+      start_anvil --load-state "$STATE_FILE" --preserve-historical-states
       wait_rpc
       INDEX_MANAGER=$(jq -r .indexManager deployments/31337.json)
       if [ "$(cast code "$INDEX_MANAGER" --rpc-url "$RPC_URL")" = "0x" ]; then

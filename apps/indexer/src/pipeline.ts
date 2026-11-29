@@ -9,11 +9,12 @@ import type { AddedContract, EventName, Handler, HandlerMap } from "./handlers/t
 import { logger, type LogFields } from "./logger.js";
 import { getStoredBlock, insertBlock } from "./repositories/blocks.js";
 import { setCheckpoint } from "./repositories/checkpoint.js";
-import { recordIndexerError } from "./repositories/errors.js";
+import { logContext, recordIndexerError } from "./repositories/errors.js";
 import { loadContractKinds } from "./repositories/contracts.js";
 import { insertRawEvents } from "./repositories/rawEvents.js";
 import { prepareEndOfBlock, runEndOfBlock } from "./endOfBlock.js";
 import { rollbackReorg, type ReorgResult } from "./reorg.js";
+import type { Metrics } from "./metrics.js";
 
 /**
  * Timeout of the block transaction. Prisma's default (5 s) is meant for database work only; the RPC reads
@@ -105,7 +106,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function where(log: LogLocation): string {
-  return `${log.address} ${log.txHash}:${log.logIndex}`;
+  return logContext(log, log.address);
 }
 
 /**
@@ -198,7 +199,7 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
     blockLogs = [...read.logs].sort((a, b) => a.logIndex - b.logIndex);
   } catch (error) {
     if (error instanceof LogBlockMismatchError) {
-      await recordIndexerError(prisma, { chainId, blockNumber, context: `logBlockMismatch ${where(error.log)}`, message: error.message });
+      await recordIndexerError(prisma, { chainId, blockNumber, kind: "logBlockMismatch", context: where(error.log), message: error.message });
     }
     throw error;
   }
@@ -207,14 +208,14 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
   const parent = await getStoredBlock(prisma, chainId, blockNumber - 1n);
   if (parent !== null && parent.hash !== block.parentHash) {
     const error = new ParentHashMismatchError(blockNumber, parent.hash, block.parentHash);
-    await recordIndexerError(prisma, { chainId, blockNumber, context: "parentHashMismatch", message: error.message });
+    await recordIndexerError(prisma, { chainId, blockNumber, kind: "parentHashMismatch", message: error.message });
     throw error;
   }
   // A block processed again must be the same block: same rule, same place.
   const stored = await getStoredBlock(prisma, chainId, blockNumber);
   if (stored !== null && stored.hash !== block.hash) {
     const error = new StoredBlockMismatchError(blockNumber, stored.hash, block.hash);
-    await recordIndexerError(prisma, { chainId, blockNumber, context: "storedBlockMismatch", message: error.message });
+    await recordIndexerError(prisma, { chainId, blockNumber, kind: "storedBlockMismatch", message: error.message });
     throw error;
   }
 
@@ -235,7 +236,8 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
         await recordIndexerError(tx, {
           chainId,
           blockNumber,
-          context: `unknownLog ${where(log)}`,
+          kind: "unknownLog",
+          context: where(log),
           message: `${log.reason}: ${log.detail}; topics=[${log.topics.join(",")}]; data=${log.data}`,
         });
         afterCommit.push({
@@ -258,7 +260,8 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
           await recordIndexerError(tx, {
             chainId,
             blockNumber,
-            context: `unexpectedEmitter ${where(log)}`,
+            kind: "unexpectedEmitter",
+            context: where(log),
             message: `${log.eventName} from a ${kind ?? "contract not in Contract"}, its handler expects ${expected}: handler not called`,
           });
           afterCommit.push({
@@ -298,6 +301,8 @@ export type RangeDeps = Omit<PipelineDeps, "contractKinds"> & {
    * before the getLogs of a chunk, never inside a block: the block being written always ends, committed or failed.
    */
   signal?: AbortSignal;
+  /** Counters of the metrics reporter (metrics.ts): moved after every committed block. */
+  metrics?: Metrics;
 };
 
 export type ProcessRangeResult = {
@@ -373,6 +378,7 @@ export async function processRange(deps: RangeDeps, from: bigint, to: bigint): P
         result.addedContracts.push(...processed.addedContracts);
         result.lastBlock = blockNumber;
         result.blocksProcessed++;
+        deps.metrics?.recordBlock(byBlock.get(blockNumber)?.length ?? 0);
       }
     }
     if (reorgAt === undefined) return result;

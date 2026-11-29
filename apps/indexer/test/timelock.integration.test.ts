@@ -48,7 +48,7 @@ describe("Timelock with a fake node", () => {
     return fake;
   }
   const deps = (fake: FakeChain): RangeDeps => ({ prisma: db(), client: fake.client(), chainId: CHAIN, handlers, batchSize: 10, mismatchRetryDelayMs: 0 });
-  const tags = async () => (await db().indexerError.findMany({ where: { chainId: CHAIN }, orderBy: { id: "asc" } })).map((e) => e.context?.split(" ")[0]);
+  const tags = async () => (await db().indexerError.findMany({ where: { chainId: CHAIN }, orderBy: { id: "asc" } })).map((e) => e.kind);
 
   it("the first Upgraded of a proxy is its creation; a later one with no CallExecuted writes IndexerError rows", async () => {
     const fake = await setup();

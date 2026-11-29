@@ -179,11 +179,31 @@ model IndexerError {
   id          BigInt   @id @default(autoincrement())
   chainId     Int
   blockNumber BigInt?
+  /// Type of the error, one of INDEXER_ERROR_KINDS in apps/indexer/src/repositories/errors.ts (a string, not an enum,
+  /// so a new kind needs no migration).
+  kind        String   @db.VarChar(64)
+  /// Where it happened, without the kind: e.g. "0x… at 0x…:3".
   context     String?
   message     String
   createdAt   DateTime @default(now())
 
   @@index([chainId, createdAt])
+  @@index([chainId, kind, id])
+}
+
+/// The indexer's view of the chain, one row per chain, written at every metrics interval (apps/indexer/src/metrics.ts).
+/// Not chain state: the head is read against the clock, so it stays out of the replay check and of the rollback.
+model IndexerStatus {
+  chainId         Int      @id
+  /// Head of the chain at headCheckedAt (eth_blockNumber over HTTP).
+  headBlockNumber BigInt
+  headCheckedAt   DateTime
+  /// headBlockNumber − the checkpoint at the same moment; 0 when the indexer is at the head.
+  lagBlocks       BigInt
+  /// Blocks and decoded logs processed per second over the last interval.
+  blocksPerSecond Float
+  eventsPerSecond Float
+  updatedAt       DateTime @updatedAt
 }
 
 // ─── Tokens and indexes ──────────────────────────────────────────────────────

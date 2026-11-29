@@ -148,18 +148,18 @@ describe("IndexManager actions with a fake node", () => {
     await run(2n, (at) => [triggered(at({ block: 2n, tx: "t2", logIndex: 0 }), UNKNOWN, REBALANCE), failed(at({ block: 2n, tx: "t3", logIndex: 1 }), UNKNOWN, REBALANCE, "0x")]);
     expect(await db().indexActionLog.count({ where: { chainId: CHAIN } })).toBe(0);
     expect(await rebalances()).toEqual([]);
-    expect((await errors()).map((e) => e.context?.split(" ")[0])).toEqual(["unknownIndex", "unknownIndex"]);
+    expect((await errors()).map((e) => e.kind)).toEqual(["unknownIndex", "unknownIndex"]);
   });
 
   it("an IndexRebalanced without its IndexActionTriggered keeps the row with a null caller and writes an IndexerError", async () => {
     await run(2n, (at) => [rebalanced(at({ block: 2n, tx: "r2", logIndex: 0 }), INDEX_A, [100n, 200n], [90n, 230n])]);
     expect((await rebalances()).map((r) => ({ outcome: r.outcome, caller: r.caller }))).toEqual([{ outcome: RebalanceOutcome.SUCCESS, caller: null }]);
-    expect((await errors()).map((e) => e.context?.split(" ")[0])).toEqual(["unpairedIndexEvent"]);
+    expect((await errors()).map((e) => e.kind)).toEqual(["unpairedIndexEvent"]);
   });
 
   it("reserves before that differ from the stored ones write an IndexerError, and the increment is applied anyway", async () => {
     await run(2n, (at) => [rebalanced(at({ block: 2n, tx: "r2", logIndex: 0 }), INDEX_A, [110n, 200n], [90n, 230n]), triggered(at({ block: 2n, tx: "r2", logIndex: 1 }), INDEX_A, REBALANCE)]);
-    expect((await errors()).map((e) => e.context?.split(" ")[0])).toEqual(["reserveMismatch"]);
+    expect((await errors()).map((e) => e.kind)).toEqual(["reserveMismatch"]);
     const row = await db().index.findUniqueOrThrow({ where: { chainId_address: { chainId: CHAIN, address: INDEX_A } } });
     // 100 + (90 − 110) and 200 + (230 − 200): the gap stays visible.
     expect({ reserve0: row.reserve0.toFixed(), reserve1: row.reserve1.toFixed() }).toEqual({ reserve0: "80", reserve1: "230" });

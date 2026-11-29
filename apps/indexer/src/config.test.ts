@@ -3,6 +3,7 @@ import {
   ConfigError,
   configSecrets,
   DEFAULT_BATCH_SIZE,
+  DEFAULT_METRICS_INTERVAL_MS,
   DEFAULT_POLL_INTERVAL_MS,
   describeConfig,
   loadConfig,
@@ -15,6 +16,7 @@ const valid = {
   DATABASE_URL: "postgresql://oam:secret@localhost:5434/oam",
   BATCH_SIZE: "500",
   POLL_INTERVAL_MS: "1000",
+  METRICS_INTERVAL_MS: "5000",
 };
 
 function problemsOf(env: NodeJS.ProcessEnv): readonly string[] {
@@ -37,6 +39,7 @@ describe("loadConfig", () => {
       databaseUrl: "postgresql://oam:secret@localhost:5434/oam",
       batchSize: 500,
       pollIntervalMs: 1000,
+      metricsIntervalMs: 5000,
       reorgFinalityLimit: false,
     });
   });
@@ -53,11 +56,12 @@ describe("loadConfig", () => {
   });
 
   it("applies the defaults and treats an empty RPC_WS_URL as absent", () => {
-    const config = loadConfig({ ...valid, RPC_WS_URL: "", BATCH_SIZE: undefined, POLL_INTERVAL_MS: " " });
+    const config = loadConfig({ ...valid, RPC_WS_URL: "", BATCH_SIZE: undefined, POLL_INTERVAL_MS: " ", METRICS_INTERVAL_MS: undefined });
 
     expect(config.rpcWsUrl).toBeUndefined();
     expect(config.batchSize).toBe(DEFAULT_BATCH_SIZE);
     expect(config.pollIntervalMs).toBe(DEFAULT_POLL_INTERVAL_MS);
+    expect(config.metricsIntervalMs).toBe(DEFAULT_METRICS_INTERVAL_MS);
   });
 
   it("accepts the fork chain id", () => {
@@ -73,9 +77,10 @@ describe("loadConfig", () => {
   });
 
   it("rejects malformed numbers", () => {
-    expect(problemsOf({ ...valid, BATCH_SIZE: "0", POLL_INTERVAL_MS: "1.5" })).toEqual([
+    expect(problemsOf({ ...valid, BATCH_SIZE: "0", POLL_INTERVAL_MS: "1.5", METRICS_INTERVAL_MS: "-1" })).toEqual([
       "BATCH_SIZE=0 must be a positive integer",
       "POLL_INTERVAL_MS=1.5 must be a positive integer",
+      "METRICS_INTERVAL_MS=-1 must be a positive integer",
     ]);
   });
 

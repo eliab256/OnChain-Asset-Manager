@@ -4,7 +4,7 @@
 import { multiSigWalletAbi } from "@oam/abi";
 import { ContractKind, SignatureStatus } from "@oam/db";
 import { readContractAt } from "../chain/reads.js";
-import { recordIndexerError } from "../repositories/errors.js";
+import { logContext, recordIndexerError } from "../repositories/errors.js";
 import {
   archiveSignatures,
   confirmMultisigTransaction,
@@ -40,7 +40,8 @@ async function requireRow(context: TxContext, exists: boolean, what: string): Pr
   await recordIndexerError(db, {
     chainId,
     blockNumber: block.number,
-    context: `unknownMultisig${what} ${log.address} txId ${log.args.txId} at ${log.txHash}:${log.logIndex}`,
+    kind: what === "Wallet" ? "unknownMultisigWallet" : "unknownMultisigTransaction",
+    context: logContext(log, log.address, "txId", log.args.txId),
     message: `${log.eventName} but the ${what} is not in the DB: an earlier event is missing`,
   });
   return false;
