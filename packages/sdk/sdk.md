@@ -21,7 +21,7 @@ Chi esegue è il chiamante: il front-end con wagmi, il keeper e gli script con v
 
 | Pacchetto | Ruolo | Dipende da |
 |---|---|---|
-| `@oam/abi` (`packages/abi`) | ABI generate da `wagmi generate` (`generated.ts`, non si modifica a mano) e indirizzi per chain letti da `deployments/<chainId>.json` (`addresses.ts`) | `viem` (peer) |
+| `@oam/abi` (`packages/abi`) | ABI generate da `wagmi generate` (`generated.ts`, non si modifica a mano) e indirizzi per chain letti da `deployments/<chainId>.json` (`addresses.ts`, sull'elenco di `deployments.generated.ts` che `npm run abi` rigenera: una chain è supportata se ha il suo file) | `viem` (peer) |
 | `@oam/sdk` (`packages/sdk`) | costanti, errori, utils, entità, encoder, manager | `@oam/abi`, `viem` (peer) |
 
 `@wagmi/cli` è solo una devDependency di `@oam/abi` e serve solo a generare le ABI.
@@ -32,7 +32,7 @@ Direzione unica, mai al contrario: `constants / errors / abis → utils → enti
 
 | Cartella | Contenuto |
 |---|---|
-| `src/constants/` | `public.ts` (decimali, scala 1e6, `MAX_TOLERANCE`, `REBALANCE_THRESHOLD`, `MIN_WEIGHT`/`MAX_WEIGHT`, `MIN_FEE_PERCENTAGE`/`MAX_FEE_PERCENTAGE`, `MAX_FEED_DELAY`, `INDEX_ACTIONS`), `chains.ts` (anvil 31337, fork 31338), `addresses.ts` (`getProtocolAddresses`), `internal.ts` (non esportato) |
+| `src/constants/` | `public.ts` (decimali, scala 1e6, `MAX_TOLERANCE`, `REBALANCE_THRESHOLD`, `MIN_WEIGHT`/`MAX_WEIGHT`, `MIN_FEE_PERCENTAGE`/`MAX_FEE_PERCENTAGE`, `MAX_FEED_DELAY`, `INDEX_ACTIONS`), `chains.ts` (`knownChains`: mainnet, Sepolia, anvil 31337, fork 31338; `supportedChains` è il sottoinsieme con un file di deploy, oggi anvil e fork), `addresses.ts` (`getProtocolAddresses`), `internal.ts` (non esportato) |
 | `src/errors.ts` | `SdkError` e una classe per ogni caso di errore |
 | `src/abis/` | frammenti che non stanno in `@oam/abi`: `protocolErrorsAbi`, ABI di Router, IndexManager, Index, MultiSig e PriceFeedManager unite a tutti gli errori del protocollo, `latestRoundData` del feed, `nonces` / `version` / `eip712Domain` |
 | `src/utils/` | funzioni pure: decimali, percentuali, età del feed, `ceilDiv`, rotte di swap (`swapRoutes.ts`), porting della matematica dei contratti (`underlyingMath.ts`) |

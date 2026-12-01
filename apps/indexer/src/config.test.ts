@@ -5,6 +5,7 @@ import {
   DEFAULT_BATCH_SIZE,
   DEFAULT_METRICS_INTERVAL_MS,
   DEFAULT_POLL_INTERVAL_MS,
+  DEV_CHAIN_IDS,
   describeConfig,
   loadConfig,
 } from "./config.js";
@@ -51,6 +52,10 @@ describe("loadConfig", () => {
     expect(loadConfig({ ...valid, REORG_FINALITY_LIMIT: "" }).reorgFinalityLimit).toBe(false);
   });
 
+  it("treats only anvil and the mainnet fork as dev chains, so any public chain gets the finality limit", () => {
+    expect(DEV_CHAIN_IDS).toEqual([31337, 31338]);
+  });
+
   it("rejects a REORG_FINALITY_LIMIT that is not true or false", () => {
     expect(problemsOf({ ...valid, REORG_FINALITY_LIMIT: "yes" })).toEqual(["REORG_FINALITY_LIMIT=yes must be true or false"]);
   });
@@ -73,7 +78,7 @@ describe("loadConfig", () => {
   });
 
   it("rejects an unsupported chain id", () => {
-    expect(problemsOf({ ...valid, CHAIN_ID: "1" })).toEqual(["CHAIN_ID=1 is not supported (expected 31337 or 31338)"]);
+    expect(problemsOf({ ...valid, CHAIN_ID: "1" })).toEqual(["CHAIN_ID=1 has no deployments/1.json (supported: 31337, 31338)"]);
   });
 
   it("rejects malformed numbers", () => {

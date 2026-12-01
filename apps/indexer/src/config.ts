@@ -1,5 +1,5 @@
 // Environment of the indexer, read once at startup. Variables are documented in apps/indexer/indexer.md §2.
-import { isSupportedChainId, type SupportedChainId } from "@oam/abi";
+import { ANVIL_CHAIN_ID, isSupportedChainId, MAINNET_FORK_CHAIN_ID, supportedChainIds, type SupportedChainId } from "@oam/abi";
 import { maskUrl, urlSecrets } from "./secrets.js";
 
 export type Config = {
@@ -12,7 +12,7 @@ export type Config = {
   rpcFallbackUrls: readonly string[];
   /** WebSocket RPC of the same chain, used only to be told about new blocks. Undefined = guard timer only. */
   rpcWsUrl: string | undefined;
-  /** 31337 (anvil) or 31338 (mainnet fork). Checked against eth_chainId at startup. */
+  /** A chain with a deployments/<chainId>.json (supportedChainIds of @oam/abi). Checked against eth_chainId at startup. */
   chainId: SupportedChainId;
   /** Postgres connection string, the same database as packages/db/.env. */
   databaseUrl: string;
@@ -37,7 +37,7 @@ export const DEFAULT_BATCH_SIZE = 2000;
 export const DEFAULT_POLL_INTERVAL_MS = 30_000;
 export const DEFAULT_METRICS_INTERVAL_MS = 60_000;
 /** Chains where a deep rewind is part of development (anvil, the mainnet fork): no finality limit by default. */
-export const DEV_CHAIN_IDS: readonly number[] = [31337, 31338];
+export const DEV_CHAIN_IDS: readonly number[] = [ANVIL_CHAIN_ID, MAINNET_FORK_CHAIN_ID];
 
 /** Thrown when the environment is incomplete or malformed; the message lists every problem at once. */
 export class ConfigError extends Error {
@@ -65,7 +65,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const rawChainId = readPositiveInt(env, "CHAIN_ID", undefined, problems);
   if (rawChainId !== undefined) {
     if (isSupportedChainId(rawChainId)) chainId = rawChainId;
-    else problems.push(`CHAIN_ID=${rawChainId} is not supported (expected 31337 or 31338)`);
+    else problems.push(`CHAIN_ID=${rawChainId} has no deployments/${rawChainId}.json (supported: ${supportedChainIds.join(", ")})`);
   }
 
   const batchSize = readPositiveInt(env, "BATCH_SIZE", DEFAULT_BATCH_SIZE, problems);

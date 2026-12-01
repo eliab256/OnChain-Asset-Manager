@@ -41,7 +41,7 @@ Variabili in `apps/indexer/.env` (modello in `.env.example`), validate all'avvio
 | `RPC_FALLBACK_URLS` | RPC HTTP di riserva della stessa chain, separati da virgola, provati in ordine solo quando `RPC_URL` fallisce. Facoltativa. Un URL ripetuto, o uguale a `RPC_URL`, è un errore di configurazione |
 | `RPC_FALLBACK_URLS` | **dal passo 5, non ancora letta.** Uno o più RPC HTTP di riserva della stessa chain, separati da virgola, usati in ordine solo quando quelli prima non rispondono. Facoltativa. Regole sotto, "RPC di riserva" |
 | `RPC_WS_URL` | RPC WebSocket della stessa chain (anvil `ws://127.0.0.1:8545`, stessa porta). Serve solo ad avvisare dei blocchi nuovi. Facoltativa: senza, resta solo il polling |
-| `CHAIN_ID` | 31337 (anvil) o 31338 (fork). All'avvio si confronta con `eth_chainId`: se non coincidono il processo si ferma |
+| `CHAIN_ID` | Una chain con `deployments/<chainId>.json` (`supportedChainIds` di `@oam/abi`): oggi 31337 (anvil) e 31338 (fork). All'avvio si confronta con `eth_chainId`: se non coincidono il processo si ferma |
 | `DATABASE_URL` | Postgres di `docker-compose.yml`, lo stesso di `packages/db/.env` |
 | `BATCH_SIZE` | blocchi per chiamata `getLogs` nel backfill (default 2000) |
 | `TEST_DATABASE_URL` | solo per i test d'integrazione (§3): il database `oam_test` dello stesso Postgres. Il nome deve finire in `_test`. Non la legge il processo dell'indexer |
@@ -405,7 +405,7 @@ Nota del 2026-11-29, scritta in risposta alla domanda "funzionerebbe su Ethereum
 ### Cosa lo blocca oggi
 
 1. **Il protocollo non è deployato.** Esistono solo `deployments/31337.json` e `deployments/31338.json`: su mainnet non c'è niente da indicizzare.
-2. **`CHAIN_ID=1` non è accettato.** `supportedChainIds` di `@oam/abi` (`packages/abi/src/addresses.ts`) contiene solo 31337 e 31338. Da lì dipendono `loadConfig`, gli indirizzi di `protocolAddresses` e l'USDC delle notifiche (`usdcOf` di `src/handlers/common.ts` darebbe null). Servono 1 nell'elenco e un `deployments/1.json` scritto dagli script di deploy.
+2. ~~**`CHAIN_ID=1` non è accettato.**~~ Risolto il 2026-12-01: `supportedChainIds` di `@oam/abi` non è più scritto a mano, lo genera `npm run abi` da `deployments/*.json` (`packages/abi/scripts/deployments.ts` scrive `src/deployments.generated.ts`). Una chain è supportata se e solo se esiste il suo file, e da lì seguono `loadConfig`, `protocolAddresses`, l'USDC delle notifiche e `supportedChains` dell'SDK. Dopo il deploy su una chain nuova basta rigenerare. Resta il punto 1: senza il file, `CHAIN_ID=1` è rifiutato con `CHAIN_ID=1 has no deployments/1.json`. `script/HelperConfig.s.sol` conosce mainnet ma non Sepolia.
 
 ### Cosa non è mai stato provato fuori da anvil
 
@@ -436,7 +436,7 @@ Quindi l'abbonamento risolve il punto 4 e aiuta con il 3. Non risolve l'1 e il 2
 ### Ordine consigliato
 
 1. Passo 19 della roadmap sul fork (31338): contratti e feed veri di mainnet, ma richieste ancora da anvil.
-2. Chain id configurabile oltre 31337 e 31338, in `@oam/abi` e nella configurazione.
+2. Chain id configurabile oltre 31337 e 31338, in `@oam/abi` e nella configurazione. Fatto il 2026-12-01 (punto 2 sopra).
 3. Deploy su una testnet (per esempio Sepolia) e indexer contro un provider vero: controllo archive, una multicall deployless, `BATCH_SIZE` al massimo del piano, velocità del backfill misurata con le metriche.
 4. Solo dopo, e dopo una security review, mainnet.
 

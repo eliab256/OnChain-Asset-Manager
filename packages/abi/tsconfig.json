@@ -3,5 +3,5 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["src", "wagmi.config.ts"]
+  "include": ["src", "scripts", "wagmi.config.ts"]
 }

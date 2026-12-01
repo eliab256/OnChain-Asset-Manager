@@ -1,14 +1,17 @@
 import { getAddress, type Address } from "viem";
-import anvilDeployment from "../../../deployments/31337.json" with { type: "json" };
-import forkDeployment from "../../../deployments/31338.json" with { type: "json" };
+import { deploymentChainIds, deployments } from "./deployments.generated.js";
 
-// Addresses come from deployments/<chainId>.json, written by the Foundry deploy scripts.
-// Redeploy with `make deploy-anvil` / `make deploy-fork` instead of editing them here.
+// Addresses come from deployments/<chainId>.json, written by the Foundry deploy scripts and listed in
+// deployments.generated.ts by `npm run abi`. A chain is supported if and only if its file exists:
+// redeploy and regenerate instead of editing anything here.
 
 export const ANVIL_CHAIN_ID = 31337;
 export const MAINNET_FORK_CHAIN_ID = 31338;
+/** Names only: these chains are supported once deployments/1.json or deployments/11155111.json exists. */
+export const MAINNET_CHAIN_ID = 1;
+export const SEPOLIA_CHAIN_ID = 11155111;
 
-export const supportedChainIds = [ANVIL_CHAIN_ID, MAINNET_FORK_CHAIN_ID] as const;
+export const supportedChainIds = deploymentChainIds;
 export type SupportedChainId = (typeof supportedChainIds)[number];
 
 /** Proxy addresses only: an implementation behind a proxy has no storage and must never be called. */
@@ -52,10 +55,9 @@ function toProtocolAddresses(deployment: DeploymentFile): ProtocolAddresses {
   };
 }
 
-export const protocolAddresses: Readonly<Record<SupportedChainId, ProtocolAddresses>> = {
-  [ANVIL_CHAIN_ID]: toProtocolAddresses(anvilDeployment),
-  [MAINNET_FORK_CHAIN_ID]: toProtocolAddresses(forkDeployment),
-};
+export const protocolAddresses = Object.fromEntries(
+  supportedChainIds.map((chainId) => [chainId, toProtocolAddresses(deployments[chainId])]),
+) as Readonly<Record<SupportedChainId, ProtocolAddresses>>;
 
 export function isSupportedChainId(chainId: number): chainId is SupportedChainId {
   return (supportedChainIds as readonly number[]).includes(chainId);
