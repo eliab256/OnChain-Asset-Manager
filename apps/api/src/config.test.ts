@@ -22,6 +22,12 @@ describe("loadConfig", () => {
     expect(config.port).toBe(DEFAULT_PORT);
     expect(config.frontendOrigin).toBe(DEFAULT_FRONTEND_ORIGIN);
     expect(config.rpcUrls.size).toBe(0);
+    expect(config.trustProxy).toBe(0);
+  });
+
+  it("reads TRUST_PROXY as an integer >= 0", () => {
+    expect(loadConfig({ ...valid, TRUST_PROXY: "1" }).trustProxy).toBe(1);
+    expect(problemsOf({ ...valid, TRUST_PROXY: "-1" })).toEqual(["TRUST_PROXY=-1 must be an integer >= 0"]);
   });
 
   it("reads one RPC per chain from RPC_URL_<chainId>, in chain id order, skipping blank ones", () => {

@@ -322,8 +322,9 @@ model ShareTransfer {
 
   @@unique([chainId, txHash, logIndex])
   @@index([chainId, indexAddress, blockNumber])
-  @@index([chainId, from])
-  @@index([chainId, to])
+  /// Transfers of a user, newest first (API getUserTransfers: cursor on timestamp, blockNumber, logIndex).
+  @@index([chainId, from, timestamp])
+  @@index([chainId, to, timestamp])
 }
 
 /// Position of a user in an index, chain data only: balance comes only from ShareTransfer, USDC totals from Trade.
@@ -349,6 +350,8 @@ model Position {
 
   @@id([chainId, indexAddress, user])
   @@index([chainId, user])
+  /// Holders of an Index by balance (API getIndexHolders).
+  @@index([chainId, indexAddress, balance])
 }
 
 // ─── Personal metrics ────────────────────────────────────────────────────────
@@ -554,7 +557,9 @@ model IndexActionLog {
 
   @@unique([chainId, txHash, logIndex])
   @@index([chainId, indexAddress, action, timestamp])
-  @@index([chainId, caller])
+  /// Actions of a caller, and the whole log of a chain, newest first (API getIndexActionsLog).
+  @@index([chainId, caller, timestamp])
+  @@index([chainId, timestamp])
   @@index([chainId, success, action])
 }
 

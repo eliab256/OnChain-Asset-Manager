@@ -82,7 +82,7 @@ async function main(): Promise<void> {
     const missing = describeMissingRpc(config.rpcUrls);
     if (missing !== undefined) logger.info("chains without RPC: their on-chain endpoints answer 503", { chainIds: missing });
 
-    const server = createServer(createApp({ prisma, chains, shutdown: stop.signal }));
+    const server = createServer(createApp({ prisma, chains, shutdown: stop.signal, trustProxy: config.trustProxy }));
     await listen(server, config.port);
     logger.info("listening", { port: config.port });
 

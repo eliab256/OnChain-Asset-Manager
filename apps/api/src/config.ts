@@ -16,6 +16,11 @@ export type Config = {
    * gets every answer read from the DB; only the endpoints that must check something on chain answer 503 for it.
    */
   rpcUrls: ReadonlyMap<SupportedChainId, string>;
+  /**
+   * Number of reverse proxies in front of the API whose X-Forwarded-For is trusted (Express "trust proxy").
+   * 0 = none: the client IP is the address of the TCP connection, and a forged header changes nothing.
+   */
+  trustProxy: number;
 };
 
 export const DEFAULT_PORT = 3001;
@@ -41,11 +46,23 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const databaseUrl = readUrl(env, "DATABASE_URL", ["postgresql:", "postgres:"], problems);
   const frontendOrigin = readOrigin(env, "FRONTEND_ORIGIN", DEFAULT_FRONTEND_ORIGIN, problems);
   const rpcUrls = readRpcUrls(env, problems);
+  const trustProxy = readNonNegativeInt(env, "TRUST_PROXY", 0, problems);
 
-  if (problems.length > 0 || port === undefined || databaseUrl === undefined || frontendOrigin === undefined) {
+  if (problems.length > 0 || port === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined) {
     throw new ConfigError("API", problems);
   }
-  return { port, databaseUrl, frontendOrigin, rpcUrls };
+  return { port, databaseUrl, frontendOrigin, rpcUrls, trustProxy };
+}
+
+/** Reads an optional integer >= 0; unset or blank gives `fallback`. */
+function readNonNegativeInt(env: NodeJS.ProcessEnv, name: string, fallback: number, problems: string[]): number | undefined {
+  const value = env[name];
+  if (!isSet(value)) return fallback;
+  if (!/^\d+$/.test(value.trim()) || !Number.isSafeInteger(Number(value))) {
+    problems.push(`${name}=${value} must be an integer >= 0`);
+    return undefined;
+  }
+  return Number(value);
 }
 
 /**
@@ -100,6 +117,7 @@ export function describeConfig(config: Config): Record<string, string | number> 
     databaseUrl: maskUrl(config.databaseUrl, "database"),
     frontendOrigin: config.frontendOrigin,
     rpcUrls: rpcUrls.length === 0 ? "none" : rpcUrls.join(", "),
+    trustProxy: config.trustProxy,
   };
 }
 

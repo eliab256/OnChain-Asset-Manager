@@ -40,6 +40,19 @@ describe("/healthz", () => {
   });
 });
 
+describe("every answer", () => {
+  it("is not cacheable, including a 404", async () => {
+    const { request } = await start({ prisma: fakePrisma(() => Promise.resolve([])) });
+
+    expect((await request("/no-such-route")).headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("ignores X-Forwarded-For unless TRUST_PROXY says there is a proxy", () => {
+    expect(createApp({ prisma: fakePrisma(() => Promise.resolve([])), chains: new Map() }).get("trust proxy")).toBe(0);
+    expect(createApp({ prisma: fakePrisma(() => Promise.resolve([])), chains: new Map(), trustProxy: 1 }).get("trust proxy")).toBe(1);
+  });
+});
+
 describe("/readyz", () => {
   it("is ready when the database answers", async () => {
     const { request } = await start({ prisma: fakePrisma(() => Promise.resolve([{ "?column?": 1 }])) });
