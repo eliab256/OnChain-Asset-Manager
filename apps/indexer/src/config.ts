@@ -1,6 +1,8 @@
 // Environment of the indexer, read once at startup. Variables are documented in apps/indexer/indexer.md §2.
 import { ANVIL_CHAIN_ID, isSupportedChainId, MAINNET_FORK_CHAIN_ID, supportedChainIds, type SupportedChainId } from "@oam/abi";
-import { maskUrl, urlSecrets } from "./secrets.js";
+import { ConfigError, isSet, maskUrl, readBoolean, readPositiveInt, readUrl, readUrlList, urlSecrets } from "@oam/node-utils";
+
+export { ConfigError };
 
 export type Config = {
   /** HTTP RPC of the chain: every read (blocks, logs, contract calls) goes through it. */
@@ -39,14 +41,6 @@ export const DEFAULT_METRICS_INTERVAL_MS = 60_000;
 /** Chains where a deep rewind is part of development (anvil, the mainnet fork): no finality limit by default. */
 export const DEV_CHAIN_IDS: readonly number[] = [ANVIL_CHAIN_ID, MAINNET_FORK_CHAIN_ID];
 
-/** Thrown when the environment is incomplete or malformed; the message lists every problem at once. */
-export class ConfigError extends Error {
-  constructor(readonly problems: readonly string[]) {
-    super(`Invalid indexer configuration:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
-    this.name = "ConfigError";
-  }
-}
-
 /**
  * Reads and validates the configuration from an environment object.
  * Collects every problem before throwing, so a fresh setup is fixed in one pass.
@@ -83,7 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     metricsIntervalMs === undefined ||
     reorgFinalityLimit === undefined
   ) {
-    throw new ConfigError(problems);
+    throw new ConfigError("indexer", problems);
   }
   return { rpcUrl, rpcFallbackUrls, rpcWsUrl, chainId, databaseUrl, batchSize, pollIntervalMs, metricsIntervalMs, reorgFinalityLimit };
 }
@@ -104,87 +98,6 @@ export function describeConfig(config: Config): Record<string, string | number |
     metricsIntervalMs: config.metricsIntervalMs,
     reorgFinalityLimit: config.reorgFinalityLimit,
   };
-}
-
-function isSet(value: string | undefined): value is string {
-  return value !== undefined && value.trim() !== "";
-}
-
-function readUrl(
-  env: NodeJS.ProcessEnv,
-  name: string,
-  protocols: readonly string[],
-  problems: string[],
-): string | undefined {
-  const value = env[name];
-  if (!isSet(value)) {
-    problems.push(`${name} is missing`);
-    return undefined;
-  }
-  return checkUrl(value.trim(), name, protocols, problems);
-}
-
-/** Validates one URL; `label` names it in the problem (the variable, or the variable and the position in a list). */
-function checkUrl(value: string, label: string, protocols: readonly string[], problems: string[]): string | undefined {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    problems.push(`${label} is not a valid URL`);
-    return undefined;
-  }
-  if (!protocols.includes(url.protocol)) {
-    problems.push(`${label} must start with ${protocols.map((p) => `${p}//`).join(" or ")}`);
-    return undefined;
-  }
-  return value;
-}
-
-/**
- * Reads an optional comma-separated list of URLs. Empty items (a trailing comma) are skipped; a repeated
- * URL is a problem, because the same provider twice in the fallback list only doubles the wait when it is down.
- */
-function readUrlList(env: NodeJS.ProcessEnv, name: string, protocols: readonly string[], problems: string[]): string[] {
-  const value = env[name];
-  if (!isSet(value)) return [];
-  const items = value.split(",").map((item) => item.trim()).filter((item) => item !== "");
-  const urls: string[] = [];
-  items.forEach((item, position) => {
-    const url = checkUrl(item, `${name}[${position}]`, protocols, problems);
-    if (url === undefined) return;
-    if (urls.includes(url)) problems.push(`${name}[${position}] repeats an earlier URL of the list`);
-    else urls.push(url);
-  });
-  return urls;
-}
-
-function readPositiveInt(
-  env: NodeJS.ProcessEnv,
-  name: string,
-  fallback: number | undefined,
-  problems: string[],
-): number | undefined {
-  const value = env[name];
-  if (!isSet(value)) {
-    if (fallback === undefined) problems.push(`${name} is missing`);
-    return fallback;
-  }
-  if (!/^\d+$/.test(value.trim()) || Number(value) <= 0 || !Number.isSafeInteger(Number(value))) {
-    problems.push(`${name}=${value} must be a positive integer`);
-    return undefined;
-  }
-  return Number(value);
-}
-
-/** Reads an optional "true" / "false" (case and spaces ignored); unset or empty gives `fallback`. */
-function readBoolean(env: NodeJS.ProcessEnv, name: string, fallback: boolean, problems: string[]): boolean | undefined {
-  const value = env[name];
-  if (!isSet(value)) return fallback;
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "true") return true;
-  if (normalized === "false") return false;
-  problems.push(`${name}=${value} must be true or false`);
-  return undefined;
 }
 
 /** Every secret carried by the configured URLs, to register with logger.redact at startup. */

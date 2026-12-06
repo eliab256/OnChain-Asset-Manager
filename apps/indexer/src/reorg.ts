@@ -9,7 +9,7 @@ import { fetchBlockHeader } from "./chain/blocks.js";
 import { readFeedDecimals } from "./chain/feeds.js";
 import { readContractAt } from "./chain/reads.js";
 import { isTransientRpcError } from "./chain/errors.js";
-import { errorFields, logger } from "./logger.js";
+import { errorFields, logger } from "@oam/node-utils";
 import { allowanceId, allowancesUpdatedAfter } from "./repositories/allowances.js";
 import { getLowestStoredBlock, getStoredBlock, type StoredBlock } from "./repositories/blocks.js";
 import { recordIndexerError } from "./repositories/errors.js";

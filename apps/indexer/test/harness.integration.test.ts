@@ -1,36 +1,8 @@
-// Checks the integration harness itself: the test URL guard, the connection to oam_test with the
-// migrated schema, and the reset between tests.
+// Checks the integration harness itself: the connection to oam_test with the migrated schema and the reset
+// between tests. The guard on the test URL is unit-tested in @oam/node-utils (testDatabase.test.ts).
 import type { PrismaClient } from "@oam/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestPrisma, resetDatabase } from "./helpers/db.js";
-import { TestDatabaseUrlError, assertTestDatabaseUrl } from "./helpers/env.js";
-
-describe("assertTestDatabaseUrl", () => {
-  const dev = "postgresql://oam:oam@localhost:5434/oam";
-
-  it("accepts a postgres database whose name ends in _test", () => {
-    const url = "postgresql://oam:oam@localhost:5434/oam_test";
-    expect(assertTestDatabaseUrl(url, dev)).toBe(url);
-    expect(assertTestDatabaseUrl("postgres://u:p@db:5432/x_test?schema=public")).toBe("postgres://u:p@db:5432/x_test?schema=public");
-  });
-
-  it.each([
-    ["missing", undefined],
-    ["empty", "  "],
-    ["not a URL", "oam_test"],
-    ["wrong protocol", "mysql://oam:oam@localhost:5434/oam_test"],
-    ["the development database", dev],
-    ["a name that only contains _test", "postgresql://oam:oam@localhost:5434/oam_test_copy"],
-    ["no database name", "postgresql://oam:oam@localhost:5434"],
-  ])("rejects %s", (_label, url) => {
-    expect(() => assertTestDatabaseUrl(url, dev)).toThrow(TestDatabaseUrlError);
-  });
-
-  it("rejects the same database as DATABASE_URL, even when its name ends in _test", () => {
-    const url = "postgresql://oam:oam@localhost:5434/oam_test";
-    expect(() => assertTestDatabaseUrl(url, "postgresql://other:pw@localhost:5434/oam_test")).toThrow(/same database/);
-  });
-});
 
 describe("test database", () => {
   let prisma: PrismaClient;

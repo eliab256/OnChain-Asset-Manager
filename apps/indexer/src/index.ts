@@ -11,7 +11,7 @@ import { checkProviders } from "./chain/providers.js";
 import { configSecrets, describeConfig, loadConfig } from "./config.js";
 import { handlers } from "./handlers/index.js";
 import { startLive, wsBlockWatch } from "./live.js";
-import { errorFields, logger } from "./logger.js";
+import { errorFields, logger } from "@oam/node-utils";
 import { Metrics, startMetricsReporter, type MetricsReporter } from "./metrics.js";
 import { backfill, catchUpRound, createCatchUp } from "./runner.js";
 

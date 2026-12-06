@@ -2,7 +2,7 @@
 // calling the same trigger(): the WebSocket announcing a new block, and a guard timer that fires only when the
 // WebSocket has been silent for guardMs. The rounds themselves, one at a time, are createCatchUp's (runner.ts).
 import type { Chain, PublicClient, WebSocketTransport } from "viem";
-import { errorFields, logger } from "./logger.js";
+import { errorFields, logger } from "@oam/node-utils";
 
 /** Callbacks of a block subscription. */
 export type BlockWatchCallbacks = {

@@ -2,7 +2,7 @@
 // fake timers for the guard timer, so every rule of indexer.md §4 "Live" is checked on its own.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startLive, type BlockWatch, type BlockWatchCallbacks } from "./live.js";
-import { logger } from "./logger.js";
+import { logger } from "@oam/node-utils";
 
 const GUARD_MS = 30_000;
 

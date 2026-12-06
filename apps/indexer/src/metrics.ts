@@ -11,7 +11,7 @@
 //   stops the indexer.
 import type { PrismaClient } from "@oam/db";
 import type { PublicClient } from "viem";
-import { errorFields, logger } from "./logger.js";
+import { errorFields, logger } from "@oam/node-utils";
 import { getCheckpoint } from "./repositories/checkpoint.js";
 
 /** Counters since the process started. */

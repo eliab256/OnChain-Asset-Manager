@@ -7,7 +7,7 @@ import { ContractKind, TimelockOpStatus } from "@oam/db";
 import { BaseError, decodeFunctionData, parseAbi } from "viem";
 import { readContractAt } from "../chain/reads.js";
 import type { ChainLog, DecodedLog } from "../chain/logs.js";
-import { errorMessage } from "../logger.js";
+import { errorMessage } from "@oam/node-utils";
 import { logContext, recordIndexerError, type IndexerErrorKind } from "../repositories/errors.js";
 import { holdersOf } from "../repositories/notifications.js";
 import { closeOperation, insertProxyUpgrade, isFirstUpgrade, scheduleCall, setMinDelay, setOperationSalt, timelockAddress } from "../repositories/timelock.js";

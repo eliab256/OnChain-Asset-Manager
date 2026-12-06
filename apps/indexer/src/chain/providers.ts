@@ -3,7 +3,7 @@
 // found here, at startup, and not then. Each provider is checked on its own, never through the fallback client.
 import { indexManagerAbi } from "@oam/abi";
 import type { Address } from "viem";
-import { maskUrl } from "../secrets.js";
+import { maskUrl } from "@oam/node-utils";
 import type { ProviderClient } from "./clients.js";
 import { isTransientRpcError } from "./errors.js";
 import { multicallAt } from "./reads.js";

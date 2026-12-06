@@ -6,7 +6,7 @@ import { fetchBlockHeader, type BlockHeader } from "./chain/blocks.js";
 import { LogBlockMismatchError, assertLogsBelongToBlock } from "./chain/consistency.js";
 import { fetchLogs, type ChainLog, type DecodedLog, type LogLocation, type UnknownLog } from "./chain/logs.js";
 import type { AddedContract, EventName, Handler, HandlerMap } from "./handlers/types.js";
-import { logger, type LogFields } from "./logger.js";
+import { logger, type LogFields } from "@oam/node-utils";
 import { getStoredBlock, insertBlock } from "./repositories/blocks.js";
 import { setCheckpoint } from "./repositories/checkpoint.js";
 import { logContext, recordIndexerError } from "./repositories/errors.js";

@@ -4,7 +4,7 @@
 // prices themselves come from the read at every block (endOfBlock.ts), not from these events.
 import { ContractKind, ProposalStatus } from "@oam/db";
 import { BaseError } from "viem";
-import { errorMessage } from "../logger.js";
+import { errorMessage } from "@oam/node-utils";
 import { readFeedDecimals } from "../chain/feeds.js";
 import { logContext, recordIndexerError } from "../repositories/errors.js";
 import { holdersOfAsset } from "../repositories/notifications.js";

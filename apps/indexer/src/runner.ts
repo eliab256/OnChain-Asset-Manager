@@ -2,7 +2,7 @@
 // catch-up rounds run one at a time (createCatchUp). The signals that trigger them (WebSocket, guard timer) are in
 // live.ts, the wiring and SIGINT / SIGTERM in index.ts.
 import { isTransientRpcError } from "./chain/errors.js";
-import { errorFields, logger } from "./logger.js";
+import { errorFields, logger } from "@oam/node-utils";
 import { processRange, type ProcessRangeResult, type RangeDeps } from "./pipeline.js";
 import { rollbackIfRewound } from "./reorg.js";
 import { getCheckpoint, type CheckpointPosition } from "./repositories/checkpoint.js";

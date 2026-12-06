@@ -34,7 +34,7 @@ describe("logger.redact", () => {
     const spy = vi.spyOn(console, "error").mockImplementation((line: string) => lines.push(line));
 
     logger.redact(["/v2/SuperSecretKey123456"]);
-    logger.error("indexer stopped", { error: "URL: https://eth-mainnet.g.alchemy.com/v2/SuperSecretKey123456" });
+    logger.error("service stopped", { error: "URL: https://eth-mainnet.g.alchemy.com/v2/SuperSecretKey123456" });
     spy.mockRestore();
 
     expect(lines).toHaveLength(1);
