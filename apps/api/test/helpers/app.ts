@@ -3,21 +3,30 @@
 import type { PrismaClient } from "@oam/db";
 import { afterAll, beforeAll, expect } from "vitest";
 import type { ChainClients } from "../../src/chain.js";
-import { createApp } from "../../src/app.js";
+import { createApp, type AppDeps } from "../../src/app.js";
 import { serve, type TestServer } from "./http.js";
 
 export type Answer<T = unknown> = { status: number; body: T };
 
+export const FRONTEND = "http://localhost:5173";
+
+/** Options of the app of a test file, besides the database. */
+export type AppOptions = {
+  /** viem clients (default none: the RPC routes answer 503). A function, because they may need the file's anvil. */
+  chains?: () => ChainClients;
+} & Pick<AppDeps, "rateLimits" | "now" | "trustProxy">;
+
 /**
- * Registers an app for the file and returns a GET helper on it.
+ * Registers an app for the file and returns helpers on it: `get` parses JSON and checks the status, `request` is the
+ * raw fetch (headers, cookies, other methods).
  * @param db The getter of useTestDatabase.
- * @param chains viem clients (default none: the RPC routes answer 503).
  */
-export function useApp(db: () => PrismaClient, chains: () => ChainClients = () => new Map()) {
+export function useApp(db: () => PrismaClient, options: AppOptions = {}) {
   let server: TestServer | undefined;
   beforeAll(async () => {
     const prisma = new Proxy({} as PrismaClient, { get: (_target, key) => Reflect.get(db(), key) as unknown });
-    server = await serve(createApp({ prisma, chains: chains(), frontendOrigin: "http://localhost:5173" }));
+    const { chains, ...rest } = options;
+    server = await serve(createApp({ prisma, chains: chains?.() ?? new Map(), frontendOrigin: FRONTEND, ...rest }));
   });
   afterAll(async () => {
     await server?.close();
@@ -31,7 +40,11 @@ export function useApp(db: () => PrismaClient, chains: () => ChainClients = () =
     expect(res.status, `${path}: ${JSON.stringify(body)}`).toBe(expected);
     return body;
   }
-  return { get };
+  function request(path: string, init?: RequestInit): Promise<Response> {
+    if (server === undefined) throw new Error("useApp: the server exists only inside tests");
+    return server.request(path, init);
+  }
+  return { get, request };
 }
 
 /** Every row of a paginated list, following nextCursor; also checks that no row comes twice. */

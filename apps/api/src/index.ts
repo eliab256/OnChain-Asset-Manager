@@ -10,6 +10,7 @@ import { config as loadDotenv } from "dotenv";
 import { createApp } from "./app.js";
 import { checkChainClients, createChainClients } from "./chain.js";
 import { configSecrets, describeConfig, loadConfig } from "./config.js";
+import { cleanupExpired } from "./services/cleanup.js";
 
 /** Longest wait for the requests in progress after a stop; past it the remaining connections are closed. */
 const SHUTDOWN_GRACE_MS = 10_000;
@@ -82,11 +83,30 @@ async function main(): Promise<void> {
     const missing = describeMissingRpc(config.rpcUrls);
     if (missing !== undefined) logger.info("chains without RPC: their on-chain endpoints answer 503", { chainIds: missing });
 
-    const server = createServer(createApp({ prisma, chains, frontendOrigin: config.frontendOrigin, shutdown: stop.signal, trustProxy: config.trustProxy }));
+    const server = createServer(createApp({ prisma, chains, frontendOrigin: config.frontendOrigin, shutdown: stop.signal, trustProxy: config.trustProxy, rateLimits: config.rateLimits }));
     await listen(server, config.port, config.host);
     logger.info("listening", { host: config.host, port: config.port });
 
+    // Cleanup of expired rows, at start and then every cleanupIntervalMs. A failure is logged and retried next time:
+    // the rows only wait a little longer.
+    let cleaning: Promise<void> | undefined;
+    const cleanup = (): void => {
+      if (cleaning !== undefined) return;
+      cleaning = cleanupExpired(prisma, new Date())
+        .then((result) => {
+          if (result.nonces + result.sessions + result.rateLimitWindows > 0) logger.info("cleanup", result);
+        })
+        .catch((error: unknown) => logger.warn("cleanup failed", errorFields(error)))
+        .finally(() => {
+          cleaning = undefined;
+        });
+    };
+    cleanup();
+    const cleanupTimer = setInterval(cleanup, config.cleanupIntervalMs);
+
     await aborted(stop.signal);
+    clearInterval(cleanupTimer);
+    await cleaning;
     await close(server, SHUTDOWN_GRACE_MS);
     logger.info("api stopped cleanly");
   } finally {

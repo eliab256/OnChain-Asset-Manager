@@ -12,6 +12,7 @@ import { getIndexedBlock } from "../services/meta.js";
 import { decodeCursor, encodeCursor, filtersFingerprint, type CursorKey } from "./cursor.js";
 import { ApiError, type FieldError } from "./problem.js";
 import { blockNumberString, paginationQuery } from "./schemas.js";
+import { clearSessionCookie, setSessionCookie, type SessionInfo } from "./session.js";
 
 /** Who may call a route (api.md §7, "Accesso"). `signature` routes check the signature in their handler. */
 export type Access = "public" | "session" | "signature";
@@ -20,9 +21,20 @@ export type Method = "get" | "post" | "delete";
 export type Scope = "chain" | "global";
 
 /** What a handler receives besides its input. Services get only `prisma` (or a client) and plain parameters. */
-export type RouteContext<S extends Scope> = { prisma: PrismaClient; chains: ChainClients } & (S extends "chain"
-  ? { chainId: SupportedChainId }
-  : Record<never, never>);
+export type RouteContext<S extends Scope> = {
+  prisma: PrismaClient;
+  chains: ChainClients;
+  /** The session of the cookie, if valid. Always set on an `access: "session"` route (else 401 before the handler). */
+  session: SessionInfo | undefined;
+  /** User-Agent of the request, stored with a new session. */
+  userAgent: string | undefined;
+  /** FRONTEND_ORIGIN: SIWE checks the message's domain and uri against it. */
+  frontendOrigin: string;
+  /** Server clock of the off-chain rules (sessions, nonces); the chain rules use chainTime.ts. */
+  now: Date;
+  /** The session cookie of the answer: the only part of the HTTP response a handler may touch. */
+  cookies: { setSession: (token: string) => void; clearSession: () => void };
+} & (S extends "chain" ? { chainId: SupportedChainId } : Record<never, never>);
 
 type Shape = z.ZodRawShape;
 type Parsed<T extends Shape> = z.output<z.ZodObject<T>>;
@@ -38,6 +50,12 @@ type BaseSpec<S extends Scope, P extends Shape, Q extends Shape, B extends Shape
   path: string;
   scope: S;
   access: Access;
+  /**
+   * Require Origin = FRONTEND_ORIGIN (403 ORIGIN_FORBIDDEN) even if the route is not a session write. Every write of
+   * an `access: "session"` route has the check anyway (api.md §7, "Input"); verifySiwe sets this, because it opens the
+   * session and a login CSRF would sign the victim into the attacker's account.
+   */
+  checkOrigin?: true;
   /** Fields of the path. Unknown fields cannot arrive: Express gives only the named ones. */
   params?: P;
   /** Fields of the query string. Any other parameter answers 400. */
@@ -97,6 +115,8 @@ export type RouteDefinition = {
   kind: "resource" | "list";
   /** Whether the answer has personal data, gated by the session (ResourceSpec.personal). */
   personal: boolean;
+  /** Whether Origin must be FRONTEND_ORIGIN: every non-GET session route, and the routes with checkOrigin. */
+  checkOrigin: boolean;
   schemas: { params: z.ZodType; query: z.ZodType; body: z.ZodType | undefined; response: z.ZodType };
   handle: (req: Request, ctx: RouteContext<Scope> & { chainId?: SupportedChainId }) => Promise<unknown>;
 };
@@ -245,12 +265,27 @@ export function listRoute<
   };
 }
 
-function describe(spec: BaseSpec<Scope, Shape, Shape, Shape>): Pick<RouteDefinition, "operationId" | "summary" | "method" | "path" | "scope" | "access"> {
-  if (spec.access === "session") {
-    // The session middleware arrives with SIWE (roadmap step 10). Until then a session route would answer as public.
-    throw new Error(`${spec.operationId}: session routes need the session middleware of step 10`);
-  }
-  return { operationId: spec.operationId, summary: spec.summary, method: spec.method, path: spec.path, scope: spec.scope, access: spec.access };
+function describe(spec: BaseSpec<Scope, Shape, Shape, Shape>): Pick<RouteDefinition, "operationId" | "summary" | "method" | "path" | "scope" | "access" | "checkOrigin"> {
+  return {
+    operationId: spec.operationId,
+    summary: spec.summary,
+    method: spec.method,
+    path: spec.path,
+    scope: spec.scope,
+    access: spec.access,
+    // By access level and method, never by the presence of a body (INFORMATIVA-2 of the 2026-12-06 review): a session
+    // write without a body (DELETE /v1/session) is checked too.
+    checkOrigin: spec.checkOrigin === true || (spec.access === "session" && spec.method !== "get"),
+  };
+}
+
+/**
+ * CSRF check (api.md §7, "Input"): the request must come from the front-end. A browser always sends Origin on a
+ * cross-origin request and on a same-origin non-GET one, so a missing Origin is refused as well: a form or a script of
+ * another site cannot leave it out. A client that is not a browser can set any Origin, but it holds no victim's cookie.
+ */
+function checkOriginOf(origin: string | undefined, frontendOrigin: string): void {
+  if (origin !== frontendOrigin) throw new ApiError("ORIGIN_FORBIDDEN", "This write is accepted only from the front-end's origin");
 }
 
 /**
@@ -268,15 +303,31 @@ const checkChainId: RequestHandler = (req, _res, next) => {
  * The /v1 routers. Global routes are matched first, so /v1/session is never read as a chain id.
  * @returns The two routers, to mount on the app under /v1 and /v1/:chainId.
  */
-export function buildRouters(routes: readonly RouteDefinition[], deps: { prisma: PrismaClient; chains: ChainClients }): { global: Router; chain: Router } {
+export function buildRouters(
+  routes: readonly RouteDefinition[],
+  deps: { prisma: PrismaClient; chains: ChainClients; frontendOrigin: string; now: () => Date },
+): { global: Router; chain: Router } {
   const global = Router();
   const chain = Router({ mergeParams: true });
   chain.use(checkChainId);
   for (const route of routes) {
     const router = route.scope === "chain" ? chain : global;
     router[route.method](route.path, async (req, res) => {
+      // Origin first: a forged request is refused before anything else is looked at.
+      if (route.checkOrigin) checkOriginOf(req.headers.origin, deps.frontendOrigin);
+      const session = res.locals["session"] as SessionInfo | undefined;
+      if (route.access === "session" && session === undefined) throw new ApiError("SESSION_REQUIRED", "Sign in with Ethereum first (POST /v1/siwe/verify)");
       const chainId = route.scope === "chain" ? (Number((req.params as { chainId: string }).chainId) as SupportedChainId) : undefined;
-      const body = await route.handle(req, { ...deps, ...(chainId === undefined ? {} : { chainId }) });
+      const body = await route.handle(req, {
+        prisma: deps.prisma,
+        chains: deps.chains,
+        session,
+        userAgent: req.headers["user-agent"],
+        frontendOrigin: deps.frontendOrigin,
+        now: deps.now(),
+        cookies: { setSession: (token) => setSessionCookie(res, token), clearSession: () => clearSessionCookie(res) },
+        ...(chainId === undefined ? {} : { chainId }),
+      });
       res.json(body);
     });
   }

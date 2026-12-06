@@ -1,6 +1,7 @@
 // Environment of the API, read once at startup. Variables are documented in apps/api/api.md §2.
 import { ANVIL_CHAIN_ID, isSupportedChainId, MAINNET_FORK_CHAIN_ID, supportedChainIds, type SupportedChainId } from "@oam/abi";
 import { isIP } from "node:net";
+import { DEFAULT_RATE_LIMITS, type RateLimits } from "./http/rateLimit.js";
 import { ConfigError, checkUrl, isSet, maskUrl, readPositiveInt, readUrl, urlSecrets } from "@oam/node-utils";
 
 export { ConfigError };
@@ -14,6 +15,10 @@ export type Config = {
    * connecting to an instance directly. 0.0.0.0 only when something in front of it (a container network) needs it.
    */
   host: string;
+  /** Interval of the cleanup of expired nonces, sessions and rate-limit windows, in milliseconds (default 5 minutes). */
+  cleanupIntervalMs: number;
+  /** Requests per minute of the rate limit (api.md §8): RATE_LIMIT_GLOBAL, _CLIENT, _NETWORK, _NONCE and _VERIFY. */
+  rateLimits: RateLimits;
   /** Postgres connection string: the database the indexer writes. */
   databaseUrl: string;
   /** The only browser origin allowed to call the API (CORS from step 2 of the roadmap, Origin check of the writes). */
@@ -32,6 +37,7 @@ export type Config = {
 
 export const DEFAULT_PORT = 3001;
 export const DEFAULT_HOST = "127.0.0.1";
+export const DEFAULT_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 /** Default of FRONTEND_ORIGIN, only while every supported chain is a dev chain (see loadConfig). */
 export const DEFAULT_FRONTEND_ORIGIN = "http://localhost:5173";
 /** Chains of local development: anvil and the mainnet fork. */
@@ -62,11 +68,17 @@ export function loadConfig(env: NodeJS.ProcessEnv, chainIds: readonly number[] =
   const frontendOrigin = readOrigin(env, "FRONTEND_ORIGIN", devOnly ? DEFAULT_FRONTEND_ORIGIN : undefined, problems);
   const rpcUrls = readRpcUrls(env, problems);
   const trustProxy = readNonNegativeInt(env, "TRUST_PROXY", 0, problems);
+  const rateGlobal = readPositiveInt(env, "RATE_LIMIT_GLOBAL", DEFAULT_RATE_LIMITS.global, problems);
+  const rateClient = readPositiveInt(env, "RATE_LIMIT_CLIENT", DEFAULT_RATE_LIMITS.client, problems);
+  const rateNonce = readPositiveInt(env, "RATE_LIMIT_NONCE", DEFAULT_RATE_LIMITS.nonce, problems);
+  const cleanupIntervalMs = readPositiveInt(env, "CLEANUP_INTERVAL_MS", DEFAULT_CLEANUP_INTERVAL_MS, problems);
+  const rateNetwork = readPositiveInt(env, "RATE_LIMIT_NETWORK", DEFAULT_RATE_LIMITS.network, problems);
+  const rateVerify = readPositiveInt(env, "RATE_LIMIT_VERIFY", DEFAULT_RATE_LIMITS.verify, problems);
 
-  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined) {
+  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined || rateGlobal === undefined || rateClient === undefined || rateNonce === undefined || rateNetwork === undefined || rateVerify === undefined || cleanupIntervalMs === undefined) {
     throw new ConfigError("API", problems);
   }
-  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy };
+  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy, cleanupIntervalMs, rateLimits: { global: rateGlobal, client: rateClient, network: rateNetwork, nonce: rateNonce, verify: rateVerify } };
 }
 
 /** Reads the listening interface: an IPv4 or IPv6 address, or localhost. Unset or blank gives DEFAULT_HOST. */
@@ -149,6 +161,7 @@ export function describeConfig(config: Config): Record<string, string | number> 
     frontendOrigin: config.frontendOrigin,
     rpcUrls: rpcUrls.length === 0 ? "none" : rpcUrls.join(", "),
     trustProxy: config.trustProxy,
+    rateLimits: Object.entries(config.rateLimits).map(([name, limit]) => `${name} ${limit}`).join(", ") + " per minute",
   };
 }
 

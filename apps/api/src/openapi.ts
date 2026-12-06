@@ -41,6 +41,7 @@ function operation(route: RouteDefinition): ZodOpenApiOperationObject {
     description,
     tags: [route.path.split("/")[1] ?? "root"],
     "x-access": route.access,
+    ...(route.access === "session" ? { security: [{ session: [] }] } : {}),
     requestParams: { path, query: route.schemas.query as z.ZodObject },
     ...(route.schemas.body === undefined
       ? {}
@@ -69,6 +70,16 @@ export function buildOpenApiDocument(routes: readonly RouteDefinition[]): Return
         "REST API of the protocol for the front-end, read from the database written by the indexer. Amounts are decimal strings in base units, block numbers are strings, addresses lowercase. Contract and rules: apps/api/api.md §7.",
     },
     paths,
+    components: {
+      securitySchemes: {
+        session: {
+          type: "apiKey",
+          in: "cookie",
+          name: "__Host-oam_session",
+          description: "Session cookie set by POST /v1/siwe/verify (HttpOnly, Secure, SameSite=Lax, 7 days). Writes need Origin = the front-end's origin.",
+        },
+      },
+    },
   };
   // Reused schemas inline: only the ones with an explicit meta id become components, so the names in the committed file
   // are stable and a new route does not renumber "__schemaN" components.

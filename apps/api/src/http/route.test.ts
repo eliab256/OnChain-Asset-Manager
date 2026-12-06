@@ -15,7 +15,10 @@ const ADDRESS = "0x5fbdb2315678afecb367f032d93f642f64180aa3";
 
 function fakePrisma(lastBlockNumber: bigint | null = 42n): PrismaClient {
   return {
+    // The rate limiter's counters: no row means under every limit.
     $queryRaw: () => Promise.resolve([]),
+    // No session row: every cookie is unknown.
+    session: { findFirst: () => Promise.resolve(null) },
     checkpoint: { findUnique: () => Promise.resolve(lastBlockNumber === null ? null : { lastBlockNumber }) },
   } as unknown as PrismaClient;
 }
@@ -333,19 +336,76 @@ describe("list route", () => {
   });
 });
 
-describe("route definitions", () => {
-  it("refuse a session route until the session middleware exists", () => {
-    expect(() =>
-      resourceRoute({
-        operationId: "getSecret",
-        summary: "Personal",
-        method: "get",
-        path: "/me/secret",
-        scope: "chain",
-        access: "session",
-        response: z.object({}),
-        handler: () => Promise.resolve({}),
-      }),
-    ).toThrow("session middleware");
+describe("session and Origin", () => {
+  const sessionRoutes: RouteDefinition[] = [
+    resourceRoute({
+      operationId: "getSecret",
+      summary: "Personal",
+      method: "get",
+      path: "/me/secret",
+      scope: "chain",
+      access: "session",
+      response: z.object({ address: z.string() }),
+      handler: (_input, ctx) => Promise.resolve({ address: ctx.session?.address ?? "" }),
+    }),
+    resourceRoute({
+      operationId: "deleteSecret",
+      summary: "A session write without a body",
+      method: "delete",
+      path: "/me/secret",
+      scope: "chain",
+      access: "session",
+      response: z.null(),
+      handler: () => Promise.resolve(null),
+    }),
+    resourceRoute({
+      operationId: "postLogin",
+      summary: "A public write that checks the Origin",
+      method: "post",
+      path: "/login",
+      scope: "global",
+      access: "public",
+      checkOrigin: true,
+      body: { note: z.string() },
+      response: z.object({ ok: z.literal(true) }),
+      handler: () => Promise.resolve({ ok: true as const }),
+    }),
+  ];
+
+  async function startWith(routes: RouteDefinition[]): Promise<TestServer> {
+    server = await serve(createApp({ prisma: fakePrisma(), chains: new Map(), frontendOrigin: FRONTEND, routes }));
+    return server;
+  }
+
+  it("answers 401 SESSION_REQUIRED on a session route without a valid cookie", async () => {
+    const { request } = await startWith(sessionRoutes);
+
+    for (const cookie of [undefined, "__Host-oam_session=short", `__Host-oam_session=${"a".repeat(43)}`]) {
+      const res = await request("/v1/31337/me/secret", cookie === undefined ? {} : { headers: { cookie } });
+      expect(res.status).toBe(401);
+      expect((await problem(res)).code).toBe("SESSION_REQUIRED");
+    }
+  });
+
+  it("checks the Origin on a session write even without a body, before the session", async () => {
+    const { request } = await startWith(sessionRoutes);
+
+    for (const headers of [{}, { origin: "https://evil.example" }]) {
+      const res = await request("/v1/31337/me/secret", { method: "DELETE", headers });
+      expect(res.status).toBe(403);
+      expect((await problem(res)).code).toBe("ORIGIN_FORBIDDEN");
+    }
+    // From the front-end the Origin passes, and the missing session is what stops it.
+    expect((await problem(await request("/v1/31337/me/secret", { method: "DELETE", headers: { origin: FRONTEND } }))).code).toBe("SESSION_REQUIRED");
+  });
+
+  it("checks the Origin of a public route that asks for it", async () => {
+    const { request } = await startWith(sessionRoutes);
+    const post = (origin?: string) =>
+      request("/v1/login", { method: "POST", headers: { "content-type": "application/json", ...(origin === undefined ? {} : { origin }) }, body: JSON.stringify({ note: "x" }) });
+
+    expect((await post()).status).toBe(403);
+    expect((await post("http://localhost:5174")).status).toBe(403);
+    expect((await post(FRONTEND)).status).toBe(200);
   });
 });

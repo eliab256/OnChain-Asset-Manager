@@ -5,7 +5,9 @@ import express, { type Express } from "express";
 import type { ChainClients } from "./chain.js";
 import { cors } from "./http/cors.js";
 import { errorHandler, notFound } from "./http/errorHandler.js";
+import { DEFAULT_RATE_LIMITS, rateLimiter, type RateLimits } from "./http/rateLimit.js";
 import { buildRouters, type RouteDefinition } from "./http/route.js";
+import { sessionLoader } from "./http/session.js";
 import { buildOpenApiDocument } from "./openapi.js";
 import { healthRouter } from "./routes/health.js";
 import { apiRoutes } from "./routes/index.js";
@@ -28,6 +30,10 @@ export type AppDeps = {
   trustProxy?: number;
   /** The /v1 routes (default apiRoutes). Tests pass their own to exercise the route builder. */
   routes?: readonly RouteDefinition[];
+  /** Requests per minute (RATE_LIMIT_*; default DEFAULT_RATE_LIMITS). */
+  rateLimits?: RateLimits;
+  /** Clock of the rate-limit windows and of the sessions (tests pass their own). */
+  now?: () => Date;
 };
 
 /** Builds the application without listening: src/index.ts starts it, the tests call it on an ephemeral port. */
@@ -57,10 +63,14 @@ export function createApp(deps: AppDeps): Express {
   // The OpenAPI document of these very routes, built once (it does not change while the process runs). Before the
   // routers: under /v1/:chainId "openapi.json" would be read as a chain id.
   const openApi = buildOpenApiDocument(routes);
+  const now = deps.now ?? (() => new Date());
+  // Every /v1 request: counted by the rate limit first (a request over the limit costs one SQL statement and nothing
+  // else), then its session cookie, if any, is looked up.
+  app.use("/v1", rateLimiter(deps.prisma, deps.rateLimits ?? DEFAULT_RATE_LIMITS, () => now().getTime()), sessionLoader(deps.prisma, now));
   app.get("/v1/openapi.json", (_req, res) => {
     res.json(openApi);
   });
-  const routers = buildRouters(routes, { prisma: deps.prisma, chains: deps.chains });
+  const routers = buildRouters(routes, { prisma: deps.prisma, chains: deps.chains, frontendOrigin: deps.frontendOrigin, now });
   app.use("/v1", routers.global);
   app.use("/v1/:chainId", routers.chain);
 

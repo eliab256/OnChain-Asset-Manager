@@ -1,4 +1,4 @@
-// Every /v1 route on data written by the real indexer from a scenario on anvil (roadmap Part B): two buys, a transfer, an
+// Every /v1 read route on data written by the real indexer from a scenario on anvil (roadmap Part B): two buys, a transfer, an
 // approve, a sale and a price move, then the indexer as a child process up to the last block. Every route must answer,
 // with no amount as a JSON number, and the figures that the chain also has must match it.
 import { fileURLToPath } from "node:url";
@@ -43,7 +43,7 @@ describe.skipIf(probe.client === undefined)(`every route on the indexer's data f
   // One scenario for the whole file: the database is reset before each test by the harness, so everything runs in one
   // test after a beforeAll that would be emptied; the checks are grouped in that single test.
   const db = useTestDatabase();
-  const { get } = useApp(db, () => createChainClients(new Map([[ANVIL_CHAIN_ID, rpcUrl]])));
+  const { get } = useApp(db, { chains: () => createChainClients(new Map([[ANVIL_CHAIN_ID, rpcUrl]])) });
   const testClient = createTestClient({ mode: "anvil", transport: http(rpcUrl, { retryCount: 0 }) });
   let snapshot: Hex;
   beforeAll(async () => {
@@ -100,7 +100,8 @@ describe.skipIf(probe.client === undefined)(`every route on the indexer's data f
     };
     const extraQuery: Record<string, string> = { getIndexNavHistory: range, getAssetPriceHistory: range };
     const answers = new Map<string, Record<string, unknown>>();
-    for (const route of apiRoutes) {
+    // Every read route; the writes (SIWE and sessions) have their own file, session.anvil.integration.test.ts.
+    for (const route of apiRoutes.filter((r) => r.method === "get")) {
       const path = openApiPath(route)
         .replace("{chainId}", String(ANVIL_CHAIN_ID))
         .replace(/\{(\w+)\}/g, (_m, name: string) => sample[name] ?? "");

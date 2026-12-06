@@ -6,6 +6,213 @@
     "description": "REST API of the protocol for the front-end, read from the database written by the indexer. Amounts are decimal strings in base units, block numbers are strings, addresses lowercase. Contract and rules: apps/api/api.md §7."
   },
   "paths": {
+    "/v1/session": {
+      "delete": {
+        "operationId": "logout",
+        "summary": "Revokes the current session and deletes its cookie",
+        "description": "Needs the session cookie (__Host-oam_session) of the address or of its wallet group.",
+        "tags": [
+          "session"
+        ],
+        "x-access": "session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/logoutResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getSession",
+        "summary": "The wallet of the current session and its expiry, or null without a valid session",
+        "description": "Public: no session.",
+        "tags": [
+          "session"
+        ],
+        "x-access": "public",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getSessionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sessions": {
+      "delete": {
+        "operationId": "logoutAll",
+        "summary": "Revokes every valid session of the current wallet, this one included",
+        "description": "Needs the session cookie (__Host-oam_session) of the address or of its wallet group.",
+        "tags": [
+          "sessions"
+        ],
+        "x-access": "session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/logoutAllResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/siwe/nonce": {
+      "get": {
+        "operationId": "getSiweNonce",
+        "summary": "A single-use nonce for the SIWE message, valid 10 minutes (10 per minute per client)",
+        "description": "Public: no session.",
+        "tags": [
+          "siwe"
+        ],
+        "x-access": "public",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getSiweNonceResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/siwe/verify": {
+      "post": {
+        "operationId": "verifySiwe",
+        "summary": "Checks a signed SIWE message, consumes its nonce and opens a session (cookie __Host-oam_session, 7 days)",
+        "description": "Public: no session.",
+        "tags": [
+          "siwe"
+        ],
+        "x-access": "public",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "description": "The EIP-4361 message, exactly as signed"
+                  },
+                  "signature": {
+                    "type": "string",
+                    "maxLength": 20000,
+                    "pattern": "^0x[0-9a-fA-F]+$",
+                    "description": "Signature of the message (65 bytes for an EOA; longer for ERC-1271 and ERC-6492 smart wallets)"
+                  }
+                },
+                "required": [
+                  "message",
+                  "signature"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/verifySiweResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/{chainId}/assets/{asset}/prices": {
       "get": {
         "operationId": "getAssetPriceHistory",
@@ -2761,6 +2968,258 @@
   },
   "components": {
     "schemas": {
+      "logoutResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "null"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "about:blank"
+          },
+          "title": {
+            "type": "string",
+            "description": "Short description of the code, the same for every occurrence"
+          },
+          "status": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "BAD_REQUEST",
+              "VALIDATION_FAILED",
+              "INVALID_CURSOR",
+              "RANGE_TOO_LARGE",
+              "TOO_MANY_POINTS",
+              "INVALID_SIGNATURE",
+              "SIWE_INVALID",
+              "SESSION_REQUIRED",
+              "ORIGIN_FORBIDDEN",
+              "NOT_IN_GROUP",
+              "CHAIN_NOT_SUPPORTED",
+              "ROUTE_NOT_FOUND",
+              "INDEX_NOT_FOUND",
+              "ASSET_NOT_FOUND",
+              "MULTISIG_TX_NOT_FOUND",
+              "TRANSFER_NOT_FOUND",
+              "NONCE_USED",
+              "MULTISIG_TX_EXECUTED",
+              "ALREADY_CONFIRMED",
+              "PAYLOAD_TOO_LARGE",
+              "UNSUPPORTED_MEDIA_TYPE",
+              "RATE_LIMITED",
+              "INTERNAL_ERROR",
+              "RPC_UNAVAILABLE"
+            ]
+          },
+          "detail": {
+            "description": "What went wrong in this request. May quote the client's input (a path, a parameter name): render it as text, never as HTML",
+            "type": "string"
+          },
+          "errors": {
+            "description": "Only for VALIDATION_FAILED: one entry per wrong field",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "location": {
+                  "type": "string",
+                  "enum": [
+                    "params",
+                    "query",
+                    "body"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "location",
+                "path",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "code"
+        ],
+        "additionalProperties": false,
+        "description": "RFC 9457 problem details with a stable code"
+      },
+      "getSessionResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Session"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "The wallet signed in",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "issuedAt": {
+            "description": "ISO 8601, UTC",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "expiresAt": {
+            "description": "Fixed: 7 days after sign-in, no renewal",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "address",
+          "issuedAt",
+          "expiresAt"
+        ],
+        "additionalProperties": false
+      },
+      "logoutAllResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LogoutAllResult"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "LogoutAllResult": {
+        "type": "object",
+        "properties": {
+          "revoked": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Sessions revoked, this one included"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "additionalProperties": false
+      },
+      "getSiweNonceResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SiweNonce"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "SiweNonce": {
+        "type": "object",
+        "properties": {
+          "nonce": {
+            "type": "string",
+            "description": "Single-use nonce to put in the SIWE message"
+          },
+          "expiresAt": {
+            "description": "After this the nonce is refused (10 minutes)",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "nonce",
+          "expiresAt"
+        ],
+        "additionalProperties": false
+      },
+      "verifySiweResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Session"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
       "getAssetPriceHistoryResponse": {
         "type": "object",
         "properties": {
@@ -2886,94 +3345,6 @@
           "timestamp"
         ],
         "additionalProperties": false
-      },
-      "Problem": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "about:blank"
-          },
-          "title": {
-            "type": "string",
-            "description": "Short description of the code, the same for every occurrence"
-          },
-          "status": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "code": {
-            "type": "string",
-            "enum": [
-              "BAD_REQUEST",
-              "VALIDATION_FAILED",
-              "INVALID_CURSOR",
-              "RANGE_TOO_LARGE",
-              "TOO_MANY_POINTS",
-              "INVALID_SIGNATURE",
-              "SIWE_INVALID",
-              "SESSION_REQUIRED",
-              "ORIGIN_FORBIDDEN",
-              "NOT_IN_GROUP",
-              "CHAIN_NOT_SUPPORTED",
-              "ROUTE_NOT_FOUND",
-              "INDEX_NOT_FOUND",
-              "ASSET_NOT_FOUND",
-              "MULTISIG_TX_NOT_FOUND",
-              "TRANSFER_NOT_FOUND",
-              "NONCE_USED",
-              "MULTISIG_TX_EXECUTED",
-              "ALREADY_CONFIRMED",
-              "PAYLOAD_TOO_LARGE",
-              "UNSUPPORTED_MEDIA_TYPE",
-              "RATE_LIMITED",
-              "INTERNAL_ERROR",
-              "RPC_UNAVAILABLE"
-            ]
-          },
-          "detail": {
-            "description": "What went wrong in this request. May quote the client's input (a path, a parameter name): render it as text, never as HTML",
-            "type": "string"
-          },
-          "errors": {
-            "description": "Only for VALIDATION_FAILED: one entry per wrong field",
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "location": {
-                  "type": "string",
-                  "enum": [
-                    "params",
-                    "query",
-                    "body"
-                  ]
-                },
-                "path": {
-                  "type": "string"
-                },
-                "message": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "location",
-                "path",
-                "message"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "type",
-          "title",
-          "status",
-          "code"
-        ],
-        "additionalProperties": false,
-        "description": "RFC 9457 problem details with a stable code"
       },
       "getProtocolContractsResponse": {
         "type": "object",
@@ -8422,6 +8793,14 @@
           "timestamp"
         ],
         "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-oam_session",
+        "description": "Session cookie set by POST /v1/siwe/verify (HttpOnly, Secure, SameSite=Lax, 7 days). Writes need Origin = the front-end's origin."
       }
     }
   }

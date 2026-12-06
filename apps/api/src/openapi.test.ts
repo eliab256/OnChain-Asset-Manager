@@ -33,7 +33,9 @@ describe("OpenAPI document", () => {
   });
 
   it("is served at /v1/openapi.json", async () => {
-    const server = await serve(createApp({ prisma: {} as PrismaClient, chains: new Map(), frontendOrigin: "http://localhost:5173" }));
+    // The rate limiter counts /v1 requests: a stub that answers no counter lets the request through.
+    const prisma = { $queryRaw: () => Promise.resolve([]) } as unknown as PrismaClient;
+    const server = await serve(createApp({ prisma, chains: new Map(), frontendOrigin: "http://localhost:5173" }));
     try {
       const res = await server.request("/v1/openapi.json");
       expect(res.status).toBe(200);

@@ -2,7 +2,7 @@
 
 Come è fatto il processo dell'API: layer, configurazione, avvio e chiusura, test, come si scrive un endpoint. Se cambi una convenzione descritta qui, aggiorna questo file nello stesso commit.
 
-**Stato (2026-12-06): Parti A e B di `localHelpers/api-roadmap.md` fatte (passi 1-9).** C'è il pacchetto con configurazione, client RPC per chain, `createApp(deps)`, le due probe `/healthz` e `/readyz`, la chiusura pulita su SIGTERM e l'ossatura HTTP (§6): costruttore delle rotte con validazione, busta, serializzazione e cursore, errori in problem+json, prefisso `/v1/{chainId}` e CORS. Ci sono le 36 rotte pubbliche di §7 (Index, storici, utente senza sessione, admin, governance, keeper), provate su righe scritte via Prisma e tutte insieme end-to-end su dati scritti dall'indexer vero da uno scenario su anvil. Mancano sessione, scritture e SSE (Parti C e D). Il contratto di tutte le rotte (forma delle risposte, filtri, ordinamento, paginazione, accesso) è congelato in §7 dal 2026-12-06: un endpoint nuovo si scrive come dice lì, e una modifica a §7 va decisa con l'utente prima del codice.
+**Stato (2026-12-06): Parti A e B e passo 10 di `localHelpers/api-roadmap.md` fatti.** C'è il pacchetto con configurazione, client RPC per chain, `createApp(deps)`, le due probe `/healthz` e `/readyz`, la chiusura pulita su SIGTERM e l'ossatura HTTP (§6): costruttore delle rotte con validazione, busta, serializzazione e cursore, errori in problem+json, prefisso `/v1/{chainId}` e CORS. Ci sono le 36 rotte pubbliche di §7 (Index, storici, utente senza sessione, admin, governance, keeper), provate su righe scritte via Prisma e tutte insieme end-to-end su dati scritti dall'indexer vero da uno scenario su anvil. Dal passo 10 ci sono anche SIWE, sessioni, controllo di `Origin` e rate limit (§8). Mancano i dati personali, le altre scritture e l'SSE (passi 11-15). Il contratto di tutte le rotte (forma delle risposte, filtri, ordinamento, paginazione, accesso) è congelato in §7 dal 2026-12-06: un endpoint nuovo si scrive come dice lì, e una modifica a §7 va decisa con l'utente prima del codice.
 
 Cosa sta dove:
 
@@ -40,6 +40,8 @@ Variabili in `apps/api/.env` (modello in `.env.example`), validate all'avvio da 
 | `FRONTEND_ORIGIN` | l'unica origine del browser accettata. Default `http://localhost:5173` (Vite) **solo finché tutte le chain supportate sono di sviluppo** (31337, 31338); con un deploy su un'altra chain la variabile è obbligatoria, così un deploy che la dimentica non dà il CORS di un'API pubblica a una pagina su localhost (revisione del 2026-12-06). Solo schema, host e porta: un percorso, una query o delle credenziali sono un errore. Una `/` finale si toglie, perché l'header `Origin` non ce l'ha mai e il confronto è esatto. La usano CORS (passo 2) e il controllo CSRF delle scritture (passo 10) |
 | `RPC_URL_<chainId>` | RPC HTTP di una chain, una variabile per chain (`RPC_URL_31337`, `RPC_URL_31338`). Il chain id deve avere `deployments/<chainId>.json`. Facoltative. Una variabile vuota conta come assente |
 | `TRUST_PROXY` | numero di proxy davanti all'API di cui fidarsi per `X-Forwarded-For` (`trust proxy` di Express), default 0. Con 0 l'IP del client è quello della connessione TCP e un header falsificato non cambia niente; dietro il load balancer della Fase 10 vale 1. Il rate limit conta per `req.ip`, quindi questa variabile decide se si può aggirare. **Con 1 l'API deve essere raggiungibile solo dal load balancer** (rete privata o `127.0.0.1`): con un hop fidato `req.ip` è l'ultimo indirizzo di `X-Forwarded-For`, e un client che si connette direttamente all'istanza lo sceglie lui |
+| `RATE_LIMIT_GLOBAL`, `_CLIENT`, `_NETWORK`, `_NONCE`, `_VERIFY` | richieste al minuto del rate limit (§8): tutti insieme (default 30000), un client (300), un /48 IPv6 (1500), `GET /v1/siwe/nonce` di un client (10), `POST /v1/siwe/verify` di un client (10) |
+| `CLEANUP_INTERVAL_MS` | intervallo della pulizia di nonce scaduti, sessioni scadute e finestre del rate limit più vecchie di un'ora (default 300000) |
 | `TEST_DATABASE_URL` | solo per i test d'integrazione (§5), mai letta dal processo |
 
 **RPC.** `createChainClients` (`src/chain.ts`) crea un client per ogni `RPC_URL_<chainId>`, con la definizione della chain presa da `supportedChains` dell'SDK. Timeout di 5 s e un solo retry: c'è un utente che aspetta, e un RPC lento si segnala meglio con un 503. All'avvio `checkChainClients` chiede `eth_chainId` a ognuno:
@@ -65,6 +67,10 @@ src/
     problem.ts         ApiError, codici e status di §7, schema Problem
     errorHandler.ts    404 delle rotte sconosciute e conversione di ogni errore in problem+json
     cors.ts            CORS solo per FRONTEND_ORIGIN
+    session.ts         cookie __Host-oam_session, token e hash, sessionLoader (§8)
+    rateLimit.ts       rateLimiter: tre finestre in RateLimitCounter (§8)
+    clientKey.ts       chiave del client: IPv4, o prefisso IPv6 /64
+    events.ts          cursore, ordine e intervalli delle liste di eventi
   routes/            definizioni delle rotte: schemi, accesso, handler che chiama un servizio
     index.ts           apiRoutes: l'elenco delle rotte /v1, nell'ordine della tabella di §7
     health.ts          /healthz, /readyz (fuori dal costruttore: niente busta)
@@ -73,6 +79,7 @@ src/
     users.ts           posizioni, saldi, trade, trasferimenti, allowance di un indirizzo
     governance.ts      ruoli, MultiSig, Timelock, upgrade, feed, azioni dell'IndexManager, contratti
     keeper.ts          candidati al rebalance, pesi eseguibili, fee, azioni fallite, feed vecchi, tentativi, stato dell'indexer
+    session.ts         nonce SIWE, verifySiwe, sessione, logout, logoutAll
   services/          query e logica, senza tipi di Express (stessi nomi delle rotte)
     health.ts          checkDatabase: SELECT 1 con un limite di tempo
     meta.ts            getIndexedBlock: il blocco di Checkpoint per meta.indexedBlock
@@ -83,6 +90,8 @@ src/
     users.ts           saldi, trade, trasferimenti, allowance
     governance.ts      contractNames, roleNameOf, decodeCall e i servizi di governance
     keeper.ts          servizi del keeper e dello stato dell'indexer
+    sessions.ts        nonce e sessioni: creazione, apertura in una transazione, revoca
+    siwe.ts            controlli del messaggio EIP-4361 e della firma
   schemas/           schemi zod di dominio, uno per area come le rotte
   openapi.ts         buildOpenApiDocument, openApiPath
 ```
@@ -91,7 +100,7 @@ Regole:
 
 - `routes/` usa `http/`, `services/` e `schemas/`; `services/` non importa niente da `routes/`, da `http/` né da Express, salvo `ApiError` per un 404 di dominio (`INDEX_NOT_FOUND`). `config.ts` e `chain.ts` stanno sotto tutti.
 - **`createApp(deps)`** riceve tutto quello che fa I/O: `prisma`, `chains` (la mappa dei client viem), `frontendOrigin`, `shutdown` (un `AbortSignal`), `dbCheckTimeoutMs`, `trustProxy` e `routes` (default `apiRoutes`). Solo `index.ts` apre connessioni. I test passano un Prisma finto, un client sul DB dei test, una mappa vuota di chain o rotte di prova.
-- Ordine dei middleware: intestazioni comuni, CORS, `express.json` (al massimo 16 KB, `MAX_BODY_BYTES`), probe, rotte globali su `/v1`, rotte di chain su `/v1/:chainId`, 404, gestore degli errori. Le rotte globali vengono prima, così `/v1/session` non si legge come un chain id.
+- Ordine dei middleware: intestazioni comuni, CORS, `express.json` (al massimo 16 KB, `MAX_BODY_BYTES`), probe, `/v1/openapi.json`, poi su `/v1` il rate limit e il caricamento della sessione, rotte globali su `/v1`, rotte di chain su `/v1/:chainId`, 404, gestore degli errori. Le rotte globali vengono prima, così `/v1/session` non si legge come un chain id.
 - Express non annuncia se stesso (`x-powered-by` spento).
 - Ogni risposta, comprese le probe e i 404, ha `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` (§7, "Cache" e "Intestazioni"): un middleware in `createApp`, prima delle rotte.
 
@@ -106,7 +115,7 @@ Su SIGINT o SIGTERM:
 3. le richieste in corso hanno 10 s per finire (`SHUTDOWN_GRACE_MS`), poi le connessioni rimaste si tagliano. Servirà con l'SSE del passo 15, le cui connessioni non finiscono mai da sole;
 4. `prisma.$disconnect()`, poi `api stopped cleanly` ed exit code 0.
 
-Un secondo segnale durante l'attesa esce subito con 130. Un errore all'avvio scrive `api stopped` con il messaggio e lo stack ed esce con 1.
+Dopo l'ascolto parte la pulizia periodica (`src/services/cleanup.ts`, §8), subito e poi ogni `CLEANUP_INTERVAL_MS`; allo stop si ferma il timer e si aspetta il giro in corso prima di chiudere il server. Un secondo segnale durante l'attesa esce subito con 130. Un errore all'avvio scrive `api stopped` con il messaggio e lo stack ed esce con 1.
 
 **Probe.** Pubbliche, fuori da `/v1/{chainId}` perché descrivono l'istanza e non una chain, e fuori dallo schema OpenAPI del front-end. Niente busta `{ data, meta }` di §7: le leggono il load balancer e gli operatori.
 
@@ -369,3 +378,17 @@ Prefisso `/v1/{chainId}` salvo dove indicato. Nomi al plurale e in kebab-case. `
 | `GET /indexer/status` | `getIndexerStatus` | P | | |
 
 Indici del DB per questi ordinamenti: quelli dell'init più `20261206172105_api_list_indexes` (holder per saldo, trasferimenti di un utente per tempo, registro delle azioni per caller e per chain). Le liste per Index senza un indice sul tempo (`WeightProposal`, `TimelockOperation`) hanno poche righe per chiave: si ordinano in memoria dopo il filtro sull'indice.
+
+## 8. Sessioni, Origin e rate limit (passo 10)
+
+**SIWE.** `GET /v1/siwe/nonce` crea un nonce di 10 minuti (`SiweNonce`). Il front-end scrive il messaggio EIP-4361 con quel nonce, `domain` uguale all'host di `FRONTEND_ORIGIN` e `uri` sulla stessa origine, e il wallet lo firma. `POST /v1/siwe/verify` (`src/services/siwe.ts`) controlla prima tutto quello che non scrive: parsing, dominio, `uri`, versione 1, chain in `supportedChainIds`, `expirationTime` e `notBefore`. Poi legge il nonce, che deve esistere e non essere scaduto: altrimenti 409 senza toccare l'RPC. Poi controlla la firma con `verifySiweMessage` di viem, che passa dall'RPC della chain e copre EOA, ERC-1271 ed ERC-6492. La lettura del nonce prima della firma viene dal riesame del 2026-12-06 (MEDIA-1): prima un messaggio con un nonce inventato costava una `eth_call`. Infine, in una transazione, cancella il nonce (`DELETE … WHERE expiresAt > now`), revoca la sessione già sul cookie e crea la nuova. Un nonce già usato o scaduto risponde 409 `NONCE_USED`: due verifiche in parallelo dello stesso messaggio aprono una sola sessione. Senza RPC per la chain risponde 503.
+
+**Sessione.** Il cookie `__Host-oam_session` contiene 32 byte casuali in base64url (`HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`); il DB tiene solo lo SHA-256 (`Session.tokenHash`). `sessionLoader` (`src/http/session.ts`) cerca a ogni richiesta `/v1` la sessione non revocata e non scaduta del cookie e la mette in `res.locals.session`; un cookie mancante, malformato o sconosciuto vuol dire nessuna sessione. `lastSeenAt` si scrive solo se ha più di 5 minuti. `DELETE /v1/session` revoca la sessione e cancella il cookie (`Max-Age=0`); `DELETE /v1/sessions` revoca tutte quelle valide dello stesso indirizzo.
+
+**Nel costruttore.** Una rotta `access: "session"` senza sessione risponde 401 `SESSION_REQUIRED` prima dell'handler. Il controllo di `Origin` (403 `ORIGIN_FORBIDDEN`) scatta su ogni metodo diverso da `GET` di una rotta con sessione e sulle rotte con `checkOrigin: true` (`verifySiwe`, contro il login CSRF), anche senza body; un `Origin` mancante è rifiutato. L'`Origin` si controlla per primo, poi la sessione, poi l'input. L'handler legge `ctx.session` e imposta il cookie con `ctx.cookies`, senza tipi di Express.
+
+**Rate limit** (`src/http/rateLimit.ts`, tabella `RateLimitCounter`). Prima di ogni rotta `/v1` un solo statement SQL incrementa il contatore `global`, quello del client (`client:<IPv4>` o `client:<prefisso IPv6 /64>`, `src/http/clientKey.ts`) e, per IPv6, quello della rete (`net48:<prefisso /48>`); `GET /v1/siwe/nonce` anche `nonce:<client>`, `POST /v1/siwe/verify` anche `verify:<client>`. Il globale sta vicino alla capacità misurata, non al traffico atteso: si ferma tutto solo quando il DB è davvero sotto pressione, e pochi client non possono bloccare gli altri. Il contatore per /48 tiene uno solo il cliente che ha un /48 intero, cioè 65.536 /64 (riesame del 2026-12-06, MEDIA-2). Finestre fisse di un minuto, condivise da tutte le istanze. Oltre un limite: 429 `RATE_LIMITED` con `Retry-After` (secondi alla fine della finestra). Una richiesta rifiutata conta lo stesso. L'IP viene da `req.ip`, quindi da `X-Forwarded-For` solo con `TRUST_PROXY`. Le probe non sono sotto `/v1` e non contano. Costo misurato: una richiesta che fa solo il limitatore sta intorno ai 26 ms di mediana con 20 richieste concorrenti, e il contatore globale, una riga aggiornata da tutti, limita un'istanza a circa 620 richieste al secondo (roadmap, passo 10).
+
+**Pulizia** (`src/services/cleanup.ts`, passo 14 anticipato dal riesame del 2026-12-06, BASSA-2). Ogni `CLEANUP_INTERVAL_MS` (5 minuti) cancella i nonce scaduti, le sessioni scadute e le finestre del rate limit finite da più di un'ora. Una sessione revocata ma non scaduta resta, come storico degli accessi. Con più istanze gira su ognuna: un `DELETE … WHERE … < now()` ripetuto non trova niente da cancellare.
+
+**Cookie e host** (riesame del 2026-12-06, BASSA-1). I browser non separano i cookie per porta: con front-end e API sullo stesso host, ogni altro servizio web di quell'host riceve `__Host-oam_session` e può impostarne uno con lo stesso nome. In sviluppo (`localhost:5173` e `localhost:3001`) è accettato. In produzione l'API va su un host suo, per esempio `api.example.com`: un cookie `__Host-` è legato all'host esatto, e così resta isolato.

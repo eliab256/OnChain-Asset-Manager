@@ -1,0 +1,120 @@
+// The rate limit on Postgres (api.md §7, "Accesso"; roadmap step 10): the three windows, the client key behind a proxy
+// and for IPv6, the reset after a minute, and counters shared by two API instances on the same database.
+import type { PrismaClient } from "@oam/db";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
+import { FRONTEND, useApp } from "./helpers/app.js";
+import { useTestDatabase } from "./helpers/db.js";
+import { serve, type TestServer } from "./helpers/http.js";
+
+const MINUTE = 60_000;
+/** A fixed clock inside one window: the tests move it by hand. */
+let clock = Date.UTC(2026, 11, 6, 12, 0, 10);
+const now = () => new Date(clock);
+const limits = { global: 8, client: 3, network: 5, nonce: 2, verify: 2 };
+const ip = (address: string) => ({ headers: { "x-forwarded-for": address } });
+
+describe("rate limit", () => {
+  const db = useTestDatabase();
+  const { request } = useApp(db, { rateLimits: limits, now, trustProxy: 1 });
+
+  async function statuses(path: string, from: string, times: number): Promise<number[]> {
+    const result: number[] = [];
+    for (let i = 0; i < times; i += 1) result.push((await request(path, ip(from))).status);
+    return result;
+  }
+
+  it("refuses a client past its limit with 429 and Retry-After until the end of the window, then lets it in again", async () => {
+    clock = Date.UTC(2026, 11, 6, 12, 0, 10);
+
+    expect(await statuses("/v1/session", "203.0.113.1", 4)).toEqual([200, 200, 200, 429]);
+    const refused = await request("/v1/session", ip("203.0.113.1"));
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("50");
+    expect(((await refused.json()) as { code: string }).code).toBe("RATE_LIMITED");
+    // Another client is not affected.
+    expect((await request("/v1/session", ip("203.0.113.2"))).status).toBe(200);
+
+    clock += MINUTE;
+    expect((await request("/v1/session", ip("203.0.113.1"))).status).toBe(200);
+  });
+
+  it("counts every address of an IPv6 /64 as one client", async () => {
+    clock = Date.UTC(2026, 11, 6, 13, 0, 0);
+
+    const seen = [];
+    for (const suffix of ["1", "2", "abcd", "ffff:ffff:ffff:ffff"]) seen.push((await request("/v1/session", ip(`2001:db8:1:2:${suffix.includes(":") ? suffix : `0:0:0:${suffix}`}`))).status);
+
+    expect(seen).toEqual([200, 200, 200, 429]);
+    expect((await request("/v1/session", ip("2001:db8:1:3::1"))).status).toBe(200);
+  });
+
+  it("counts the /64s of one IPv6 /48 together: a customer with many /64s is still one customer", async () => {
+    clock = Date.UTC(2026, 11, 6, 13, 30, 0);
+
+    // Five different /64 of 2001:db8:7::/48, one request each: under the client limit, at the network limit.
+    const seen = [];
+    for (let i = 0; i < 6; i += 1) seen.push((await request("/v1/session", ip(`2001:db8:7:${i}::1`))).status);
+
+    expect(seen).toEqual([200, 200, 200, 200, 200, 429]);
+    expect((await request("/v1/session", ip("2001:db8:8::1"))).status).toBe(200);
+  });
+
+  it("limits the SIWE verifications of a client on their own", async () => {
+    clock = Date.UTC(2026, 11, 6, 13, 45, 0);
+    const verify = () =>
+      request("/v1/siwe/verify", { method: "POST", headers: { "content-type": "application/json", origin: FRONTEND, "x-forwarded-for": "192.0.2.77" }, body: JSON.stringify({ message: "x", signature: "0x00" }) });
+
+    // The first two reach the route (and are refused there: not an EIP-4361 message); the third stops at the limit.
+    const statuses = [(await verify()).status, (await verify()).status, (await verify()).status];
+
+    expect(statuses).toEqual([400, 400, 429]);
+  });
+
+  it("stops everyone together past the global limit", async () => {
+    clock = Date.UTC(2026, 11, 6, 14, 0, 0);
+    const seen = [];
+    for (let i = 0; i < 9; i += 1) seen.push((await request("/v1/session", ip(`198.51.100.${i}`))).status);
+
+    expect(seen).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 429]);
+  });
+
+  it("allows fewer nonces than requests, and the nonce limit does not block the other routes", async () => {
+    clock = Date.UTC(2026, 11, 6, 15, 0, 0);
+
+    expect(await statuses("/v1/siwe/nonce", "192.0.2.9", 3)).toEqual([200, 200, 429]);
+    // The third nonce request counted for the client too (3 of 3): one more request is over the client limit.
+    expect((await request("/v1/session", ip("192.0.2.9"))).status).toBe(429);
+    expect(await db().siweNonce.count()).toBe(2);
+  });
+
+  it("does not limit the probes, which are outside /v1", async () => {
+    clock = Date.UTC(2026, 11, 6, 16, 0, 0);
+
+    expect(await statuses("/healthz", "192.0.2.10", 6)).toEqual([200, 200, 200, 200, 200, 200]);
+  });
+});
+
+describe("rate limit across two instances", () => {
+  const db = useTestDatabase();
+  const servers: TestServer[] = [];
+  beforeAll(async () => {
+    for (let i = 0; i < 2; i += 1) {
+      const prisma = new Proxy({} as PrismaClient, { get: (_target, key) => Reflect.get(db(), key) as unknown });
+      servers.push(await serve(createApp({ prisma, chains: new Map(), frontendOrigin: FRONTEND, rateLimits: limits, now, trustProxy: 1 })));
+    }
+  });
+  afterAll(async () => {
+    for (const server of servers) await server.close();
+  });
+
+  it("counts on both: the instance that did not see the first requests refuses the fourth", async () => {
+    clock = Date.UTC(2026, 11, 6, 17, 0, 0);
+    const [a, b] = servers as [TestServer, TestServer];
+
+    expect((await a.request("/v1/session", ip("203.0.113.50"))).status).toBe(200);
+    expect((await b.request("/v1/session", ip("203.0.113.50"))).status).toBe(200);
+    expect((await a.request("/v1/session", ip("203.0.113.50"))).status).toBe(200);
+    expect((await b.request("/v1/session", ip("203.0.113.50"))).status).toBe(429);
+  });
+});

@@ -17,6 +17,7 @@ export const NOT_CHAIN_STATE = {
   MultisigSignature: "off-chain signatures sent to the API",
   SiweNonce: "API sessions",
   Session: "API sessions",
+  RateLimitCounter: "request counters of the API rate limit",
   KeeperAttempt: "written by the keeper",
 } as const satisfies Partial<Record<Prisma.ModelName, string>>;
 
