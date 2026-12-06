@@ -15,9 +15,10 @@ export default defineConfig({
         test: {
           name: "integration",
           include: ["test/**/*.integration.test.ts"],
+          globalSetup: ["./test/setup/globalSetup.ts"],
           testTimeout: 30_000,
           hookTimeout: 60_000,
-          // One process, one file at a time: the files will share the same database and anvil (step 3 on).
+          // One process, one file at a time: the files share the same database (oam_test, also the indexer's) and anvil.
           pool: "forks",
           poolOptions: { forks: { singleFork: true } },
         },

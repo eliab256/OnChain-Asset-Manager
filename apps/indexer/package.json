@@ -20,6 +20,7 @@
     "viem": "^2.52.2"
   },
   "devDependencies": {
+    "@oam/test-utils": "*",
     "@types/node": "^25.9.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

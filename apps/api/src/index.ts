@@ -16,11 +16,11 @@ const SHUTDOWN_GRACE_MS = 10_000;
 /** Exit code of a forced stop (second signal), the shell's convention for SIGINT. */
 const FORCED_EXIT_CODE = 130;
 
-/** Starts listening on `port`; rejects on EADDRINUSE and the like instead of crashing the process later. */
-function listen(server: Server, port: number): Promise<void> {
+/** Starts listening on `host`:`port`; rejects on EADDRINUSE and the like instead of crashing the process later. */
+function listen(server: Server, port: number, host: string): Promise<void> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, () => {
+    server.listen(port, host, () => {
       server.off("error", reject);
       resolve();
     });
@@ -82,9 +82,9 @@ async function main(): Promise<void> {
     const missing = describeMissingRpc(config.rpcUrls);
     if (missing !== undefined) logger.info("chains without RPC: their on-chain endpoints answer 503", { chainIds: missing });
 
-    const server = createServer(createApp({ prisma, chains, shutdown: stop.signal, trustProxy: config.trustProxy }));
-    await listen(server, config.port);
-    logger.info("listening", { port: config.port });
+    const server = createServer(createApp({ prisma, chains, frontendOrigin: config.frontendOrigin, shutdown: stop.signal, trustProxy: config.trustProxy }));
+    await listen(server, config.port, config.host);
+    logger.info("listening", { host: config.host, port: config.port });
 
     await aborted(stop.signal);
     await close(server, SHUTDOWN_GRACE_MS);

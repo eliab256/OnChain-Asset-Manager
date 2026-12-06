@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 async function start(deps: Partial<AppDeps> & Pick<AppDeps, "prisma">): Promise<TestServer> {
-  server = await serve(createApp({ chains: new Map(), ...deps }));
+  server = await serve(createApp({ chains: new Map(), frontendOrigin: "http://localhost:5173", ...deps }));
   return server;
 }
 
@@ -41,15 +41,19 @@ describe("/healthz", () => {
 });
 
 describe("every answer", () => {
-  it("is not cacheable, including a 404", async () => {
+  it("is not cacheable, not sniffable and not renderable as a page, including a 404", async () => {
     const { request } = await start({ prisma: fakePrisma(() => Promise.resolve([])) });
 
-    expect((await request("/no-such-route")).headers.get("cache-control")).toBe("no-store");
+    const res = await request("/no-such-route");
+
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; frame-ancestors 'none'");
   });
 
   it("ignores X-Forwarded-For unless TRUST_PROXY says there is a proxy", () => {
-    expect(createApp({ prisma: fakePrisma(() => Promise.resolve([])), chains: new Map() }).get("trust proxy")).toBe(0);
-    expect(createApp({ prisma: fakePrisma(() => Promise.resolve([])), chains: new Map(), trustProxy: 1 }).get("trust proxy")).toBe(1);
+    expect(createApp({ prisma: fakePrisma(() => Promise.resolve([])), chains: new Map(), frontendOrigin: "http://localhost:5173" }).get("trust proxy")).toBe(0);
+    expect(createApp({ prisma: fakePrisma(() => Promise.resolve([])), chains: new Map(), frontendOrigin: "http://localhost:5173", trustProxy: 1 }).get("trust proxy")).toBe(1);
   });
 });
 

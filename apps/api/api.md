@@ -2,7 +2,7 @@
 
 Come è fatto il processo dell'API: layer, configurazione, avvio e chiusura, test, come si scrive un endpoint. Se cambi una convenzione descritta qui, aggiorna questo file nello stesso commit.
 
-**Stato (2026-12-06): passo 1 di `localHelpers/api-roadmap.md` fatto.** C'è il pacchetto con configurazione, client RPC per chain, `createApp(deps)`, le due probe `/healthz` e `/readyz` e la chiusura pulita su SIGTERM. Nessun endpoint `/v1` ancora. Il contratto di tutte le rotte (forma delle risposte, filtri, ordinamento, paginazione, accesso) è congelato in §7 dal 2026-12-06: un endpoint nuovo si scrive come dice lì, e una modifica a §7 va decisa con l'utente prima del codice.
+**Stato (2026-12-06): Parti A e B di `localHelpers/api-roadmap.md` fatte (passi 1-9).** C'è il pacchetto con configurazione, client RPC per chain, `createApp(deps)`, le due probe `/healthz` e `/readyz`, la chiusura pulita su SIGTERM e l'ossatura HTTP (§6): costruttore delle rotte con validazione, busta, serializzazione e cursore, errori in problem+json, prefisso `/v1/{chainId}` e CORS. Ci sono le 36 rotte pubbliche di §7 (Index, storici, utente senza sessione, admin, governance, keeper), provate su righe scritte via Prisma e tutte insieme end-to-end su dati scritti dall'indexer vero da uno scenario su anvil. Mancano sessione, scritture e SSE (Parti C e D). Il contratto di tutte le rotte (forma delle risposte, filtri, ordinamento, paginazione, accesso) è congelato in §7 dal 2026-12-06: un endpoint nuovo si scrive come dice lì, e una modifica a §7 va decisa con l'utente prima del codice.
 
 Cosa sta dove:
 
@@ -35,10 +35,11 @@ Variabili in `apps/api/.env` (modello in `.env.example`), validate all'avvio da 
 | Variabile | Significato |
 |---|---|
 | `PORT` | porta del server, default 3001 |
+| `HOST` | interfaccia su cui ascolta, default `127.0.0.1` (dal 2026-12-06, revisione di sicurezza): l'API si raggiunge solo da questa macchina (proxy di Vite, load balancer della Fase 10 con `network_mode: host`), così le probe restano interne e `TRUST_PROXY` non si aggira connettendosi direttamente a un'istanza. Indirizzo IP o `localhost`; `0.0.0.0` solo dentro un container |
 | `DATABASE_URL` | il DB scritto dall'indexer (Postgres di `docker-compose.yml`). Obbligatoria |
-| `FRONTEND_ORIGIN` | l'unica origine del browser accettata, default `http://localhost:5173` (Vite). Solo schema, host e porta: un percorso, una query o delle credenziali sono un errore. Una `/` finale si toglie, perché l'header `Origin` non ce l'ha mai e il confronto è esatto. La usano CORS (passo 2) e il controllo CSRF delle scritture (passo 10) |
+| `FRONTEND_ORIGIN` | l'unica origine del browser accettata. Default `http://localhost:5173` (Vite) **solo finché tutte le chain supportate sono di sviluppo** (31337, 31338); con un deploy su un'altra chain la variabile è obbligatoria, così un deploy che la dimentica non dà il CORS di un'API pubblica a una pagina su localhost (revisione del 2026-12-06). Solo schema, host e porta: un percorso, una query o delle credenziali sono un errore. Una `/` finale si toglie, perché l'header `Origin` non ce l'ha mai e il confronto è esatto. La usano CORS (passo 2) e il controllo CSRF delle scritture (passo 10) |
 | `RPC_URL_<chainId>` | RPC HTTP di una chain, una variabile per chain (`RPC_URL_31337`, `RPC_URL_31338`). Il chain id deve avere `deployments/<chainId>.json`. Facoltative. Una variabile vuota conta come assente |
-| `TRUST_PROXY` | numero di proxy davanti all'API di cui fidarsi per `X-Forwarded-For` (`trust proxy` di Express), default 0. Con 0 l'IP del client è quello della connessione TCP e un header falsificato non cambia niente; dietro il load balancer della Fase 10 vale 1. Il rate limit conta per `req.ip`, quindi questa variabile decide se si può aggirare |
+| `TRUST_PROXY` | numero di proxy davanti all'API di cui fidarsi per `X-Forwarded-For` (`trust proxy` di Express), default 0. Con 0 l'IP del client è quello della connessione TCP e un header falsificato non cambia niente; dietro il load balancer della Fase 10 vale 1. Il rate limit conta per `req.ip`, quindi questa variabile decide se si può aggirare. **Con 1 l'API deve essere raggiungibile solo dal load balancer** (rete privata o `127.0.0.1`): con un hop fidato `req.ip` è l'ultimo indirizzo di `X-Forwarded-For`, e un client che si connette direttamente all'istanza lo sceglie lui |
 | `TEST_DATABASE_URL` | solo per i test d'integrazione (§5), mai letta dal processo |
 
 **RPC.** `createChainClients` (`src/chain.ts`) crea un client per ogni `RPC_URL_<chainId>`, con la definizione della chain presa da `supportedChains` dell'SDK. Timeout di 5 s e un solo retry: c'è un utente che aspetta, e un RPC lento si segnala meglio con un 503. All'avvio `checkChainClients` chiede `eth_chainId` a ognuno:
@@ -57,20 +58,42 @@ src/
   chain.ts           client viem per chain e controllo del chain id all'avvio
   app.ts             createApp(deps): l'app Express, senza aprire porte
   index.ts           avvio, ascolto, chiusura pulita su SIGINT / SIGTERM
-  routes/            handler HTTP: leggono la richiesta, chiamano un servizio, serializzano con lo schema
-    health.ts          /healthz, /readyz
-  services/          query e logica, senza tipi di Express
+  http/              ossatura uguale per ogni rotta (§6)
+    route.ts           resourceRoute, listRoute, buildRouters: validazione, busta, cursore, prefisso della chain
+    schemas.ts         scalari di output (uintString, blockNumberString, isoDate…), addressIn, queryList, paginationQuery
+    cursor.ts          cursore base64url con chiave d'ordine e impronta dei filtri
+    problem.ts         ApiError, codici e status di §7, schema Problem
+    errorHandler.ts    404 delle rotte sconosciute e conversione di ogni errore in problem+json
+    cors.ts            CORS solo per FRONTEND_ORIGIN
+  routes/            definizioni delle rotte: schemi, accesso, handler che chiama un servizio
+    index.ts           apiRoutes: l'elenco delle rotte /v1, nell'ordine della tabella di §7
+    health.ts          /healthz, /readyz (fuori dal costruttore: niente busta)
+    indexes.ts         Index: lista, dettaglio, composizione, statistiche, holder, proposte di pesi
+    history.ts         serie di NAV e prezzi, trade, rebalance, fee di un Index
+    users.ts           posizioni, saldi, trade, trasferimenti, allowance di un indirizzo
+    governance.ts      ruoli, MultiSig, Timelock, upgrade, feed, azioni dell'IndexManager, contratti
+    keeper.ts          candidati al rebalance, pesi eseguibili, fee, azioni fallite, feed vecchi, tentativi, stato dell'indexer
+  services/          query e logica, senza tipi di Express (stessi nomi delle rotte)
     health.ts          checkDatabase: SELECT 1 con un limite di tempo
-  schemas/           schemi zod di input e output
-    health.ts          HealthResponse, ReadyResponse
+    meta.ts            getIndexedBlock: il blocco di Checkpoint per meta.indexedBlock
+    chainTime.ts       getChainNow: l'ora dell'ultimo blocco indicizzato, l'"adesso" delle regole a tempo
+    indexes.ts         requireIndex (404), valuationOf (valutazione con l'SDK) e i servizi degli Index
+    history.ts         serie in SQL, decodeReason, storici
+    positions.ts       getPublicPositions
+    users.ts           saldi, trade, trasferimenti, allowance
+    governance.ts      contractNames, roleNameOf, decodeCall e i servizi di governance
+    keeper.ts          servizi del keeper e dello stato dell'indexer
+  schemas/           schemi zod di dominio, uno per area come le rotte
+  openapi.ts         buildOpenApiDocument, openApiPath
 ```
 
 Regole:
 
-- `routes/` usa `services/` e `schemas/`; `services/` non importa niente da `routes/` né da Express. `config.ts` e `chain.ts` stanno sotto tutti e due.
-- **`createApp(deps)`** riceve tutto quello che fa I/O: `prisma`, `chains` (la mappa dei client viem), `shutdown` (un `AbortSignal`) e `dbCheckTimeoutMs`. Solo `index.ts` apre connessioni. I test passano un Prisma finto, un client sul DB dei test o una mappa vuota di chain.
+- `routes/` usa `http/`, `services/` e `schemas/`; `services/` non importa niente da `routes/`, da `http/` né da Express, salvo `ApiError` per un 404 di dominio (`INDEX_NOT_FOUND`). `config.ts` e `chain.ts` stanno sotto tutti.
+- **`createApp(deps)`** riceve tutto quello che fa I/O: `prisma`, `chains` (la mappa dei client viem), `frontendOrigin`, `shutdown` (un `AbortSignal`), `dbCheckTimeoutMs`, `trustProxy` e `routes` (default `apiRoutes`). Solo `index.ts` apre connessioni. I test passano un Prisma finto, un client sul DB dei test, una mappa vuota di chain o rotte di prova.
+- Ordine dei middleware: intestazioni comuni, CORS, `express.json` (al massimo 16 KB, `MAX_BODY_BYTES`), probe, rotte globali su `/v1`, rotte di chain su `/v1/:chainId`, 404, gestore degli errori. Le rotte globali vengono prima, così `/v1/session` non si legge come un chain id.
 - Express non annuncia se stesso (`x-powered-by` spento).
-- Ogni risposta, comprese le probe e i 404, ha `Cache-Control: no-store` (§7, "Cache"): un middleware in `createApp`, prima delle rotte.
+- Ogni risposta, comprese le probe e i 404, ha `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` (§7, "Cache" e "Intestazioni"): un middleware in `createApp`, prima delle rotte.
 
 ## 4. Avvio e chiusura
 
@@ -90,28 +113,67 @@ Un secondo segnale durante l'attesa esce subito con 130. Un errore all'avvio scr
 - `GET /healthz`: `{"status":"ok"}`. Risponde il processo, senza toccare il DB.
 - `GET /readyz`: `SELECT 1` con un limite di 2 s (`DB_CHECK_TIMEOUT_MS`). Risponde 200 `{"status":"ready","database":"ok","draining":false}`, oppure 503 con `database` a `unreachable` o `timeout`, o con `draining: true`. Il motivo di un errore va nel log come `warn`, mai nella risposta. Il limite di tempo c'è perché il driver `pg` non ne ha uno di default sulla connessione: con Postgres appeso la probe resterebbe appesa anche lei.
 
+Oggi le probe sono raggiungibili da chiunque raggiunga l'API, e `/readyz` fa una query a ogni chiamata e dice se il DB è giù o l'istanza si sta chiudendo. Nella Fase 10 l'API ascolta solo sulla rete del load balancer e le probe restano interne; il limite del pubblico non le tocca (§7, "Rate limit"). Rilievi MEDIA-1 e INFORMATIVA-5 della revisione del 2026-12-06.
+
 ## 5. Test
 
 Come nell'indexer, due progetti vitest:
 
 - `npm test --workspace @oam/api`: unit test accanto ai sorgenti (`src/**/*.test.ts`), senza DB né RPC. Le probe si provano con un Prisma finto (`{ $queryRaw }`): query riuscita, fallita, appesa e processo in chiusura;
-- `npm run test:integration --workspace @oam/api`: `test/**/*.integration.test.ts`, con Postgres acceso (`make db`). `TEST_DATABASE_URL` in `apps/api/.env`, controllata da `assertTestDatabaseUrl` di `@oam/node-utils` (nome che finisce in `_test`, diverso da `DATABASE_URL`). È lo stesso `oam_test` dei test dell'indexer: le due suite d'integrazione non vanno lanciate insieme.
+- `npm run test:integration --workspace @oam/api`: `test/**/*.integration.test.ts`, con Postgres acceso (`make db`) e, per i file `*.anvil.integration.test.ts`, anvil caricato dallo snapshot. `TEST_DATABASE_URL` e `TEST_RPC_URL` in `apps/api/.env`. È lo stesso `oam_test` dei test dell'indexer: le due suite d'integrazione non vanno lanciate insieme.
+
+**Harness** (dal passo 3, 2026-12-06), lo stesso dell'indexer, dal pacchetto `@oam/test-utils` (`packages/test-utils/test-utils.md`). `test/helpers/env.ts` lega `apps/api/.env`; `test/setup/globalSetup.ts` applica le migrazioni a `oam_test` con `migrateTestDatabase`; un file chiama `useTestDatabase()` di `test/helpers/db.ts`, che apre un client per il file e svuota le tabelle prima di ogni test. L'app di un file si crea una volta sola nel `beforeAll`, mentre il client esiste solo dopo il `beforeAll` dell'harness: il test le passa un `Proxy` che inoltra ogni chiamata al client del momento. Le righe si scrivono via Prisma con piccole funzioni nel file di test.
 
 Le richieste HTTP sono vere: `serve(app)` di `test/helpers/http.ts` ascolta su una porta effimera di `127.0.0.1` e `request` usa `fetch`. È quello che fa supertest, senza la dipendenza. `closedPort()` dà una porta su cui non ascolta nessuno, per un DB o un RPC giù.
 
 Il processo intero si prova con `startServiceProcess` di `@oam/node-utils` (lo stesso helper dell'indexer): avvio con un RPC irraggiungibile, probe, SIGTERM con exit code 0; un RPC finto che risponde con chain id 1 ferma l'avvio; una configurazione sbagliata elenca tutti i problemi ed esce con 1.
 
-Da qui al passo 3 mancano il setup globale con `migrate deploy` e il reset delle tabelle fra un test e l'altro: con le sole probe non servono.
+**File di test delle rotte**: `test/positions.integration.test.ts` (passo 3), `test/indexes.integration.test.ts` (Index e serie), `test/activity.integration.test.ts` (utente, governance, keeper), tutti su righe scritte via Prisma con le funzioni di `test/helpers/rows.ts`; `test/helpers/app.ts` dà `useApp(db)` (l'app del file e un `get` che controlla lo status) e `allPages` (segue `nextCursor` fino alla fine). `test/routes.anvil.integration.test.ts` chiama tutte le rotte su uno scenario su anvil scritto dall'indexer vero: ogni risposta passa da `numberPaths` con l'elenco dei campi che possono essere numeri, e le cifre che ha anche la chain (supply, somma degli holder, saldo, allowance, owner e saldo del MultiSig) devono coincidere. Una rotta nuova entra in quel test da sola, perché il test scorre `apiRoutes`; se ha un parametro di percorso nuovo va aggiunto al suo `sample`.
+
+**End-to-end su anvil** (`test/positions.anvil.integration.test.ts`): `evm_snapshot`, un mint vero con `prepareMint` di `@oam/test-utils`, poi l'indexer vero come processo figlio (`startServiceProcess`, cwd `apps/indexer`, `DATABASE_URL` di test, `RPC_URL` = `TEST_RPC_URL`, niente WebSocket, polling a 500 ms). Il test aspetta che `Checkpoint` superi il blocco del mint, ferma l'indexer (exit code 0) e chiede all'API. Il saldo deve essere `balanceOf` letto sulla chain al blocco indicizzato. Prima di avviare l'indexer la stessa richiesta risponde `indexedBlock: null` e nessuna posizione: è il segnale con cui il front-end capisce che l'indexer è indietro. Alla fine `evm_revert`. Senza anvil la suite si salta, con il motivo nel titolo: va controllato che non risulti `skipped`. Il test usa l'indexer e non lo importa: il flusso indexer → DB → API è quello vero, e l'API non dipende dal codice di un'altra app.
 
 ## 6. Come si scrive un endpoint
 
-Valido dal passo 2 in poi, quando ci saranno validazione, errori e prefisso `/v1/{chainId}`. Ogni endpoint ha tre parti:
+Dal passo 2 (2026-12-06) una rotta è un dato: si scrive con `resourceRoute` o `listRoute` di `src/http/route.ts` e si aggiunge ad `apiRoutes` in `src/routes/index.ts`. Il costruttore fa tutto il resto allo stesso modo per ogni rotta, quindi una rotta non può dimenticare un controllo. La stessa lista servirà al passo 4 per lo schema OpenAPI.
 
-1. lo schema zod di input (params, query, body) e di output in `src/schemas/`, con le unità di ogni campo nella descrizione;
-2. il servizio in `src/services/`: riceve il client Prisma e i parametri già validati, restituisce dati di dominio;
-3. la rotta in `src/routes/`: valida, chiama il servizio, serializza con lo schema di output.
+```ts
+export const getIndexRoute = resourceRoute({
+  operationId: "getIndex",                 // il nome della voce di apis.md
+  summary: "One Index with weights, fees and reserves",
+  method: "get",
+  path: "/indexes/:index",                 // relativo a /v1/{chainId}
+  scope: "chain",                          // "global" per le rotte di §7 senza chain
+  access: "public",                        // "session" dal passo 10, "signature" verifica la firma nell'handler
+  params: { index: addressIn },
+  query: {},                               // ogni altro parametro risponde 400
+  response: IndexDetail,                   // schema di `data`, con gli scalari di http/schemas.ts
+  handler: ({ params }, ctx) => getIndex(ctx.prisma, ctx.chainId, params.index),
+});
+```
 
-Ogni endpoint dichiara il suo livello di accesso (pubblico, con sessione, con firma) e ha un test che controlla che senza sessione i campi personali non escano.
+Cosa fa il costruttore:
+
+1. **Validazione.** `params`, `query` e `body` si danno come campi di un oggetto zod; il costruttore li chiude con `z.strictObject`, quindi un parametro sconosciuto risponde 400. I tre si validano insieme e un solo 400 `VALIDATION_FAILED` elenca tutti i campi sbagliati (`errors: [{ location, path, message }]`). Un parametro a valore singolo ripetuto (`?kind=A&kind=B`) arriva come array e viene rifiutato. Per i valori multipli si usa `queryList(item)`, che ne accetta al massimo 20 (`MAX_LIST_VALUES`).
+2. **Body.** Con `body` la richiesta deve essere `application/json` (415 altrimenti, così un form HTML non passa). JSON rotto 400, oltre 16 KB 413 `PAYLOAD_TOO_LARGE`.
+3. **Chain.** Su `/v1/:chainId` un valore non numerico risponde 404 `ROUTE_NOT_FOUND`, un numero senza deploy 404 `CHAIN_NOT_SUPPORTED`. L'handler riceve `ctx.chainId` già tipizzato come `SupportedChainId`.
+4. **Meta.** `meta.chainId` e `meta.indexedBlock` (da `Checkpoint`). `indexedBlock` si legge **prima** dei dati: così i dati contengono almeno tutti i blocchi fino a lì. Letto dopo, potrebbe nominare un blocco che i dati non contengono ancora, e il front-end smetterebbe di aspettare la sua tx.
+5. **Serializzazione.** Il servizio restituisce i tipi di Prisma (`bigint`, `Decimal`, `Date`) e lo schema di risposta li converte: `uintString(unità)` e `intString(unità)` per gli importi, `blockNumberString`, `isoDate`, `addressOut`, `txHashOut`. Ogni scalare finisce in una `pipe` verso il tipo JSON, che è quello che descriverà l'OpenAPI. `Decimal` si scrive con `toFixed()`: `toString()` passa alla notazione esponenziale da 1e21 e un milione di token in wei diventerebbe `"1e+24"`. Se un servizio restituisce qualcosa che lo schema non descrive (un `number` per un importo), la risposta è 500 e l'errore va nel log: è un bug della rotta, non un errore del client.
+6. **Errori.** Un handler o un servizio lancia `ApiError(code, detail)` per gli errori del client. Gli errori che Express o body-parser hanno già marcato come colpa del client (`status` 4xx secondo la convenzione di `http-errors`, per esempio un parametro del percorso con percent-encoding rotto, `/indexes/%E0`) rispondono 400 `BAD_REQUEST` e vanno nel log come `warn`, senza stack: un client che li manda in ciclo non deve sembrare un bug. Qualunque altra eccezione diventa 500 `INTERNAL_ERROR` senza dettagli, e nel log finiscono metodo, percorso (senza query string) e stack.
+
+**Liste.** `listRoute` aggiunge da solo `limit` e `cursor` alla query. L'handler riceve `page: { take, after }`: legge al massimo `take` righe (la dimensione della pagina più una, per sapere se ce n'è un'altra) nell'ordine fisso della rotta, partendo dopo la chiave `after`. La rotta dichiara:
+
+- `cursorKey`: lo schema della chiave nel cursore, dalla forma JSON (stringhe e numeri) ai valori tipizzati;
+- `keyOf(row)`: la chiave di una riga in forma JSON. `keyOf` riceve la riga come la restituisce il servizio, che può avere campi in più dello schema (l'`id` stabile di `KeeperAttempt`): la risposta li toglie, il cursore li usa. TypeScript non deduce il tipo della riga quando `keyOf` e l'handler hanno parametri non annotati: in quel caso si annota `keyOf` con il tipo restituito dal servizio.
+
+Le liste di eventi usano i mattoni di `src/http/events.ts`: `eventCursorKey` e `eventKeyOf` per il cursore, `EVENT_ORDER` e `afterEvent(after)` per la query Prisma (la condizione "dopo il cursore" espansa, perché Prisma non confronta tuple), `eventFields` per blocco, tx, `logIndex` e ora di ogni riga, `timeRangeQuery`, `checkRange` e `timeWhere` per `from` e `to`. Una condizione `OR` del filtro va in `AND: [{ OR: … }, afterEvent(after)]`, altrimenti le due `OR` si sovrascrivono.
+
+Una lista può aggiungere a `meta` dati propri della lista, uguali su ogni pagina, con `extraMeta: { shape, load }` (oggi `getTimelockOperations`, che mette in `meta.timelock` l'indirizzo e il `minDelay` corrente).
+
+L'impronta del cursore copre percorso, parametri, filtri e chain: un cursore di un Index non vale su un altro, né su un'altra chain. Il cursore non è firmato: una chiave inventata sposta solo la pagina in un altro punto di dati pubblici, e viene validata come qualunque input.
+
+**CORS.** Solo `FRONTEND_ORIGIN` riceve `Access-Control-Allow-Origin` e `Access-Control-Allow-Credentials: true`. Il preflight permette `GET, POST, DELETE` e l'header `Content-Type`, con `Max-Age` di 10 minuti. Un'altra origine non riceve nessun header CORS: il suo browser non legge la risposta e, per una scrittura JSON, non manda la richiesta dopo il preflight. `Vary: Origin` su ogni risposta. Il controllo di `Origin` sulle scritture con il cookie è un'altra cosa e arriva al passo 10: un form HTML non fa preflight.
+
+**Test di una rotta.** Unit sul servizio con il DB dei test, e richieste HTTP vere sulla rotta. `numberPaths(json)` di `test/helpers/json.ts` elenca i percorsi di ogni numero JSON della risposta: il test lo confronta con i soli campi che possono essere numeri (`chainId`, `logIndex`, pesi). È il controllo che nessun importo in wei esca come numero. Ogni rotta dichiara il suo livello di accesso, e da quando ci sono i dati personali un test controlla che senza sessione `personal` sia `null`.
 
 ## 7. Contratto dell'API (congelato il 2026-12-06)
 
@@ -122,7 +184,7 @@ Deciso con l'utente prima del passo 2, per non cambiare dopo rotte già scritte 
 - **Busta.** Una risorsa: `{ "data": …, "meta": … }`. Una lista: `{ "data": [ … ], "page": { "nextCursor": "…" | null }, "meta": … }`. `meta` ha sempre `chainId` e `indexedBlock`, il blocco di `Checkpoint` fino al quale arrivano i dati (stringa). Il front-end lo confronta con il blocco della sua ricevuta per sapere se l'indexer l'ha già vista. Le rotte fuori da una chain (sessione, collegamenti fra wallet) hanno `meta` senza quei due campi.
 - **Errori**: `application/problem+json` (RFC 9457) con `code` stabile, mai stack, SQL o URL dell'RPC. Il catalogo è sotto.
 - **Nessun totale** nelle liste: niente `COUNT(*)` a ogni pagina. I conteggi che servono stanno negli aggregati (`holderCount` di `getIndex`, `getIndexStats`).
-- **Campi personali con forma fissa.** Una risposta che contiene dati personali (oggi `getUserPositions`) ha sempre l'oggetto `personal`, che vale `null` senza accesso, e `meta.access` (`"public"` o `"owner"`). Lo schema non cambia con la sessione, il client generato ha un tipo solo, e il test sui campi personali controlla `personal === null`.
+- **Campi personali con forma fissa.** Una risposta che contiene dati personali (oggi `getUserPositions`) ha sempre l'oggetto `personal`, che vale `null` senza accesso, e `meta.access` (`"public"` o `"owner"`). Lo schema non cambia con la sessione, il client generato ha un tipo solo, e il test sui campi personali controlla `personal === null`. Nel codice: una rotta con `personal: true` in `resourceRoute` riceve `meta.access` dal costruttore, che fino al passo 10 scrive sempre `"public"`; lo schema di `personal` è `z.null()` e al passo 11 si allarga a oggetto o `null`.
 - **Numeri**: `bigint` e `Decimal` come stringhe decimali nelle unità di base (wei degli asset, 6 decimali per USDC, 18 per le shares, pesi in 1e6). **Tutti i valori in USD calcolati dall'API (TVL, valore di una posizione, costo, PnL) hanno 18 decimali**, come `NavSnapshot` e `PositionCost` (`packages/db/db.md`). `getIndex` restituisce anche i `decimals` dei due asset e delle shares. L'unità di ogni campo sta nella sua descrizione nello schema OpenAPI.
 - **Date** ISO 8601 in UTC, numeri di blocco come stringhe, indirizzi in minuscolo.
 - **Enum** con gli stessi valori del DB (stringhe maiuscole, `MINT`, `REBALANCE_EXECUTED`), ma definiti come enum zod nell'API: un valore nuovo nello schema Prisma non entra nell'OpenAPI finché non lo si aggiunge qui.
@@ -133,8 +195,8 @@ Deciso con l'utente prima del passo 2, per non cambiare dopo rotte già scritte 
 - Indirizzi accettati in checksum o in minuscolo e normalizzati a minuscolo; uno non valido risponde 400.
 - Un utente senza dati risponde 200 con lista vuota. Un Index, un asset, una proposta o un'operazione che non esistono rispondono 404 con il loro `code`.
 - Un parametro di query sconosciuto risponde 400: un refuso del front-end non passa in silenzio.
-- Liste di valori come parametro ripetuto (`?asset=0x…&asset=0x…`). Express 5 usa il parser "simple", che non accetta oggetti annidati.
-- Scritture: solo `Content-Type: application/json` (415 altrimenti) e `Origin` uguale a `FRONTEND_ORIGIN` (403 altrimenti) su quelle con il cookie.
+- Liste di valori come parametro ripetuto (`?asset=0x…&asset=0x…`), al massimo 20 valori. Express 5 usa il parser "simple", che non accetta oggetti annidati.
+- Scritture: solo `Content-Type: application/json` (415 altrimenti) e `Origin` uguale a `FRONTEND_ORIGIN` (403 altrimenti) su quelle con il cookie. **Il controllo di `Origin` dipende dal livello di accesso e dal metodo, non dalla presenza di un body**: si applica a ogni metodo diverso da `GET` su una rotta con sessione, anche senza body (`DELETE /v1/session`). Oggi il 415 del costruttore scatta solo sulle rotte con `body`, e una futura `POST` con il cookie e senza body partirebbe da un form HTML di un altro sito (INFORMATIVA-2 della revisione del 2026-12-06; da fare al passo 10).
 
 ### Filtri
 
@@ -166,7 +228,16 @@ Deciso con l'utente prima del passo 2, per non cambiare dopo rotte già scritte 
 - **Pubblico**: tutti i dati della chain, comprese le sezioni admin e keeper (ruoli, MultiSig, Timelock, feed, tentativi del keeper, azioni fallite, stato dell'indexer). Il testo degli errori passa già dalla redazione dei segreti e non contiene niente che non si ricavi dalla chain.
 - **Sessione**: dati personali off-chain, solo per il wallet della sessione o un wallet del suo gruppo (`WalletLink`). Il parametro `address` non è una prova.
 - **Firma EIP-712**: conferme del MultiSig e collegamento di un secondo wallet. Non richiedono login.
-- **Rate limit** per IP (`req.ip`, vedi `TRUST_PROXY`): 300 richieste al minuto su tutto `/v1`, più 10 al minuto su `GET /v1/siwe/nonce`. Contatori in Postgres a finestra fissa (migrazione del passo 10). Oltre il limite 429 `RATE_LIMITED` con `Retry-After`.
+- **Rate limit**, tre livelli (rivisto dopo la revisione del 2026-12-06, MEDIA-1):
+  - **globale**: un contatore unico su tutto `/v1` di una chain, con una soglia tarata al passo 10 su quanto regge Postgres. Ferma una botnet che resta sotto il limite su ogni singolo IP, e si può abbassare a mano per frenare tutto mentre si cerca una causa;
+  - **per client**: 300 richieste al minuto. La chiave è `req.ip` (vedi `TRUST_PROXY`) per IPv4 e il **prefisso /64** per IPv6: un singolo cliente IPv6 ha di solito un /64 intero, e con la chiave sull'indirizzo intero cambierebbe indirizzo a ogni richiesta;
+  - **per rotta**: 10 al minuto per client su `GET /v1/siwe/nonce`, che scrive una riga a ogni chiamata.
+
+  Contatori in Postgres a finestra fissa (migrazione del passo 10). Oltre il limite 429 `RATE_LIMITED` con `Retry-After`. Le probe non stanno sotto `/v1`: si proteggono tenendole sulla rete interna (§4). Da misurare al passo 10: ogni richiesta aggiunge un upsert, quindi sotto attacco il limitatore stesso carica il DB; se la misura lo mostra, si valuta un primo filtro in memoria per istanza davanti al contatore condiviso, sapendo che conta per istanza.
+
+### Intestazioni
+
+Su ogni risposta: `X-Content-Type-Options: nosniff` e `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. Una risposta d'errore riporta input del client (il percorso di un 404, il nome di un parametro sconosciuto), e niente di quello che manda l'API va eseguito o mostrato come pagina (BASSA-2 della revisione del 2026-12-06).
 
 ### Cache
 
@@ -176,11 +247,12 @@ Deciso con l'utente prima del passo 2, per non cambiare dopo rotte già scritte 
 
 | Status | `code` |
 |---|---|
-| 400 | `VALIDATION_FAILED` (con l'elenco dei campi), `INVALID_CURSOR`, `RANGE_TOO_LARGE`, `TOO_MANY_POINTS`, `INVALID_SIGNATURE`, `SIWE_INVALID` |
+| 400 | `BAD_REQUEST` (richiesta illeggibile, già scartata da Express: percent-encoding rotto, body interrotto), `VALIDATION_FAILED` (con l'elenco dei campi), `INVALID_CURSOR`, `RANGE_TOO_LARGE`, `TOO_MANY_POINTS`, `INVALID_SIGNATURE`, `SIWE_INVALID` |
 | 401 | `SESSION_REQUIRED` |
 | 403 | `ORIGIN_FORBIDDEN`, `NOT_IN_GROUP` |
 | 404 | `CHAIN_NOT_SUPPORTED`, `ROUTE_NOT_FOUND`, `INDEX_NOT_FOUND`, `ASSET_NOT_FOUND`, `MULTISIG_TX_NOT_FOUND`, `TRANSFER_NOT_FOUND` |
 | 409 | `NONCE_USED`, `MULTISIG_TX_EXECUTED`, `ALREADY_CONFIRMED` |
+| 413 | `PAYLOAD_TOO_LARGE` (body oltre 16 KB) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | 429 | `RATE_LIMITED` |
 | 503 | `RPC_UNAVAILABLE` |
@@ -188,13 +260,32 @@ Deciso con l'utente prima del passo 2, per non cambiare dopo rotte già scritte 
 
 Un codice nuovo si aggiunge qui nello stesso commit dell'endpoint che lo usa.
 
+`detail` ed `errors[].path` possono contenere input del client (un percorso, il nome di un parametro). Il front-end li mostra come testo, mai come HTML (`innerHTML`, `dangerouslySetInnerHTML`): altrimenti un link costruito apposta diventa un XSS (INFORMATIVA-1 della revisione del 2026-12-06).
+
 ### Eventi SSE
 
 `GET /v1/{chainId}/updates` (passo 15). Eventi: `block` (pubblico: un blocco elaborato), `index` (pubblico: un Index cambiato), `position` e `notification` (solo alla sessione del wallet o del suo gruppo). Il payload contiene solo identificativi e numero di blocco; il front-end rilegge i dati con le rotte normali.
 
 ### Schema OpenAPI
 
-Libreria scelta: `zod-openapi` 6 (2026-12-06, supporta zod 4). Usa il `.meta()` nativo di zod 4 senza modificare il prototipo, quindi gli schemi restano zod normali e la libreria si può cambiare senza riscriverli. Dal passo 2 ogni schema ha `.meta({ id, description })`; la generazione del documento arriva al passo 4. Escluse: `@asteasolutions/zod-to-openapi` (chiede `extendZodWithOpenApi`, cioè una patch di zod) e un generatore scritto a mano sopra `z.toJSONSchema`.
+Libreria scelta: `zod-openapi` 6 (2026-12-06, supporta zod 4). Usa il `.meta()` nativo di zod 4 senza modificare il prototipo, quindi gli schemi restano zod normali e la libreria si può cambiare senza riscriverli. Dal passo 2 ogni schema ha `.meta({ id, description })`.
+
+Dal passo 4: `src/openapi.ts` costruisce il documento dalla lista `apiRoutes`, `npm run openapi --workspace @oam/api` lo scrive in `apps/api/openapi.json` (committato, come `generated.ts` di `@oam/abi`), `apps/api/check-openapi.sh` e il pre-commit falliscono se non è aggiornato, e l'API lo serve in `GET /v1/openapi.json`. Gli schemi riusati restano inline: diventano componenti solo quelli con `id`, così i nomi nel file non dipendono dall'ordine delle rotte. Dopo una modifica a rotte o schemi: `npm run openapi --workspace @oam/api` e `git add apps/api/openapi.json`. Escluse: `@asteasolutions/zod-to-openapi` (chiede `extendZodWithOpenApi`, cioè una patch di zod) e un generatore scritto a mano sopra `z.toJSONSchema`.
+
+### Precisazioni della Parte B (2026-12-06)
+
+Scrivendo le 36 rotte pubbliche alcune regole sopra si sono dovute precisare. Nessuna cambia la forma di una risposta già scritta:
+
+- **"Adesso"** per le regole a tempo (proposta pronta o scaduta, feed vecchio, periodo di default di `getIndexStats`) è l'ora dell'ultimo blocco indicizzato, mai l'orologio del server: i contratti confrontano con `block.timestamp`, e su anvil le due ore possono essere lontane. Senza blocchi si usa l'orologio del server.
+- **Limite di un anno**: vale per le serie e per `getIndexStats`, che non sono paginate. Una lista paginata accetta anche un intervallo aperto o più lungo: il suo costo lo limita la pagina. `from` dopo `to` è sempre 400.
+- **Serie di prezzi**: `answer` è nei decimali del feed. `decimals` e `priceUsd` (USD a 18 decimali) valgono solo per i round del feed corrente dell'asset, perché il DB non conserva i decimali dei feed sostituiti; per gli altri sono `null`. Un asset senza `PriceFeed` risponde 404 `ASSET_NOT_FOUND`.
+- **Argomenti decodificati** (`decoded.args` delle proposte del MultiSig e delle chiamate del Timelock): ogni intero è una stringa decimale, anche i tipi piccoli (`uint8`, `uint24`, `int24`) che viem decodifica come `number`. Schema `JsonValue`, un'unione piatta: `z.json()` diventava un componente anonimo `__schemaN` nell'OpenAPI.
+- **MultiSig**: gli owner vengono dall'evento `MultiSigInitialized` in `RawEvent` (non cambiano mai). `getMultisigInfo` risponde 503 senza RPC, perché il saldo è un suo campo; le liste no: `fundable` vale `null` senza RPC o se l'RPC non risponde.
+- **Trasferimenti di un utente**: senza mint (da `0x0`) e burn (verso `0x0`), che sono trade. Un trasferimento a se stessi compare una volta, con `direction: "self"`, ed entra sia in `direction=in` sia in `direction=out`.
+- **Azioni fallite** (`getFailedActions`): unione di `IndexActionLog` con `success = false` e dei `Rebalance` falliti dentro un'esecuzione di pesi (`source: "WEIGHTS_UPDATE_REBALANCE"`). Le due tabelle si leggono con lo stesso cursore e lo stesso `take`, poi si fondono e si taglia la pagina: con il keyset su tutte e due la pagina è esatta.
+- **Upgrade**: `sameAsPrevious` segnala un re-upgrade alla stessa implementazione. Le righe sono poche (una per creazione e una per upgrade), quindi la lista si legge intera e la pagina si taglia in memoria.
+- **Holder**: solo saldi maggiori di zero, cursore `(balance, user)`.
+- **Stato dell'indexer**: `head` è `null` finché il reporter delle metriche non ha scritto `IndexerStatus`; `recentErrors` sono le ultime 20 righe.
 
 ### Rotte
 

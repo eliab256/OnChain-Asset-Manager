@@ -1,5 +1,6 @@
 // Environment of the API, read once at startup. Variables are documented in apps/api/api.md §2.
-import { isSupportedChainId, supportedChainIds, type SupportedChainId } from "@oam/abi";
+import { ANVIL_CHAIN_ID, isSupportedChainId, MAINNET_FORK_CHAIN_ID, supportedChainIds, type SupportedChainId } from "@oam/abi";
+import { isIP } from "node:net";
 import { ConfigError, checkUrl, isSet, maskUrl, readPositiveInt, readUrl, urlSecrets } from "@oam/node-utils";
 
 export { ConfigError };
@@ -7,6 +8,12 @@ export { ConfigError };
 export type Config = {
   /** Port of the HTTP server. */
   port: number;
+  /**
+   * Interface the server listens on. Default 127.0.0.1: only this machine (the Vite proxy, the load balancer of phase
+   * 10 with network_mode: host) reaches the API, so the probes stay internal and TRUST_PROXY cannot be bypassed by
+   * connecting to an instance directly. 0.0.0.0 only when something in front of it (a container network) needs it.
+   */
+  host: string;
   /** Postgres connection string: the database the indexer writes. */
   databaseUrl: string;
   /** The only browser origin allowed to call the API (CORS from step 2 of the roadmap, Origin check of the writes). */
@@ -24,7 +31,11 @@ export type Config = {
 };
 
 export const DEFAULT_PORT = 3001;
+export const DEFAULT_HOST = "127.0.0.1";
+/** Default of FRONTEND_ORIGIN, only while every supported chain is a dev chain (see loadConfig). */
 export const DEFAULT_FRONTEND_ORIGIN = "http://localhost:5173";
+/** Chains of local development: anvil and the mainnet fork. */
+export const DEV_CHAIN_IDS: readonly number[] = [ANVIL_CHAIN_ID, MAINNET_FORK_CHAIN_ID];
 /** Highest TCP port. */
 const MAX_PORT = 65_535;
 /** RPC_URL_<chainId>: the variable name carries the chain id. */
@@ -34,8 +45,10 @@ const RPC_URL_VARIABLE = /^RPC_URL_(.*)$/;
  * Reads and validates the configuration from an environment object.
  * Collects every problem before throwing, so a fresh setup is fixed in one pass.
  * @param env Usually process.env, after dotenv has loaded apps/api/.env.
+ * @param chainIds The chains the API serves (default supportedChainIds). FRONTEND_ORIGIN has a default only when all
+ *   of them are dev chains: a deploy that forgets it must not hand the CORS of a public API to a localhost page.
  */
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
+export function loadConfig(env: NodeJS.ProcessEnv, chainIds: readonly number[] = supportedChainIds): Config {
   const problems: string[] = [];
 
   let port = readPositiveInt(env, "PORT", DEFAULT_PORT, problems);
@@ -43,15 +56,29 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     problems.push(`PORT=${port} must be at most ${MAX_PORT}`);
     port = undefined;
   }
+  const host = readHost(env, "HOST", problems);
   const databaseUrl = readUrl(env, "DATABASE_URL", ["postgresql:", "postgres:"], problems);
-  const frontendOrigin = readOrigin(env, "FRONTEND_ORIGIN", DEFAULT_FRONTEND_ORIGIN, problems);
+  const devOnly = chainIds.every((chainId) => DEV_CHAIN_IDS.includes(chainId));
+  const frontendOrigin = readOrigin(env, "FRONTEND_ORIGIN", devOnly ? DEFAULT_FRONTEND_ORIGIN : undefined, problems);
   const rpcUrls = readRpcUrls(env, problems);
   const trustProxy = readNonNegativeInt(env, "TRUST_PROXY", 0, problems);
 
-  if (problems.length > 0 || port === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined) {
+  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined) {
     throw new ConfigError("API", problems);
   }
-  return { port, databaseUrl, frontendOrigin, rpcUrls, trustProxy };
+  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy };
+}
+
+/** Reads the listening interface: an IPv4 or IPv6 address, or localhost. Unset or blank gives DEFAULT_HOST. */
+function readHost(env: NodeJS.ProcessEnv, name: string, problems: string[]): string | undefined {
+  const value = env[name];
+  if (!isSet(value)) return DEFAULT_HOST;
+  const host = value.trim();
+  if (host !== "localhost" && isIP(host) === 0) {
+    problems.push(`${name}=${host} must be an IP address (127.0.0.1, 0.0.0.0, ::1…) or localhost`);
+    return undefined;
+  }
+  return host;
 }
 
 /** Reads an optional integer >= 0; unset or blank gives `fallback`. */
@@ -69,9 +96,12 @@ function readNonNegativeInt(env: NodeJS.ProcessEnv, name: string, fallback: numb
  * Reads an origin: http or https, host and optional port, nothing after. A trailing slash is accepted and dropped,
  * because the browser's Origin header never has one and the comparison with it is exact.
  */
-function readOrigin(env: NodeJS.ProcessEnv, name: string, fallback: string, problems: string[]): string | undefined {
+function readOrigin(env: NodeJS.ProcessEnv, name: string, fallback: string | undefined, problems: string[]): string | undefined {
   const value = env[name];
-  if (!isSet(value)) return fallback;
+  if (!isSet(value)) {
+    if (fallback === undefined) problems.push(`${name} is missing (required when a supported chain is not a dev chain)`);
+    return fallback;
+  }
   const raw = value.trim();
   if (checkUrl(raw, name, ["http:", "https:"], problems) === undefined) return undefined;
   const url = new URL(raw);
@@ -114,6 +144,7 @@ export function describeConfig(config: Config): Record<string, string | number> 
   const rpcUrls = [...config.rpcUrls].map(([chainId, url]) => `${chainId}=${maskUrl(url)}`);
   return {
     port: config.port,
+    host: config.host,
     databaseUrl: maskUrl(config.databaseUrl, "database"),
     frontendOrigin: config.frontendOrigin,
     rpcUrls: rpcUrls.length === 0 ? "none" : rpcUrls.join(", "),

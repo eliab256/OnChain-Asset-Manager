@@ -22,7 +22,7 @@ describe("/readyz on a real database", () => {
   });
 
   it("is ready when Postgres answers", async () => {
-    const server = await serve(createApp({ prisma, chains: new Map() }));
+    const server = await serve(createApp({ prisma, chains: new Map(), frontendOrigin: "http://localhost:5173" }));
     try {
       const res = await server.request("/readyz");
       expect(res.status).toBe(200);
@@ -34,7 +34,7 @@ describe("/readyz on a real database", () => {
 
   it("answers 503 when nobody listens on the database port", async () => {
     const down = createPrismaClient(`postgresql://oam:oam@127.0.0.1:${await closedPort()}/oam_test`);
-    const server = await serve(createApp({ prisma: down, chains: new Map() }));
+    const server = await serve(createApp({ prisma: down, chains: new Map(), frontendOrigin: "http://localhost:5173" }));
     try {
       const res = await server.request("/readyz");
       expect(res.status).toBe(503);

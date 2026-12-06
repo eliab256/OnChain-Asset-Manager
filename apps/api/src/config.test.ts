@@ -6,8 +6,12 @@ const valid = {
 };
 
 function problemsOf(env: NodeJS.ProcessEnv): readonly string[] {
+  return problemsWithChains(env, undefined);
+}
+
+function problemsWithChains(env: NodeJS.ProcessEnv, chainIds: readonly number[] | undefined): readonly string[] {
   try {
-    loadConfig(env);
+    loadConfig(env, chainIds);
   } catch (error) {
     if (error instanceof ConfigError) return error.problems;
     throw error;
@@ -23,6 +27,13 @@ describe("loadConfig", () => {
     expect(config.frontendOrigin).toBe(DEFAULT_FRONTEND_ORIGIN);
     expect(config.rpcUrls.size).toBe(0);
     expect(config.trustProxy).toBe(0);
+    expect(config.host).toBe("127.0.0.1");
+  });
+
+  it("reads HOST as an IP address or localhost", () => {
+    expect(loadConfig({ ...valid, HOST: "0.0.0.0" }).host).toBe("0.0.0.0");
+    expect(loadConfig({ ...valid, HOST: "::1" }).host).toBe("::1");
+    expect(problemsOf({ ...valid, HOST: "example.com" })).toEqual(["HOST=example.com must be an IP address (127.0.0.1, 0.0.0.0, ::1…) or localhost"]);
   });
 
   it("reads TRUST_PROXY as an integer >= 0", () => {
@@ -61,6 +72,12 @@ describe("loadConfig", () => {
       "RPC_URL_31337 must start with http:// or https://",
       "RPC_URL_ANVIL: the part after RPC_URL_ must be a chain id",
     ]);
+  });
+
+  it("has a default FRONTEND_ORIGIN only while every chain is a dev chain", () => {
+    expect(loadConfig(valid, [31337, 31338]).frontendOrigin).toBe(DEFAULT_FRONTEND_ORIGIN);
+    expect(problemsWithChains(valid, [1, 31337])).toEqual(["FRONTEND_ORIGIN is missing (required when a supported chain is not a dev chain)"]);
+    expect(loadConfig({ ...valid, FRONTEND_ORIGIN: "https://app.example.com" }, [1]).frontendOrigin).toBe("https://app.example.com");
   });
 
   it("accepts an origin with a trailing slash and drops it", () => {
