@@ -70,11 +70,13 @@ export const getIndexStatsRoute = resourceRoute({
   params: indexParam,
   query: {
     from: isoQueryTime.optional().meta({ description: "Start of the period (default: 30 days before `to`)" }),
-    to: isoQueryTime.optional().meta({ description: "End of the period, excluded (default: time of the last indexed block)" }),
+    to: isoQueryTime.optional().meta({ description: "End of the period, excluded (default: 1 ms after the time of the last indexed block, so that its trades count)" }),
   },
   response: IndexStats,
   handler: async ({ params, query }, ctx) => {
-    const to = query.to ?? (await getChainNow(ctx.prisma, ctx.chainId));
+    // `to` is excluded: the default ends just after the last indexed block, or its own trades (at exactly that time)
+    // would stay out until another block arrives. Block times are whole seconds, so 1 ms never reaches the next block.
+    const to = query.to ?? new Date((await getChainNow(ctx.prisma, ctx.chainId)).getTime() + 1);
     const from = query.from ?? new Date(to.getTime() - DEFAULT_STATS_PERIOD_MS);
     checkRange(from, to, true);
     return getIndexStats(ctx.prisma, ctx.chainId, params.index, from, to);

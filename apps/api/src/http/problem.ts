@@ -29,6 +29,7 @@ export const ERROR_STATUS = {
   RATE_LIMITED: 429,
   INTERNAL_ERROR: 500,
   RPC_UNAVAILABLE: 503,
+  DB_UNAVAILABLE: 503,
 } as const satisfies Record<string, number>;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;
@@ -78,6 +79,7 @@ const TITLES: Record<ErrorCode, string> = {
   RATE_LIMITED: "Too many requests",
   INTERNAL_ERROR: "Internal error",
   RPC_UNAVAILABLE: "RPC unavailable",
+  DB_UNAVAILABLE: "Database unavailable",
 };
 
 /** An error meant for the client: thrown by routes and services, turned into problem+json by the error handler. */

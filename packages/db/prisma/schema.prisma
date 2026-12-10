@@ -844,12 +844,11 @@ model SiweNonce {
   @@index([expiresAt])
 }
 
-/// Sessions opened by verifySiwe. The cookie carries a random 32-byte token; only its SHA-256 is stored, so a
-/// leaked DB does not leak usable sessions. Chain-agnostic like WalletLink: the session proves the address.
 /// Fixed-window request counters of the API rate limit (apps/api/api.md §7, "Accesso"), shared by every API instance.
 /// One row per key and minute, incremented by one atomic INSERT … ON CONFLICT … DO UPDATE per request.
 model RateLimitCounter {
-  /// "global", "client:<IPv4 or IPv6 /64 prefix>", "nonce:<IPv4 or IPv6 /64 prefix>".
+  /// "global", "client:<IPv4 or IPv6 /64 prefix>", "net48:<IPv6 /48 prefix>", "nonce:<client>" and "verify:<client>"
+  /// (client as in "client:").
   key         String   @db.VarChar(128)
   /// Start of the one-minute window.
   windowStart DateTime
@@ -860,6 +859,8 @@ model RateLimitCounter {
   @@index([windowStart])
 }
 
+/// Sessions opened by verifySiwe. The cookie carries a random 32-byte token; only its SHA-256 is stored, so a
+/// leaked DB does not leak usable sessions. Chain-agnostic like WalletLink: the session proves the address.
 model Session {
   /// SHA-256 of the session token, hex without 0x.
   tokenHash  String    @id @db.Char(64)

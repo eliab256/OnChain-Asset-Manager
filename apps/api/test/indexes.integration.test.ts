@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { allPages, useApp } from "./helpers/app.js";
 import { useTestDatabase } from "./helpers/db.js";
 import { numberPaths } from "./helpers/json.js";
-import { address, at, CHAIN, createIndex, createSnapshot, createTokens, createTrade, setHead } from "./helpers/rows.js";
+import { address, at, CHAIN, createIndex, createSnapshot, createTokens, createTrade, setHead, txHash } from "./helpers/rows.js";
 
 const INDEX = address(0x1001);
 const OTHER_INDEX = address(0x1002);
@@ -79,18 +79,48 @@ describe("Index routes", () => {
     expect(holders.map((h) => `${h.balance}:${h.address.slice(-4)}`)).toEqual(["9:2001", "9:2002", "7:2005", "5:2000", "1:2003"]);
   });
 
+  it("walks the weight proposals newest first and filters them by status", async () => {
+    await createIndex(db(), { address: INDEX });
+    const proposal = (block: bigint, status: "PENDING" | "EXECUTED" | "CANCELLED" | "EXPIRED") =>
+      db().weightProposal.create({
+        data: { chainId: CHAIN, indexAddress: INDEX, oldWeight0: 500_000, oldWeight1: 500_000, newWeight0: 600_000, newWeight1: 400_000, executableAt: at(10), expiresAt: at(20), status, txHash: txHash(), logIndex: 0, blockNumber: block, timestamp: at(Number(block)) },
+      });
+    await proposal(1n, "EXECUTED");
+    await proposal(2n, "CANCELLED");
+    await proposal(3n, "EXECUTED");
+    await proposal(4n, "PENDING");
+    // Another Index: never in this list.
+    await createIndex(db(), { address: address(0x9999) });
+    await db().weightProposal.create({
+      data: { chainId: CHAIN, indexAddress: address(0x9999), oldWeight0: 1, oldWeight1: 1, newWeight0: 1, newWeight1: 1, executableAt: at(10), expiresAt: at(20), status: "EXECUTED", txHash: txHash(), logIndex: 0, blockNumber: 5n, timestamp: at(5) },
+    });
+
+    const all = await allPages<{ blockNumber: string; status: string }>((p) => get(p), `${base}/weight-proposals`, 1);
+    const executed = await allPages<{ blockNumber: string }>((p) => get(p), `${base}/weight-proposals?status=EXECUTED`, 1);
+
+    expect(all.map((w) => `${w.blockNumber}:${w.status}`)).toEqual(["4:PENDING", "3:EXECUTED", "2:CANCELLED", "1:EXECUTED"]);
+    expect(executed.map((w) => w.blockNumber)).toEqual(["3", "1"]);
+  });
+
   it("sums volume and fees over the period only, and refuses more than a year", async () => {
     await createIndex(db(), { address: INDEX, accruedFees: "7" });
     await setHead(db(), 100n, 10_000_000);
     await createTrade(db(), INDEX, address(1), { blockNumber: 10n, timestamp: at(9_999_000) }, { usdcAmount: "100", feeAmount: "1" });
     await createTrade(db(), INDEX, address(1), { blockNumber: 11n, timestamp: at(9_999_500) }, { kind: "REDEEM", usdcAmount: "40", feeAmount: "2" });
+    // In the head block itself: the default period includes it.
+    await createTrade(db(), INDEX, address(1), { blockNumber: 100n, timestamp: at(10_000_000) }, { usdcAmount: "5", feeAmount: "0" });
     // Before the default period (30 days, 2,592,000 s, before the head): not counted.
     await createTrade(db(), INDEX, address(1), { blockNumber: 1n, timestamp: at(1) }, { usdcAmount: "1000", feeAmount: "10" });
     await db().feeCollection.create({ data: { chainId: CHAIN, indexAddress: INDEX, feeCollector: address(9), amount: "13", txHash: `0x${"01".repeat(32)}`, logIndex: 0, blockNumber: 12n, timestamp: at(9_999_600) } });
+    // A collection before the period: out of feesCollectedUsdc, like the old trade.
+    await db().feeCollection.create({ data: { chainId: CHAIN, indexAddress: INDEX, feeCollector: address(9), amount: "500", txHash: `0x${"02".repeat(32)}`, logIndex: 0, blockNumber: 2n, timestamp: at(2) } });
 
     const { data } = await get<{ data: Record<string, unknown> }>(`${base}/stats`);
 
-    expect(data).toMatchObject({ mintCount: 1, redeemCount: 1, mintVolumeUsdc: "100", redeemVolumeUsdc: "40", feesUsdc: "3", feesCollectedUsdc: "13", accruedFeesUsdc: "7", to: at(10_000_000).toISOString() });
+    expect(data).toMatchObject({ mintCount: 2, redeemCount: 1, mintVolumeUsdc: "105", redeemVolumeUsdc: "40", feesUsdc: "3", feesCollectedUsdc: "13", accruedFeesUsdc: "7", to: new Date(10_000_000_001).toISOString() });
+    // An explicit `to` stays excluded: the head block's trade is out.
+    const explicit = await get<{ data: { mintCount: number } }>(`${base}/stats?to=${at(10_000_000).toISOString()}`);
+    expect(explicit.data.mintCount).toBe(1);
     expect((await get<{ code: string }>(`${base}/stats?from=2024-01-01T00:00:00Z&to=2026-01-01T00:00:00Z`, 400)).code).toBe("RANGE_TOO_LARGE");
   });
 });

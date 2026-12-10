@@ -2,10 +2,9 @@
 import { z } from "zod";
 import { eventCursorKey, eventKeyOf } from "../http/events.js";
 import { listRoute, resourceRoute } from "../http/route.js";
-import { addressIn } from "../http/schemas.js";
+import { addressIn, IndexActionName } from "../http/schemas.js";
 import { CollectableFees, ExecutableWeightUpdate, FailedAction, IndexerStatus, KeeperAttempt, RebalanceCandidate, StalePriceFeed } from "../schemas/keeper.js";
 import { getCollectableFees, getExecutableWeightUpdates, getFailedActions, getIndexerStatus, getIndexesToRebalance, getKeeperAttempts, getStalePriceFeeds } from "../services/keeper.js";
-import { INDEX_ACTIONS } from "./governance.js";
 
 export const getIndexesToRebalanceRoute = resourceRoute({
   operationId: "getIndexesToRebalance",
@@ -47,7 +46,7 @@ export const getFailedActionsRoute = listRoute({
   path: "/keeper/failed-actions",
   scope: "chain",
   access: "public",
-  query: { action: z.enum(INDEX_ACTIONS).optional(), index: addressIn.optional().meta({ description: "Only this Index" }) },
+  query: { action: IndexActionName.optional(), index: addressIn.optional().meta({ description: "Only this Index" }) },
   item: FailedAction,
   cursorKey: eventCursorKey,
   keyOf: eventKeyOf,

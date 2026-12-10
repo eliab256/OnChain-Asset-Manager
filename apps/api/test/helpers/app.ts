@@ -32,10 +32,10 @@ export function useApp(db: () => PrismaClient, options: AppOptions = {}) {
     await server?.close();
   });
 
-  /** GET a path and parse the JSON; `expected` is checked on the status. */
-  async function get<T = Record<string, unknown>>(path: string, expected = 200): Promise<T> {
+  /** GET a path and parse the JSON; `expected` is checked on the status. `headers` carries a session cookie. */
+  async function get<T = Record<string, unknown>>(path: string, expected = 200, headers?: Record<string, string>): Promise<T> {
     if (server === undefined) throw new Error("useApp: the server exists only inside tests");
-    const res = await server.request(path);
+    const res = await server.request(path, headers === undefined ? undefined : { headers });
     const body = (await res.json()) as T;
     expect(res.status, `${path}: ${JSON.stringify(body)}`).toBe(expected);
     return body;

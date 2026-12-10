@@ -88,6 +88,18 @@ describe("rate limit", () => {
     expect(await db().siweNonce.count()).toBe(2);
   });
 
+  it("gives no nonce to another spelling of the path, so the nonce limit cannot be skipped", async () => {
+    clock = Date.UTC(2026, 11, 6, 15, 30, 0);
+
+    // Each spelling would be a fresh counter if the router accepted it: it reaches no route instead.
+    const spellings = ["/v1/SIWE/Nonce", "/v1/siwe/nonce/", "/v1/Siwe/nonce"];
+    const seen = [];
+    for (const path of spellings) seen.push((await request(path, ip("192.0.2.11"))).status);
+
+    expect(seen).toEqual([404, 404, 404]);
+    expect(await db().siweNonce.count()).toBe(0);
+  });
+
   it("does not limit the probes, which are outside /v1", async () => {
     clock = Date.UTC(2026, 11, 6, 16, 0, 0);
 

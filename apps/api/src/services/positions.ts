@@ -1,6 +1,7 @@
-// Positions of an address with the chain data only (getUserPositions without a session). Cost basis and PnL are
-// personal (PositionCost) and arrive with the session (step 11).
+// Positions of an address (getUserPositions): the chain data of the address, public, and the personal part of its
+// wallet group (PositionCost, roadmap step 11), given only to a session of that group.
 import type { Prisma, PrismaClient } from "@oam/db";
+import { latestSnapshots } from "./indexes.js";
 
 const SCALE_18 = 10n ** 18n;
 
@@ -35,20 +36,10 @@ export async function getPublicPositions(prisma: PrismaClient, chainId: number, 
     orderBy: [{ index: { createdBlock: "asc" } }, { indexAddress: "asc" }],
   });
 
-  // The latest NavSnapshot of each Index: one findFirst each on the unique index (chainId, indexAddress, blockNumber).
-  // A user holds a few Indexes, so a few small queries beat a DISTINCT ON in raw SQL.
-  const snapshots = await Promise.all(
-    rows.map((row) =>
-      prisma.navSnapshot.findFirst({
-        where: { chainId, indexAddress: row.indexAddress },
-        orderBy: { blockNumber: "desc" },
-        select: { sharePriceUsd: true, blockNumber: true, timestamp: true },
-      }),
-    ),
-  );
+  const prices = await latestSnapshots(prisma, chainId, rows.map((row) => row.indexAddress));
 
-  return rows.map((row, i) => {
-    const snapshot = snapshots[i];
+  return rows.map((row) => {
+    const snapshot = prices.get(row.indexAddress);
     return {
       index: row.indexAddress,
       name: row.index.name,
@@ -62,15 +53,116 @@ export async function getPublicPositions(prisma: PrismaClient, chainId: number, 
       seedUsdValue: row.seedUsdValue,
       updatedBlock: row.updatedBlock,
       price:
-        snapshot === null || snapshot === undefined
+        snapshot === undefined
           ? null
           : {
               sharePriceUsd: snapshot.sharePriceUsd,
               // The formula of db.md, "PnL di un wallet": shares (18 decimals) × USD per share (18) / 10^18, rounded down.
-              valueUsd: (BigInt(row.balance.toFixed()) * BigInt(snapshot.sharePriceUsd.toFixed())) / SCALE_18,
+              valueUsd: valueAt(big(row.balance), snapshot.sharePriceUsd),
               block: snapshot.blockNumber,
               timestamp: snapshot.timestamp,
             },
     };
   });
+}
+
+const big = (value: Prisma.Decimal): bigint => BigInt(value.toFixed());
+
+/** The formula of db.md, "PnL di un wallet": shares (18 decimals) × USD per share (18) / 10^18, rounded down. */
+function valueAt(shares: bigint, sharePriceUsd: Prisma.Decimal): bigint {
+  return (shares * big(sharePriceUsd)) / SCALE_18;
+}
+
+/** Cost and PnL of some shares of one Index (db.md, "Costo medio e PnL personali"). Amounts in USD 18 decimals. */
+type CostFigures = {
+  balance: bigint;
+  costBasisUsd: bigint;
+  unknownCostShares: bigint;
+  realizedPnlUsd: bigint;
+  /** balance × price; null without NavSnapshot. */
+  valueUsd: bigint | null;
+  /** (balance − unknownCostShares) × price − costBasisUsd; null without NavSnapshot. */
+  unrealizedPnlUsd: bigint | null;
+  /** realizedPnlUsd + unrealizedPnlUsd; null without NavSnapshot. */
+  pnlUsd: bigint | null;
+  /** Some shares have no known cost: the PnL covers only the others. */
+  partial: boolean;
+};
+
+export type PersonalWalletRow = CostFigures & { wallet: string; index: string };
+export type PersonalTotalRow = CostFigures & { index: string };
+export type PersonalPositions = { wallets: string[]; positions: PersonalWalletRow[]; totals: PersonalTotalRow[] };
+
+function figures(balance: bigint, costBasisUsd: bigint, unknownCostShares: bigint, realizedPnlUsd: bigint, price: Prisma.Decimal | undefined): CostFigures {
+  if (price === undefined) {
+    return { balance, costBasisUsd, unknownCostShares, realizedPnlUsd, valueUsd: null, unrealizedPnlUsd: null, pnlUsd: null, partial: unknownCostShares > 0n };
+  }
+  const unrealizedPnlUsd = valueAt(balance - unknownCostShares, price) - costBasisUsd;
+  return {
+    balance,
+    costBasisUsd,
+    unknownCostShares,
+    realizedPnlUsd,
+    valueUsd: valueAt(balance, price),
+    unrealizedPnlUsd,
+    pnlUsd: realizedPnlUsd + unrealizedPnlUsd,
+    partial: unknownCostShares > 0n,
+  };
+}
+
+/**
+ * The personal part of getUserPositions: cost and PnL of every position of every wallet of the group (closed ones
+ * included, they keep their realized PnL), by Index creation then wallet, and the totals of the group per Index. The
+ * totals are the sums of the wallet rows, so they match what the page shows wallet by wallet. A Position without its
+ * PositionCost row counts as zero cost: the indexer writes one for every Position in the same block, so the gap exists
+ * only in a DB written by hand.
+ * @param wallets The group, lowercase (groupVisibleTo).
+ */
+export async function getPersonalPositions(prisma: PrismaClient, chainId: number, wallets: string[]): Promise<PersonalPositions> {
+  const rows = await prisma.position.findMany({
+    where: { chainId, user: { in: wallets } },
+    include: { cost: true },
+    orderBy: [{ index: { createdBlock: "asc" } }, { indexAddress: "asc" }, { user: "asc" }],
+  });
+  const prices = await latestSnapshots(prisma, chainId, rows.map((row) => row.indexAddress));
+
+  const positions = rows.map((row): PersonalWalletRow => {
+    const cost = row.cost;
+    return {
+      wallet: row.user,
+      index: row.indexAddress,
+      ...figures(
+        big(row.balance),
+        cost === null ? 0n : big(cost.costBasisUsd),
+        cost === null ? 0n : big(cost.unknownCostShares),
+        cost === null ? 0n : big(cost.realizedPnlUsd),
+        prices.get(row.indexAddress)?.sharePriceUsd,
+      ),
+    };
+  });
+
+  // Rows are grouped by Index already (sorted by Index first): one total per run of the same Index.
+  const totals: PersonalTotalRow[] = [];
+  for (const row of positions) {
+    const last = totals.at(-1);
+    if (last === undefined || last.index !== row.index) {
+      const { wallet: _wallet, ...total } = row;
+      totals.push(total);
+      continue;
+    }
+    last.balance += row.balance;
+    last.costBasisUsd += row.costBasisUsd;
+    last.unknownCostShares += row.unknownCostShares;
+    last.realizedPnlUsd += row.realizedPnlUsd;
+    last.valueUsd = sumOrNull(last.valueUsd, row.valueUsd);
+    last.unrealizedPnlUsd = sumOrNull(last.unrealizedPnlUsd, row.unrealizedPnlUsd);
+    last.pnlUsd = sumOrNull(last.pnlUsd, row.pnlUsd);
+    last.partial ||= row.partial;
+  }
+  return { wallets, positions, totals };
+}
+
+/** Both rows of one Index share its price, so either both are null or neither is. */
+function sumOrNull(a: bigint | null, b: bigint | null): bigint | null {
+  return a === null || b === null ? null : a + b;
 }

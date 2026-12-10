@@ -2,9 +2,8 @@
 // (1_000_000 = 100%) and stay JSON numbers; every amount is a decimal string in base units.
 import { z } from "zod";
 import { eventFields } from "../http/events.js";
-import { addressOut, blockNumberString, isoDate, txHashOut, uintString } from "../http/schemas.js";
+import { addressOut, blockNumberString, isoDate, txHashOut, uintString, weightNumber } from "../http/schemas.js";
 
-const weight = (description: string) => z.number().int().min(0).max(1_000_000).meta({ description: `${description}, 1_000_000 = 100%` });
 
 export const TokenInfo = z
   .object({
@@ -21,9 +20,9 @@ export const IndexSummary = z
     symbol: z.string(),
     asset0: TokenInfo,
     asset1: TokenInfo,
-    weight0: weight("Target weight of asset0"),
-    weight1: weight("Target weight of asset1"),
-    feePercentage: weight("Fee on mint and redeem"),
+    weight0: weightNumber("Target weight of asset0"),
+    weight1: weightNumber("Target weight of asset1"),
+    feePercentage: weightNumber("Fee on mint and redeem"),
     initialized: z.boolean(),
     totalSupply: uintString("Shares, 18 decimals"),
     holderCount: z.number().int(),
@@ -36,10 +35,10 @@ export const IndexSummary = z
 
 export const WeightProposal = z
   .object({
-    oldWeight0: weight("Weight of asset0 before"),
-    oldWeight1: weight("Weight of asset1 before"),
-    newWeight0: weight("Proposed weight of asset0"),
-    newWeight1: weight("Proposed weight of asset1"),
+    oldWeight0: weightNumber("Weight of asset0 before"),
+    oldWeight1: weightNumber("Weight of asset1 before"),
+    newWeight0: weightNumber("Proposed weight of asset0"),
+    newWeight1: weightNumber("Proposed weight of asset1"),
     executableAt: isoDate,
     expiresAt: isoDate.meta({ description: "executableAt + 3 days: after it the proposal can no longer be executed" }),
     status: z.enum(["PENDING", "EXECUTED", "CANCELLED", "EXPIRED"]),
@@ -55,8 +54,8 @@ export const WeightProposal = z
 
 export const IndexDetail = IndexSummary.extend({
   sharesDecimals: z.literal(18),
-  initialWeight0: weight("Weight of asset0 at creation"),
-  initialWeight1: weight("Weight of asset1 at creation"),
+  initialWeight0: weightNumber("Weight of asset0 at creation"),
+  initialWeight1: weightNumber("Weight of asset1 at creation"),
   reserve0: uintString("Reserve of asset0, asset decimals"),
   reserve1: uintString("Reserve of asset1, asset decimals"),
   accruedFees: uintString("Fees accrued since the last collection, USDC 6 decimals"),
@@ -73,8 +72,8 @@ export const IndexComposition = z
   .object({
     reserve0: uintString("Reserve of asset0, asset decimals"),
     reserve1: uintString("Reserve of asset1, asset decimals"),
-    targetWeight0: weight("Target weight of asset0"),
-    targetWeight1: weight("Target weight of asset1"),
+    targetWeight0: weightNumber("Target weight of asset0"),
+    targetWeight1: weightNumber("Target weight of asset1"),
     valuation: z
       .object({
         price0Usd: uintString("Price of asset0, USD 18 decimals"),
@@ -82,8 +81,8 @@ export const IndexComposition = z
         usdValue0: uintString("Value of reserve0, USD 18 decimals"),
         usdValue1: uintString("Value of reserve1, USD 18 decimals"),
         totalUsdValue: uintString("NAV, USD 18 decimals"),
-        effectiveWeight0: weight("Weight of asset0 by value"),
-        effectiveWeight1: weight("Weight of asset1 by value"),
+        effectiveWeight0: weightNumber("Weight of asset0 by value"),
+        effectiveWeight1: weightNumber("Weight of asset1 by value"),
         needsRebalance: z.boolean().nullable().meta({ description: "Effective weight beyond the rebalance threshold (3%); null before the Index is initialized" }),
         pricedAtBlock: blockNumberString.meta({ description: "Block of the prices (latest NavSnapshot)" }),
         pricedAt: isoDate,
@@ -106,7 +105,7 @@ export const IndexStats = z
     mintVolumeUsdc: uintString("USDC paid by buys in the period, gross, 6 decimals"),
     redeemVolumeUsdc: uintString("USDC paid out by sales in the period, net, 6 decimals"),
     feesUsdc: uintString("Fees of the trades of the period, USDC 6 decimals"),
-    feesCollectedUsdc: uintString("Fees collected since creation, USDC 6 decimals"),
+    feesCollectedUsdc: uintString("Fees collected in the period (FeesCollected events), USDC 6 decimals. The whole history is GET /indexes/{index}/fees"),
     accruedFeesUsdc: uintString("Fees accrued and not collected yet, USDC 6 decimals"),
   })
   .meta({ id: "IndexStats" });

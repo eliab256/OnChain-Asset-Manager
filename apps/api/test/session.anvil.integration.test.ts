@@ -142,7 +142,10 @@ describe.skipIf(probe.client === undefined)(`SIWE and sessions${probe.reason ===
     expect((await db().session.findFirst())?.revokedAt).not.toBeNull();
 
     expect(((await (await request("/v1/session", { headers: { cookie } })).json()) as { data: unknown }).data).toBeNull();
-    expect(await code(await request("/v1/session", { method: "DELETE", headers: { cookie, origin: FRONTEND } }))).toBe("SESSION_REQUIRED");
+    // The revoked cookie gets a 401, and is deleted in the browser on that same answer.
+    const again = await request("/v1/session", { method: "DELETE", headers: { cookie, origin: FRONTEND } });
+    expect(again.headers.get("set-cookie")).toMatch(new RegExp(`^${COOKIE}=; Max-Age=0;`));
+    expect(await code(again)).toBe("SESSION_REQUIRED");
   });
 
   it("refuses a logout from another origin: the session stays", async () => {

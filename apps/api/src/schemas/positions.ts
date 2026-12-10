@@ -1,7 +1,8 @@
 // Output of getUserPositions (api.md §7, route table "Utente"): the chain data of every position of an address, and the
-// slot of the personal data, null until the session exists (step 10) and filled from step 11.
+// personal data of its wallet group (cost and PnL), filled only for a session of that group (roadmap step 11).
 import { z } from "zod";
-import { addressOut, blockNumberString, isoDate, uintString } from "../http/schemas.js";
+import { eventFields } from "../http/events.js";
+import { addressOut, blockNumberString, intString, isoDate, txHashOut, uintString } from "../http/schemas.js";
 
 /** The latest price of the Index's shares in the DB, and the position at that price. */
 export const PositionPrice = z
@@ -30,11 +31,44 @@ export const PublicPosition = z
   })
   .meta({ id: "PublicPosition" });
 
+/** Cost and PnL of some shares of one Index (db.md, "Costo medio e PnL personali"). */
+const costFields = {
+  index: addressOut,
+  balance: uintString("Shares held now, 18 decimals"),
+  costBasisUsd: uintString("Cost of the held shares with a known cost (average-cost method), USD 18 decimals"),
+  unknownCostShares: uintString("Held shares received from another person without a declared price, 18 decimals"),
+  realizedPnlUsd: intString("PnL realized by sales and transfers to other people, on the known-cost part, USD 18 decimals"),
+  valueUsd: uintString("balance × sharePriceUsd of the latest NavSnapshot / 10^18, USD 18 decimals").nullable().meta({
+    description: "balance × sharePriceUsd of the latest NavSnapshot / 10^18, USD 18 decimals. Null while the Index has no NavSnapshot",
+  }),
+  unrealizedPnlUsd: intString("(balance − unknownCostShares) × sharePriceUsd / 10^18 − costBasisUsd, USD 18 decimals").nullable().meta({
+    description: "(balance − unknownCostShares) × sharePriceUsd / 10^18 − costBasisUsd, USD 18 decimals. Null without NavSnapshot",
+  }),
+  pnlUsd: intString("realizedPnlUsd + unrealizedPnlUsd, USD 18 decimals").nullable().meta({
+    description: "realizedPnlUsd + unrealizedPnlUsd, USD 18 decimals. Null without NavSnapshot",
+  }),
+  partial: z.boolean().meta({ description: "unknownCostShares > 0: the PnL covers only the shares with a known cost" }),
+};
+
+export const PersonalWalletPosition = z
+  .object({ wallet: addressOut.meta({ description: "Wallet of the group" }), ...costFields })
+  .meta({ id: "PersonalWalletPosition" });
+
+export const PersonalTotal = z.object(costFields).meta({ id: "PersonalTotal", description: "Sums of the wallet rows of one Index" });
+
+export const PersonalPositions = z
+  .object({
+    wallets: z.array(addressOut).meta({ description: "The wallet group of the address (the address alone without links), sorted" }),
+    positions: z.array(PersonalWalletPosition).meta({ description: "One row per wallet and Index, closed positions included, by Index creation then wallet" }),
+    totals: z.array(PersonalTotal).meta({ description: "One row per Index: the group's total, in the order of positions" }),
+  })
+  .meta({ id: "PersonalPositions" });
+
 export const UserPositions = z
   .object({
     address: addressOut,
     positions: z.array(PublicPosition).meta({ description: "Every position of the address, closed ones included, by Index creation" }),
-    personal: z.null().meta({
+    personal: PersonalPositions.nullable().meta({
       description: "Cost basis and PnL of the address's wallet group. Null without a session of that group (meta.access)",
     }),
   })
@@ -57,10 +91,7 @@ export const ShareTransfer = z
     to: addressOut,
     value: uintString("Shares, 18 decimals"),
     direction: z.enum(["in", "out", "self"]).meta({ description: "Seen from the address of the path" }),
-    blockNumber: blockNumberString,
-    txHash: z.string().regex(/^0x[0-9a-f]{64}$/),
-    logIndex: z.number().int(),
-    timestamp: isoDate,
+    ...eventFields,
   })
   .meta({ id: "ShareTransfer" });
 
@@ -71,6 +102,6 @@ export const UserAllowance = z
     value: uintString("Shares, 18 decimals"),
     unlimited: z.boolean().meta({ description: "value is type(uint256).max: never lowered by transferFrom" }),
     updatedBlock: blockNumberString,
-    updatedTx: z.string().regex(/^0x[0-9a-f]{64}$/),
+    updatedTx: txHashOut,
   })
   .meta({ id: "UserAllowance" });

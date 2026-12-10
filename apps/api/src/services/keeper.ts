@@ -1,12 +1,14 @@
 // Keeper and operations data for the admin page (roadmap step 9), from the DB only. "Now" is the time of the last
 // indexed block (chainTime.ts), as the contracts compare with block.timestamp.
-import { protocolAddresses, type SupportedChainId } from "@oam/abi";
+import { indexAbi, protocolAddresses, type SupportedChainId } from "@oam/abi";
 import type { PrismaClient } from "@oam/db";
 import { isPriceFeedStale } from "@oam/sdk";
+import { encodeErrorResult } from "viem";
 import { afterEvent, EVENT_ORDER, type EventKey } from "../http/events.js";
+import type { IndexActionName } from "../http/schemas.js";
 import { getChainNow } from "./chainTime.js";
 import { decodeReason } from "./history.js";
-import { valuationOf } from "./indexes.js";
+import { latestSnapshots, valuationOf } from "./indexes.js";
 
 /** How many IndexerError rows getIndexerStatus returns. */
 export const RECENT_ERRORS = 20;
@@ -15,11 +17,12 @@ export async function getIndexesToRebalance(prisma: PrismaClient, chainId: numbe
   const rows = await prisma.index.findMany({ where: { chainId, initialized: true }, orderBy: [{ createdBlock: "asc" }, { address: "asc" }] });
   const tokens = await prisma.token.findMany({ where: { chainId, address: { in: rows.flatMap((row) => [row.asset0, row.asset1]) } }, select: { address: true, decimals: true } });
   const decimals = new Map(tokens.map((token) => [token.address, token.decimals]));
+  const snapshots = await latestSnapshots(prisma, chainId, rows.map((row) => row.address));
   const candidates = [];
   for (const row of rows) {
-    const snapshot = await prisma.navSnapshot.findFirst({ where: { chainId, indexAddress: row.address }, orderBy: { blockNumber: "desc" } });
-    const valued = valuationOf(row, snapshot ?? undefined, decimals.get(row.asset0) ?? null, decimals.get(row.asset1) ?? null);
-    if (valued === null || snapshot === null || valued.needsRebalance !== true) continue;
+    const snapshot = snapshots.get(row.address);
+    const valued = valuationOf(row, snapshot, decimals.get(row.asset0) ?? null, decimals.get(row.asset1) ?? null);
+    if (valued === null || snapshot === undefined || valued.needsRebalance !== true) continue;
     const effective = Number(valued.valuation.effectiveWeight0);
     candidates.push({ index: row.address, name: row.name, targetWeight0: row.weight0, effectiveWeight0: effective, deviation: Math.abs(effective - row.weight0), pricedAtBlock: snapshot.blockNumber });
   }
@@ -42,18 +45,28 @@ export function getCollectableFees(prisma: PrismaClient, chainId: number) {
     .then((rows) => rows.map((row) => ({ index: row.address, name: row.name, accruedFees: row.accruedFees })));
 }
 
-type ActionName = "INITIALIZE" | "REBALANCE" | "PROPOSE_WEIGHTS" | "EXECUTE_WEIGHTS" | "CANCEL_WEIGHTS" | "COLLECT_FEES";
+/**
+ * IndexActionFailed rows that are skips, not failures (db.md, "Origine ed esito di Rebalance" and "Fee da raccogliere a
+ * zero"): a rebalance of an Index already within threshold and a fee collection with nothing accrued. Both errors have
+ * no arguments, so their encoding is the 4-byte selector, taken from the ABI rather than written by hand.
+ */
+const SKIPS = [
+  { action: "REBALANCE" as const, reasonData: { startsWith: encodeErrorResult({ abi: indexAbi, errorName: "Index__RebalanceNotNeeded" }) } },
+  { action: "COLLECT_FEES" as const, reasonData: { startsWith: encodeErrorResult({ abi: indexAbi, errorName: "Index__NoFeesToCollect" }) } },
+];
+
 
 /**
  * Failed actions: IndexActionFailed rows and the failed rebalances inside a weight update, merged in the event order.
- * Both lists are read with the same cursor and `take`, then merged and cut: the page is exact (keyset on both).
+ * Both lists are read with the same cursor and `take`, then merged and cut: the page is exact (keyset on both). The
+ * skips are left out in the query, not after it, so that a page is never short.
  */
-export async function getFailedActions(prisma: PrismaClient, chainId: number, filters: { action?: ActionName | undefined; index?: string | undefined }, take: number, after: EventKey | undefined) {
+export async function getFailedActions(prisma: PrismaClient, chainId: number, filters: { action?: IndexActionName | undefined; index?: string | undefined }, take: number, after: EventKey | undefined) {
   const byIndex = filters.index === undefined ? {} : { indexAddress: filters.index };
   const wantsRebalances = filters.action === undefined || filters.action === "EXECUTE_WEIGHTS";
   const [actions, rebalances] = await Promise.all([
     prisma.indexActionLog.findMany({
-      where: { chainId, success: false, ...byIndex, ...(filters.action === undefined ? {} : { action: filters.action }), ...afterEvent(after) },
+      where: { chainId, success: false, NOT: SKIPS, ...byIndex, ...(filters.action === undefined ? {} : { action: filters.action }), ...afterEvent(after) },
       orderBy: [...EVENT_ORDER],
       take,
     }),

@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { eventCursorKey, eventKeyOf } from "../http/events.js";
 import { listRoute, resourceRoute } from "../http/route.js";
-import { addressIn, uintString } from "../http/schemas.js";
+import { addressIn, addressOut, IndexActionName, uintString } from "../http/schemas.js";
 import {
   IndexAction,
   MultisigInfo,
@@ -36,7 +36,6 @@ import {
 const txIdParam = z.string().regex(/^\d+$/).transform(BigInt).meta({ description: "Id of the MultiSig transaction" });
 const bytes32In = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform((value) => value.toLowerCase()).meta({ description: "bytes32, hex" });
 const booleanQuery = z.enum(["true", "false"]).transform((value) => value === "true");
-export const INDEX_ACTIONS = ["INITIALIZE", "REBALANCE", "PROPOSE_WEIGHTS", "EXECUTE_WEIGHTS", "CANCEL_WEIGHTS", "COLLECT_FEES"] as const;
 
 export const getRolesRoute = resourceRoute({
   operationId: "getRoles",
@@ -115,7 +114,7 @@ export const getTimelockOperationsRoute = listRoute({
   keyOf: (row) => ({ b: row.scheduledBlock.toString(), id: row.operationId }),
   extraMeta: {
     shape: {
-      timelock: z.object({ address: z.string(), minDelay: uintString("Current minimum delay, seconds").nullable() }).meta({ description: "The TimelockController and its minDelay (TimelockConfig)" }),
+      timelock: z.object({ address: addressOut, minDelay: uintString("Current minimum delay, seconds").nullable() }).meta({ description: "The TimelockController and its minDelay (TimelockConfig)" }),
     },
     load: (_input, ctx) => getTimelockInfo(ctx.prisma, ctx.chainId),
   },
@@ -183,7 +182,7 @@ export const getIndexActionsLogRoute = listRoute({
   query: {
     index: addressIn.optional().meta({ description: "Only this Index" }),
     caller: addressIn.optional().meta({ description: "Only this caller" }),
-    action: z.enum(INDEX_ACTIONS).optional(),
+    action: IndexActionName.optional(),
     success: booleanQuery.optional().meta({ description: "true or false" }),
   },
   item: IndexAction,

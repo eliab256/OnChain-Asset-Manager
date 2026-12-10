@@ -1,7 +1,7 @@
 // Output schemas of admin and governance (api.md §7, table "Admin e governance"; roadmap step 8).
 import { z } from "zod";
 import { eventFields } from "../http/events.js";
-import { addressOut, blockNumberString, intString, isoDate, txHashOut, uintString } from "../http/schemas.js";
+import { addressOut, blockNumberString, IndexActionName, intString, isoDate, txHashOut, uintString } from "../http/schemas.js";
 import { decodedError } from "./history.js";
 
 const bytes32 = z.string().regex(/^0x[0-9a-f]{64}$/);
@@ -167,7 +167,7 @@ export const IndexAction = z
   .object({
     index: addressOut,
     caller: addressOut,
-    action: z.enum(["INITIALIZE", "REBALANCE", "PROPOSE_WEIGHTS", "EXECUTE_WEIGHTS", "CANCEL_WEIGHTS", "COLLECT_FEES"]),
+    action: IndexActionName,
     success: z.boolean(),
     reasonData: z.string().nullable(),
     error: decodedError,

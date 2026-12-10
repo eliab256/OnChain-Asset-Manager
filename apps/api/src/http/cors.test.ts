@@ -25,6 +25,8 @@ describe("CORS", () => {
 
     expect(res.headers.get("access-control-allow-origin")).toBe(FRONTEND);
     expect(res.headers.get("access-control-allow-credentials")).toBe("true");
+    // Retry-After of a 429 is not CORS-safelisted: without this the front-end reads null.
+    expect(res.headers.get("access-control-expose-headers")).toBe("Retry-After");
     expect(res.headers.get("vary")).toContain("Origin");
   });
 
@@ -35,6 +37,7 @@ describe("CORS", () => {
 
     expect(res.headers.get("access-control-allow-origin")).toBeNull();
     expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+    expect(res.headers.get("access-control-expose-headers")).toBeNull();
     expect(res.headers.get("vary")).toContain("Origin");
   });
 

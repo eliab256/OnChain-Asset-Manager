@@ -1,12 +1,12 @@
 // User, governance and keeper routes on rows written through Prisma (roadmap steps 7-9): cursors inside one block,
 // transfer directions, computed states (ready, blocked, executable, stale), merges and lookups that a single anvil
 // scenario does not reach.
-import { protocolAddresses } from "@oam/abi";
-import { keccak256, toHex, zeroAddress, zeroHash } from "viem";
+import { indexAbi, protocolAddresses } from "@oam/abi";
+import { encodeErrorResult, keccak256, toHex, zeroAddress, zeroHash } from "viem";
 import { describe, expect, it } from "vitest";
 import { allPages, useApp } from "./helpers/app.js";
 import { useTestDatabase } from "./helpers/db.js";
-import { address, at, CHAIN, createActionLog, createIndex, createRebalance, createTrade, createTransfer, setHead, txHash } from "./helpers/rows.js";
+import { address, at, CHAIN, createActionLog, createIndex, createRebalance, createSnapshot, createTokens, createTrade, createTransfer, setHead, txHash } from "./helpers/rows.js";
 
 const INDEX = address(0x1001);
 const USER = address(0x5001);
@@ -45,6 +45,20 @@ describe("user routes", () => {
     expect(all.data.map((t) => t.direction)).toEqual(["self", "in", "out"]);
     expect((await get<Page<{ direction: string }>>(`${v1}/users/${USER}/transfers?direction=in`)).data.map((t) => t.direction)).toEqual(["self", "in"]);
     expect((await get<Page<{ direction: string }>>(`${v1}/users/${USER}/transfers?direction=out`)).data.map((t) => t.direction)).toEqual(["self", "out"]);
+  });
+
+  it("lists the open positions only, by Index creation", async () => {
+    await createIndex(db(), { address: INDEX, createdBlock: 5n });
+    await createIndex(db(), { address: address(0x1002), createdBlock: 2n });
+    await createIndex(db(), { address: address(0x1003), createdBlock: 1n });
+    const position = (index: string, balance: string) => db().position.create({ data: { chainId: CHAIN, indexAddress: index, user: USER, balance, updatedBlock: 1n } });
+    await position(INDEX, "7");
+    await position(address(0x1002), "3");
+    await position(address(0x1003), "0");
+
+    const { data } = await get<{ data: { index: string; balance: string }[] }>(`${v1}/users/${USER}/balances`);
+
+    expect(data.map((b) => `${b.index.slice(-4)}:${b.balance}`)).toEqual(["1002:3", "1001:7"]);
   });
 
   it("marks an unlimited allowance and leaves out the zero ones", async () => {
@@ -149,6 +163,60 @@ describe("governance routes", () => {
     expect((await get<Page<unknown>>(`${v1}/index-actions?success=true&action=COLLECT_FEES`)).data).toHaveLength(1);
   });
 
+  it("tells an overwritten proposal from an explicit cancel in the feed history, per transaction and asset", async () => {
+    const manager = lower(deployment.priceFeedManager);
+    const [assetA, assetB] = [address(0xa0), address(0xa1)];
+    const [feedOld, feedNew, feedB] = [address(0xf1), address(0xf2), address(0xf3)];
+    const raw = (eventName: string, block: bigint, tx: string, logIndex: number, args: object) =>
+      db().rawEvent.create({ data: { chainId: CHAIN, blockNumber: block, blockHash: txHash(), txHash: tx, logIndex, timestamp: at(Number(block)), address: manager, eventName, args } });
+    const proposal = (asset: string, feed: string, block: bigint, closedTxHash: string, overwritten: boolean) =>
+      db().priceFeedProposal.create({
+        data: { chainId: CHAIN, asset, feed, maxDelay: 3600, executableAt: at(10), expiresAt: at(20), status: "CANCELLED", blockNumber: block, txHash: txHash(), logIndex: 0, timestamp: at(Number(block)), closedBlock: 3n, closedTxHash, closedAt: at(3), overwritten },
+      });
+    const [overwrite, cancel] = [txHash(), txHash()];
+    await raw("PriceFeedRegistered", 1n, txHash(), 0, { asset: assetA, feed: feedOld, maxDelay: "3600" });
+    await raw("PriceFeedUpdateProposed", 2n, txHash(), 0, { asset: assetA, feed: feedNew, maxDelay: "3600" });
+    // Block 3, one transaction: the open proposal of A is cancelled and a new one written (an overwrite)…
+    await raw("PriceFeedUpdateCancelled", 3n, overwrite, 0, { asset: assetA, cancelledFeed: feedNew, cancelledMaxDelay: "3600" });
+    await raw("PriceFeedUpdateProposed", 3n, overwrite, 1, { asset: assetA, feed: feedOld, maxDelay: "7200" });
+    // …and another transaction cancels B's proposal on purpose.
+    await raw("PriceFeedUpdateCancelled", 3n, cancel, 2, { asset: assetB, cancelledFeed: feedB, cancelledMaxDelay: "60" });
+    await proposal(assetA, feedNew, 2n, overwrite, true);
+    await proposal(assetB, feedB, 2n, cancel, false);
+    // A cancelled proposal of B closed in the overwrite tx of A must not leak onto A's row (the key is tx and asset).
+    await proposal(assetB, feedB, 1n, overwrite, false);
+
+    const rows = await allPages<{ event: string; asset: string; feed: string; maxDelay: number; overwritten: boolean | null; previousFeed: string | null }>((p) => get(p), `${v1}/price-feeds/history`, 2);
+
+    expect(rows.map((r) => `${r.event}:${r.asset.slice(-2)}:${String(r.overwritten)}`)).toEqual([
+      "CANCELLED:a1:false",
+      "PROPOSED:a0:null",
+      "CANCELLED:a0:true",
+      "PROPOSED:a0:null",
+      "REGISTERED:a0:null",
+    ]);
+    expect(rows[2]).toMatchObject({ feed: feedNew, maxDelay: 3600 });
+    const onlyB = await get<Page<{ asset: string }>>(`${v1}/price-feeds/history?asset=${assetB}`);
+    expect(onlyB.data.map((r) => r.asset)).toEqual([assetB]);
+  });
+
+  it("lists the open and the expired feed proposals, newest first, and filters them", async () => {
+    const proposal = (asset: string, status: "PENDING" | "EXPIRED" | "CANCELLED" | "EXECUTED", block: bigint) =>
+      db().priceFeedProposal.create({
+        data: { chainId: CHAIN, asset, feed: address(0xf1), maxDelay: 3600, executableAt: at(10), expiresAt: at(20), status, blockNumber: block, txHash: txHash(), logIndex: 0, timestamp: at(Number(block)) },
+      });
+    await proposal(address(0xa0), "PENDING", 4n);
+    await proposal(address(0xa1), "EXPIRED", 3n);
+    await proposal(address(0xa2), "CANCELLED", 2n);
+    await proposal(address(0xa3), "EXECUTED", 1n);
+
+    const all = await get<{ data: { asset: string; status: string }[] }>(`${v1}/price-feeds/proposals`);
+    const expired = await get<{ data: { asset: string }[] }>(`${v1}/price-feeds/proposals?status=EXPIRED`);
+
+    expect(all.data.map((p) => `${p.asset.slice(-2)}:${p.status}`)).toEqual(["a0:PENDING", "a1:EXPIRED"]);
+    expect(expired.data.map((p) => p.asset)).toEqual([address(0xa1)]);
+  });
+
   it("lists the protocol contracts of deployments/31337.json", async () => {
     const { data } = await get<{ data: { startBlock: string; contracts: { name: string; address: string }[] } }>(`${v1}/contracts`);
 
@@ -173,6 +241,59 @@ describe("keeper routes", () => {
 
     expect(rows.map((r) => `${r.blockNumber}:${r.source}`)).toEqual(["3:ACTION", "2:WEIGHTS_UPDATE_REBALANCE", "1:ACTION"]);
     expect((await get<Page<unknown>>(`${v1}/keeper/failed-actions?action=COLLECT_FEES`)).data).toHaveLength(1);
+  });
+
+  it("leaves out the skips (rebalance not needed, no fees to collect) in the query, so the pages stay full", async () => {
+    const notNeeded = encodeErrorResult({ abi: indexAbi, errorName: "Index__RebalanceNotNeeded" });
+    const noFees = encodeErrorResult({ abi: indexAbi, errorName: "Index__NoFeesToCollect" });
+    await createIndex(db(), { address: INDEX });
+    await createActionLog(db(), INDEX, { blockNumber: 1n, timestamp: at(1) }, { reasonData: "0xdeadbeef" });
+    await createActionLog(db(), INDEX, { blockNumber: 2n, timestamp: at(2) }, { action: "REBALANCE", reasonData: notNeeded });
+    await createActionLog(db(), INDEX, { blockNumber: 3n, timestamp: at(3) }, { action: "COLLECT_FEES", reasonData: noFees });
+    // The same selector under another action is not a skip: db.md pairs each error with its action.
+    await createActionLog(db(), INDEX, { blockNumber: 4n, timestamp: at(4) }, { action: "EXECUTE_WEIGHTS", reasonData: notNeeded });
+    await createActionLog(db(), INDEX, { blockNumber: 5n, timestamp: at(5) }, { action: "REBALANCE", reasonData: notNeeded });
+
+    const rows = await allPages<{ blockNumber: string; action: string }>((p) => get(p), `${v1}/keeper/failed-actions`, 1);
+
+    expect(rows.map((r) => `${r.blockNumber}:${r.action}`)).toEqual(["4:EXECUTE_WEIGHTS", "1:REBALANCE"]);
+    // With limit 1 the first page is full even though the two newest rows are skips.
+    expect((await get<Page<{ blockNumber: string }>>(`${v1}/keeper/failed-actions?limit=1`)).data.map((r) => r.blockNumber)).toEqual(["4"]);
+  });
+
+  it("lists the Indexes with fees to collect, largest first, without the empty ones", async () => {
+    await createIndex(db(), { address: INDEX, accruedFees: "5" });
+    await createIndex(db(), { address: address(0x1002), accruedFees: "900" });
+    await createIndex(db(), { address: address(0x1003), accruedFees: "0" });
+
+    const { data } = await get<{ data: { index: string; accruedFees: string }[] }>(`${v1}/keeper/collectable-fees`);
+
+    expect(data.map((f) => `${f.index.slice(-4)}:${f.accruedFees}`)).toEqual(["1002:900", "1001:5"]);
+  });
+
+  it("proposes for a rebalance only an initialized Index far from its weights, valued at its latest snapshot", async () => {
+    // Assets of createIndex: WETH (18 decimals, 2,000 USD in createSnapshot) and WBTC (8 decimals, 60,000 USD).
+    await createTokens(db());
+    const e18 = 10n ** 18n;
+    const reserves = (wbtc: bigint) => ({ reserve0: e18.toString(), reserve1: wbtc.toString(), totalSupply: e18.toString() });
+    const balanced = address(0x1002);
+    const notInitialized = address(0x1003);
+    // 1 WETH (2,000 USD) against 1 WBTC (60,000 USD): about 3% / 97% for 50% / 50% targets.
+    await createIndex(db(), { address: INDEX, initialized: true, ...reserves(100_000_000n) });
+    // 1 WETH against 2,000 / 60,000 WBTC: on target.
+    await createIndex(db(), { address: balanced, initialized: true, ...reserves(3_333_333n) });
+    await createIndex(db(), { address: notInitialized, initialized: false, ...reserves(100_000_000n) });
+    for (const index of [INDEX, balanced, notInitialized]) {
+      // An older snapshot at other prices: the latest one is the one used.
+      await createSnapshot(db(), index, 1n, at(1), { price0Usd: (60_000n * e18).toString(), price1Usd: (2_000n * e18).toString() });
+      await createSnapshot(db(), index, 2n, at(2));
+    }
+
+    const { data } = await get<{ data: { index: string; targetWeight0: number; effectiveWeight0: number; pricedAtBlock: string }[] }>(`${v1}/keeper/rebalance-candidates`);
+
+    expect(data.map((c) => c.index)).toEqual([INDEX]);
+    expect(data[0]).toMatchObject({ targetWeight0: 500_000, pricedAtBlock: "2" });
+    expect(data[0]?.effectiveWeight0).toBeLessThan(50_000);
   });
 
   it("finds weight updates executable at the time of the last indexed block, the bound included", async () => {

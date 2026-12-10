@@ -4,8 +4,8 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { createPrismaClient, type PrismaClient } from "@oam/db";
-import { startServiceProcess, type ServiceProcess } from "@oam/node-utils";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { logger, startServiceProcess, type ServiceProcess } from "@oam/node-utils";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { testDatabaseUrl } from "./helpers/env.js";
 import { closedPort, serve } from "./helpers/http.js";
@@ -40,6 +40,29 @@ describe("/readyz on a real database", () => {
       expect(res.status).toBe(503);
       expect(await res.json()).toEqual({ status: "not_ready", database: "unreachable", draining: false });
     } finally {
+      await server.close();
+      await down.$disconnect();
+    }
+  });
+
+  it("answers 503 DB_UNAVAILABLE with Retry-After on /v1 when the database is down, with at most one warn and no error in the log", async () => {
+    const down = createPrismaClient(`postgresql://oam:oam@127.0.0.1:${await closedPort()}/oam_test`);
+    const server = await serve(createApp({ prisma: down, chains: new Map(), frontendOrigin: "http://localhost:5173" }));
+    const warn = vi.spyOn(logger, "warn");
+    const error = vi.spyOn(logger, "error");
+    try {
+      // The rate limiter is the first query of every /v1 request (a raw query), the route's own a Prisma model query.
+      for (const path of ["/v1/31337/indexes", "/v1/session", "/v1/31337/indexes"]) {
+        const res = await server.request(path);
+        expect(res.status, path).toBe(503);
+        expect(res.headers.get("retry-after")).toBe("5");
+        expect(((await res.json()) as { code: string }).code).toBe("DB_UNAVAILABLE");
+      }
+      expect(error).not.toHaveBeenCalled();
+      expect(warn.mock.calls.filter(([message]) => message.startsWith("database unavailable")).length).toBeLessThanOrEqual(1);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
       await server.close();
       await down.$disconnect();
     }

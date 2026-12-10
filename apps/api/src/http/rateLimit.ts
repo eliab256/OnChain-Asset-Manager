@@ -27,7 +27,10 @@ export type RateLimits = {
 export const DEFAULT_RATE_LIMITS: RateLimits = { global: 30_000, client: 300, network: 1500, nonce: 10, verify: 10 };
 const WINDOW_MS = 60_000;
 
-/** The per-route counters: method and path under the /v1 mount. */
+/**
+ * The per-route counters: method and path under the /v1 mount. The comparison is exact, and it holds because the
+ * routers of route.ts are case-sensitive and strict: /siwe/Nonce or /siwe/nonce/ reach no route (404).
+ */
 const ROUTE_COUNTERS: { method: string; path: string; name: "nonce" | "verify" }[] = [
   { method: "GET", path: "/siwe/nonce", name: "nonce" },
   { method: "POST", path: "/siwe/verify", name: "verify" },

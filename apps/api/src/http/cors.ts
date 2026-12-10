@@ -8,6 +8,11 @@ import type { RequestHandler } from "express";
 const ALLOWED_METHODS = "GET, POST, DELETE";
 /** The only request header a client sets beyond the simple ones: JSON bodies. */
 const ALLOWED_HEADERS = "Content-Type";
+/**
+ * Response headers a page of the front-end may read beyond the CORS-safelisted ones: Retry-After of a 429, so the
+ * front-end can tell the user how long to wait instead of retrying (a refused request counts too).
+ */
+const EXPOSED_HEADERS = "Retry-After";
 /** How long the browser may reuse a preflight answer, in seconds. */
 const PREFLIGHT_MAX_AGE_S = 600;
 
@@ -19,6 +24,7 @@ export function cors(frontendOrigin: string): RequestHandler {
     if (allowed) {
       res.set("Access-Control-Allow-Origin", frontendOrigin);
       res.set("Access-Control-Allow-Credentials", "true");
+      res.set("Access-Control-Expose-Headers", EXPOSED_HEADERS);
     }
     if (req.method === "OPTIONS" && req.headers["access-control-request-method"] !== undefined) {
       if (allowed) {

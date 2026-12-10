@@ -48,23 +48,35 @@ export function clearSessionCookie(res: Response): void {
   res.append("Set-Cookie", `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`);
 }
 
+/**
+ * The session of an `access: "session"` route, where the builder has already answered 401 without one: narrows the
+ * type, and fails loudly if a route is ever declared public by mistake.
+ */
+export function requireSession(session: SessionInfo | undefined): SessionInfo {
+  if (session === undefined) throw new Error('access: "session" route reached without a session');
+  return session;
+}
+
 /** Token shape: base64url of 32 bytes. Anything else is not looked up in the DB. */
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 
 /**
  * Loads the session of the cookie into res.locals.session when it matches a Session that is not revoked and not
  * expired. A missing, malformed, unknown, revoked or expired cookie just means no session: the route decides whether
- * it needs one (401 SESSION_REQUIRED).
+ * it needs one (401 SESSION_REQUIRED). A session cookie that opens nothing is deleted in the browser on the same
+ * answer, so a logout with an expired or revoked cookie (a 401) still leaves the browser clean.
  */
 export function sessionLoader(prisma: PrismaClient, now: () => Date = () => new Date()): RequestHandler {
   return async (req, res, next) => {
     const token = readCookie(req.headers.cookie, SESSION_COOKIE);
-    if (token === undefined || !TOKEN_SHAPE.test(token)) return next();
-    const session = await findValidSession(prisma, hashToken(token), now());
-    if (session !== null) {
-      res.locals["session"] = session;
-      await touchSession(prisma, session.tokenHash, now());
+    if (token === undefined) return next();
+    const session = TOKEN_SHAPE.test(token) ? await findValidSession(prisma, hashToken(token), now()) : null;
+    if (session === null) {
+      clearSessionCookie(res);
+      return next();
     }
+    res.locals["session"] = session;
+    await touchSession(prisma, session.tokenHash, now());
     next();
   };
 }

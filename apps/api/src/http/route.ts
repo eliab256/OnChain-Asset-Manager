@@ -69,7 +69,7 @@ export type ResourceSpec<S extends Scope, P extends Shape, Q extends Shape, B ex
   response: R;
   /**
    * The answer has personal data (api.md §7, "Campi personali"): `data.personal` is null without access, and meta gets
-   * `access`. Until the session middleware (step 10) every request is "public".
+   * `access`, "owner" when the handler filled `personal` and "public" otherwise.
    */
   personal?: true;
   handler: (input: Input<P, Q, B>, ctx: RouteContext<S>) => Promise<z.input<R>>;
@@ -212,8 +212,8 @@ export function resourceRoute<S extends Scope, P extends Shape = Record<never, n
       // could name a block the data do not contain yet, and the front-end would stop waiting for its transaction.
       const meta = await chainMeta(ctx);
       const data = await spec.handler(input, ctx as RouteContext<S>);
-      // No session yet (step 10): personal data are never filled, so every answer is "public".
-      const access = spec.personal === true ? { access: "public" as const } : {};
+      // meta.access follows the data: "owner" exactly when the handler filled `personal`, so the two cannot disagree.
+      const access = spec.personal === true ? { access: (data as { personal?: unknown }).personal == null ? ("public" as const) : ("owner" as const) } : {};
       return serialize(schemas.response, { data, meta: { ...meta, ...access } }, spec.operationId);
     },
   };
@@ -307,8 +307,10 @@ export function buildRouters(
   routes: readonly RouteDefinition[],
   deps: { prisma: PrismaClient; chains: ChainClients; frontendOrigin: string; now: () => Date },
 ): { global: Router; chain: Router } {
-  const global = Router();
-  const chain = Router({ mergeParams: true });
+  // Exact paths only: no case folding, no trailing slash. The rate limiter recognizes the routes with their own limit
+  // (getSiweNonce, verifySiwe) by req.path, so any other spelling the router accepted would skip that limit.
+  const global = Router({ caseSensitive: true, strict: true });
+  const chain = Router({ mergeParams: true, caseSensitive: true, strict: true });
   chain.use(checkChainId);
   for (const route of routes) {
     const router = route.scope === "chain" ? chain : global;

@@ -35,6 +35,16 @@ export function intString(description: string) {
     .meta({ description, example: "-1500000000000000000" });
 }
 
+/** A weight of an Index as a JSON number in units of 1e6 (1_000_000 = 100%), like the contracts. */
+export function weightNumber(description: string) {
+  return z.number().int().min(0).max(1_000_000).meta({ description: `${description}, 1_000_000 = 100%` });
+}
+
+/** The actions of IndexActionTriggered / IndexActionFailed, as the IndexAction enum of the DB. */
+export const INDEX_ACTIONS = ["INITIALIZE", "REBALANCE", "PROPOSE_WEIGHTS", "EXECUTE_WEIGHTS", "CANCEL_WEIGHTS", "COLLECT_FEES"] as const;
+export const IndexActionName = z.enum(INDEX_ACTIONS).meta({ id: "IndexActionName" });
+export type IndexActionName = z.infer<typeof IndexActionName>;
+
 /** A block number (BigInt in the DB) as a decimal string. */
 export const blockNumberString = z
   .bigint()

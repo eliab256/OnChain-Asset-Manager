@@ -2,19 +2,18 @@
 // does not use them (it reads the chain with the SDK): they feed the admin page.
 import { z } from "zod";
 import { eventFields } from "../http/events.js";
-import { addressOut, blockNumberString, isoDate, txHashOut, uintString } from "../http/schemas.js";
+import { addressOut, blockNumberString, IndexActionName, isoDate, txHashOut, uintString, weightNumber } from "../http/schemas.js";
 import { decodedError } from "./history.js";
 import { WeightProposal } from "./indexes.js";
 
-const weight = (description: string) => z.number().int().min(0).max(1_000_000).meta({ description: `${description}, 1_000_000 = 100%` });
 
 export const RebalanceCandidate = z
   .object({
     index: addressOut,
     name: z.string(),
-    targetWeight0: weight("Target weight of asset0"),
-    effectiveWeight0: weight("Weight of asset0 by value"),
-    deviation: weight("|effective − target| of asset0; a rebalance is needed beyond 3%"),
+    targetWeight0: weightNumber("Target weight of asset0"),
+    effectiveWeight0: weightNumber("Weight of asset0 by value"),
+    deviation: weightNumber("|effective − target| of asset0; a rebalance is needed beyond 3%"),
     pricedAtBlock: blockNumberString,
   })
   .meta({ id: "RebalanceCandidate" });
@@ -34,7 +33,7 @@ export const FailedAction = z
     source: z.enum(["ACTION", "WEIGHTS_UPDATE_REBALANCE"]).meta({ description: "ACTION: IndexActionFailed of the IndexManager; WEIGHTS_UPDATE_REBALANCE: the rebalance inside an executed weight update" }),
     index: addressOut,
     caller: addressOut.nullable(),
-    action: z.enum(["INITIALIZE", "REBALANCE", "PROPOSE_WEIGHTS", "EXECUTE_WEIGHTS", "CANCEL_WEIGHTS", "COLLECT_FEES"]),
+    action: IndexActionName,
     reasonData: z.string().nullable(),
     error: decodedError,
     ...eventFields,

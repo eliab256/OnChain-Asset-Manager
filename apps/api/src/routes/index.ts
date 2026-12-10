@@ -34,6 +34,7 @@ import {
   getKeeperAttemptsRoute,
   getStalePriceFeedsRoute,
 } from "./keeper.js";
+import { getLinkedWalletsRoute, getPendingTransferCostsRoute, getUserNotificationsRoute, markNotificationsReadRoute } from "./me.js";
 import { getSessionRoute, getSiweNonceRoute, logoutAllRoute, logoutRoute, verifySiweRoute } from "./session.js";
 import { getUserAllowancesRoute, getUserBalancesRoute, getUserPositionsRoute, getUserTradesRoute, getUserTransfersRoute } from "./users.js";
 
@@ -57,12 +58,16 @@ export const apiRoutes: readonly RouteDefinition[] = [
   getUserTradesRoute,
   getUserTransfersRoute,
   getUserAllowancesRoute,
+  getUserNotificationsRoute,
+  markNotificationsReadRoute,
+  getPendingTransferCostsRoute,
   // Session (global: valid on every chain)
   getSiweNonceRoute,
   verifySiweRoute,
   getSessionRoute,
   logoutRoute,
   logoutAllRoute,
+  getLinkedWalletsRoute,
   // Admin and governance
   getRolesRoute,
   getRoleHistoryRoute,

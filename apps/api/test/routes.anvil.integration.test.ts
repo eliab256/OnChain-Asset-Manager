@@ -1,6 +1,8 @@
 // Every /v1 read route on data written by the real indexer from a scenario on anvil (roadmap Part B): two buys, a transfer, an
 // approve, a sale and a price move, then the indexer as a child process up to the last block. Every route must answer,
-// with no amount as a JSON number, and the figures that the chain also has must match it.
+// with no amount as a JSON number, and the figures that the chain also has must match it. The session routes answer
+// with a session of the receiver of the transfer (roadmap step 11): its pending transfer, its notification and its
+// unknown-cost shares come from the indexer's rows.
 import { fileURLToPath } from "node:url";
 import { protocolAddresses } from "@oam/abi";
 import type { PrismaClient } from "@oam/db";
@@ -10,6 +12,7 @@ import { ANVIL_CHAIN_ID, prepareMint, probeAnvil, type Minter } from "@oam/test-
 import { createTestClient, erc20Abi, http, type Address, type Hex } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createChainClients } from "../src/chain.js";
+import { hashToken, SESSION_COOKIE } from "../src/http/session.js";
 import { openApiPath } from "../src/openapi.js";
 import { apiRoutes } from "../src/routes/index.js";
 import { useApp } from "./helpers/app.js";
@@ -26,7 +29,7 @@ const v1 = `/v1/${ANVIL_CHAIN_ID}`;
 const NUMBER_FIELDS = new Set([
   "chainId", "logIndex", "sharesDecimals", "weight0", "weight1", "initialWeight0", "initialWeight1", "targetWeight0", "targetWeight1", "effectiveWeight0", "effectiveWeight1",
   "oldWeight0", "oldWeight1", "newWeight0", "newWeight1", "deviation", "feePercentage", "holderCount", "decimals", "count", "mintCount", "redeemCount",
-  "maxDelay", "confirmations", "validSignatures", "requiredConfirmations", "transactionCount", "pendingCount", "nonce", "callIndex", "blocksPerSecond", "eventsPerSecond",
+  "maxDelay", "confirmations", "required", "executableAt", "lastUpdatedAt", "readyAt", "validSignatures", "requiredConfirmations", "transactionCount", "pendingCount", "nonce", "callIndex", "blocksPerSecond", "eventsPerSecond",
 ]);
 
 async function waitForCheckpoint(prisma: PrismaClient, block: bigint, timeoutMs = 90_000): Promise<void> {
@@ -89,7 +92,17 @@ describe.skipIf(probe.client === undefined)(`every route on the indexer's data f
     const allowanceOf = (owner: Address, spender: Address) => minter.publicClient.readContract({ ...at, functionName: "allowance", args: [owner, spender] });
     const now = new Date(Number((await minter.publicClient.getBlock({ blockNumber: lastBlock })).timestamp) * 1000);
     const range = `from=${new Date(now.getTime() - 300 * 86_400_000).toISOString()}&to=${new Date(now.getTime() + 86_400_000).toISOString()}`;
-    const multiSigTxId = (await db().multisigTransaction.findFirst({ orderBy: { txId: "asc" } }))?.txId.toFixed() ?? "0";
+    // The snapshot of make snapshot has MultiSig proposals (6 on 2026-12-10): getMultisigTransaction must be tried on a
+    // real one, so a snapshot without them fails here instead of skipping the route.
+    const firstMultiSigTx = await db().multisigTransaction.findFirst({ orderBy: { txId: "asc" } });
+    expect(firstMultiSigTx, "the anvil snapshot has no MultiSig proposal").not.toBeNull();
+    const multiSigTxId = firstMultiSigTx?.txId.toFixed() ?? "0";
+    // A session of `other`, who received shares from `buyer`: the row the SIWE flow would write (session.anvil covers it).
+    const token = "t".repeat(43);
+    await db().session.create({
+      data: { tokenHash: hashToken(token), address: other.toLowerCase(), chainId: ANVIL_CHAIN_ID, issuedAt: new Date(), expiresAt: new Date(Date.now() + 3_600_000), lastSeenAt: new Date() },
+    });
+    const session = { cookie: `${SESSION_COOKIE}=${token}` };
 
     // One path per route, with the parameters of this scenario.
     const sample: Record<string, string> = {
@@ -100,14 +113,14 @@ describe.skipIf(probe.client === undefined)(`every route on the indexer's data f
     };
     const extraQuery: Record<string, string> = { getIndexNavHistory: range, getAssetPriceHistory: range };
     const answers = new Map<string, Record<string, unknown>>();
-    // Every read route; the writes (SIWE and sessions) have their own file, session.anvil.integration.test.ts.
+    // Every read route, the session ones with the session of `other`; the writes of SIWE and sessions have their own
+    // file, session.anvil.integration.test.ts.
     for (const route of apiRoutes.filter((r) => r.method === "get")) {
       const path = openApiPath(route)
         .replace("{chainId}", String(ANVIL_CHAIN_ID))
         .replace(/\{(\w+)\}/g, (_m, name: string) => sample[name] ?? "");
       const query = extraQuery[route.operationId];
-      const expected = route.operationId === "getMultisigTransaction" && multiSigTxId === "0" && (await db().multisigTransaction.count()) === 0 ? 404 : 200;
-      const body = await get(query === undefined ? path : `${path}?${query}`, expected);
+      const body = await get(query === undefined ? path : `${path}?${query}`, 200, route.access === "session" ? session : undefined);
       answers.set(route.operationId, body);
       const numbers = numberPaths(body).filter((p) => !NUMBER_FIELDS.has(p.split(".").at(-1) ?? ""));
       expect(numbers, `${route.operationId}: amounts must be strings`).toEqual([]);
@@ -134,6 +147,25 @@ describe.skipIf(probe.client === undefined)(`every route on the indexer's data f
     expect(transfers).toContainEqual(expect.objectContaining({ direction: "out", to: other.toLowerCase() }));
     const allowance = (data("getUserAllowances") as { spender: string; value: string }[]).find((a) => a.spender === other.toLowerCase());
     expect(allowance?.value).toBe((await allowanceOf(buyer, other)).toString());
+
+    // Personal data of `other`: the shares from `buyer` have no declared price, so they are pending, notified and of
+    // unknown cost. The session sees its own group (itself alone) and not `buyer`'s positions.
+    const received = transfers.find((t) => t.to === other.toLowerCase()) as { value: string; from: string } | undefined;
+    expect(data("getPendingTransferCosts")).toEqual([expect.objectContaining({ from: buyer.toLowerCase(), to: other.toLowerCase(), value: received?.value })]);
+    const notifications = data("getUserNotifications") as { type: string; payload: { from?: string }; recipients: string[] }[];
+    const receivedPayload: unknown = expect.objectContaining({ from: buyer.toLowerCase(), shares: received?.value });
+    expect(notifications).toContainEqual(expect.objectContaining({ type: "SHARES_RECEIVED", recipients: [other.toLowerCase()], payload: receivedPayload }));
+    expect(notifications.map((n) => n.type)).toContain("TRADE_CONFIRMED");
+    expect(data("getLinkedWallets")).toEqual({ wallets: [{ address: other.toLowerCase(), linkedAt: null }] });
+    const buyerMeta = answers.get("getUserPositions")?.["meta"] as { access: string } | undefined;
+    expect(buyerMeta?.access).toBe("public");
+    const own = await get<{ data: { personal: { positions: { unknownCostShares: string; partial: boolean; balance: string }[] } | null }; meta: { access: string } }>(
+      `${v1}/users/${other}/positions`,
+      200,
+      session,
+    );
+    expect(own.meta.access).toBe("owner");
+    expect(own.data.personal?.positions).toEqual([expect.objectContaining({ unknownCostShares: received?.value, partial: true, balance: (await balanceOf(other)).toString() })]);
 
     // Governance: the owners of getOwners() on chain, the balance over RPC, the feeds of the three tokens.
     const multisig = data("getMultisigInfo") as { owners: string[]; balanceWei: string; address: string };

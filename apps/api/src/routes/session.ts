@@ -2,7 +2,7 @@
 // a session is of a wallet, valid on every chain.
 import { z } from "zod";
 import { resourceRoute } from "../http/route.js";
-import { newSessionToken, SESSION_TTL_SECONDS } from "../http/session.js";
+import { newSessionToken, requireSession, SESSION_TTL_SECONDS } from "../http/session.js";
 import { LogoutAllResult, SessionView, SiweNonce, SiweVerifyBody } from "../schemas/session.js";
 import { createNonce, openSession, revokeAllSessions, revokeSession } from "../services/sessions.js";
 import { verifySiwe } from "../services/siwe.js";
@@ -51,7 +51,8 @@ export const getSessionRoute = resourceRoute({
   scope: "global",
   access: "public",
   response: SessionView.nullable(),
-  handler: (_input, ctx) => Promise.resolve(ctx.session ?? null),
+  // Only the public fields: ctx.session also holds the token hash, which must never leave the API whatever the schema.
+  handler: (_input, ctx) => Promise.resolve(ctx.session === undefined ? null : { address: ctx.session.address, issuedAt: ctx.session.issuedAt, expiresAt: ctx.session.expiresAt }),
 });
 
 export const logoutRoute = resourceRoute({
@@ -63,7 +64,7 @@ export const logoutRoute = resourceRoute({
   access: "session",
   response: z.null(),
   handler: async (_input, ctx) => {
-    if (ctx.session !== undefined) await revokeSession(ctx.prisma, ctx.session.tokenHash, ctx.now);
+    await revokeSession(ctx.prisma, requireSession(ctx.session).tokenHash, ctx.now);
     ctx.cookies.clearSession();
     return null;
   },
@@ -78,7 +79,7 @@ export const logoutAllRoute = resourceRoute({
   access: "session",
   response: LogoutAllResult,
   handler: async (_input, ctx) => {
-    const revoked = ctx.session === undefined ? 0 : await revokeAllSessions(ctx.prisma, ctx.session.address, ctx.now);
+    const revoked = await revokeAllSessions(ctx.prisma, requireSession(ctx.session).address, ctx.now);
     ctx.cookies.clearSession();
     return { revoked };
   },

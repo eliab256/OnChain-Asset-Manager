@@ -27,10 +27,14 @@ async function tokensOf(prisma: PrismaClient, chainId: number, addresses: string
   return (address) => byAddress.get(address) ?? { address, symbol: null, decimals: null };
 }
 
-/** The latest NavSnapshot of each Index (one findFirst each, on the unique index (chainId, indexAddress, blockNumber)). */
-async function latestSnapshots(prisma: PrismaClient, chainId: number, indexes: string[]): Promise<Map<string, SnapshotRow>> {
+/**
+ * The latest NavSnapshot of each Index (one findFirst each, in parallel, on the unique index (chainId, indexAddress,
+ * blockNumber)); an Index without snapshot is absent from the map. The only reader of "latest price of an Index" for
+ * the Index, position and keeper routes: if one query with DISTINCT ON is ever needed, it changes here.
+ */
+export async function latestSnapshots(prisma: PrismaClient, chainId: number, indexes: readonly string[]): Promise<Map<string, SnapshotRow>> {
   const rows = await Promise.all(
-    indexes.map((indexAddress) =>
+    [...new Set(indexes)].map((indexAddress) =>
       prisma.navSnapshot.findFirst({
         where: { chainId, indexAddress },
         orderBy: { blockNumber: "desc" },
@@ -176,7 +180,8 @@ export async function getIndexStats(prisma: PrismaClient, chainId: number, addre
   const [snapshots, trades, collected] = await Promise.all([
     latestSnapshots(prisma, chainId, [address]),
     prisma.trade.groupBy({ by: ["kind"], where: { ...period, kind: { in: ["MINT", "REDEEM"] } }, _count: { _all: true }, _sum: { usdcAmount: true, feeAmount: true } }),
-    prisma.feeCollection.aggregate({ where: { chainId, indexAddress: address }, _sum: { amount: true } }),
+    // The same period as the trades: every amount of the answer but accruedFees (a state, not a flow) covers [from, to).
+    prisma.feeCollection.aggregate({ where: period, _sum: { amount: true } }),
   ]);
   const of = (kind: "MINT" | "REDEEM") => trades.find((group) => group.kind === kind);
   const sum = (value: Prisma.Decimal | null | undefined): bigint => (value === null || value === undefined ? 0n : toBig(value));

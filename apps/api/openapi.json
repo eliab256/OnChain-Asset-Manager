@@ -6,6 +6,45 @@
     "description": "REST API of the protocol for the front-end, read from the database written by the indexer. Amounts are decimal strings in base units, block numbers are strings, addresses lowercase. Contract and rules: apps/api/api.md §7."
   },
   "paths": {
+    "/v1/me/wallets": {
+      "get": {
+        "operationId": "getLinkedWallets",
+        "summary": "The wallets of the session's group (the session's wallet alone without links)",
+        "description": "Needs the session cookie (__Host-oam_session) of the address or of its wallet group.",
+        "tags": [
+          "me"
+        ],
+        "x-access": "session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getLinkedWalletsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/session": {
       "delete": {
         "operationId": "logout",
@@ -408,15 +447,7 @@
             "in": "query",
             "name": "action",
             "schema": {
-              "type": "string",
-              "enum": [
-                "INITIALIZE",
-                "REBALANCE",
-                "PROPOSE_WEIGHTS",
-                "EXECUTE_WEIGHTS",
-                "CANCEL_WEIGHTS",
-                "COLLECT_FEES"
-              ]
+              "$ref": "#/components/schemas/IndexActionName"
             }
           },
           {
@@ -1176,12 +1207,12 @@
             "in": "query",
             "name": "to",
             "schema": {
-              "description": "End of the period, excluded (default: time of the last indexed block)",
+              "description": "End of the period, excluded (default: 1 ms after the time of the last indexed block, so that its trades count)",
               "type": "string",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
             },
-            "description": "End of the period, excluded (default: time of the last indexed block)"
+            "description": "End of the period, excluded (default: 1 ms after the time of the last indexed block, so that its trades count)"
           }
         ],
         "responses": {
@@ -1701,15 +1732,7 @@
             "in": "query",
             "name": "action",
             "schema": {
-              "type": "string",
-              "enum": [
-                "INITIALIZE",
-                "REBALANCE",
-                "PROPOSE_WEIGHTS",
-                "EXECUTE_WEIGHTS",
-                "CANCEL_WEIGHTS",
-                "COLLECT_FEES"
-              ]
+              "$ref": "#/components/schemas/IndexActionName"
             }
           },
           {
@@ -1850,6 +1873,243 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/getStalePriceFeedsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/{chainId}/me/notifications": {
+      "get": {
+        "operationId": "getUserNotifications",
+        "summary": "Notifications of the session's wallet group, one row per (type, dedupKey), newest first",
+        "description": "Needs the session cookie (__Host-oam_session) of the address or of its wallet group.",
+        "tags": [
+          "me"
+        ],
+        "x-access": "session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chainId",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "31337",
+                "31338"
+              ],
+              "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+            },
+            "required": true,
+            "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+          },
+          {
+            "in": "query",
+            "name": "unread",
+            "schema": {
+              "description": "true: only groups with at least one unread row",
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "description": "true: only groups with at least one unread row"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "description": "Rows per page, 1 to 200",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "description": "Rows per page, 1 to 200"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "nextCursor of the previous page, unchanged",
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "nextCursor of the previous page, unchanged"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getUserNotificationsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/{chainId}/me/notifications/read": {
+      "post": {
+        "operationId": "markNotificationsRead",
+        "summary": "Marks (type, dedupKey) pairs as read for every wallet of the session's group",
+        "description": "Needs the session cookie (__Host-oam_session) of the address or of its wallet group.",
+        "tags": [
+          "me"
+        ],
+        "x-access": "session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chainId",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "31337",
+                "31338"
+              ],
+              "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+            },
+            "required": true,
+            "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "$ref": "#/components/schemas/NotificationType"
+                        },
+                        "dedupKey": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "dedupKey"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "The (type, dedupKey) pairs to mark as read, at most 100"
+                  }
+                },
+                "required": [
+                  "items"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/markNotificationsReadResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/{chainId}/me/transfer-costs/pending": {
+      "get": {
+        "operationId": "getPendingTransferCosts",
+        "summary": "Transfers received by the session's group from other people that still have no declared price, newest first",
+        "description": "Needs the session cookie (__Host-oam_session) of the address or of its wallet group.",
+        "tags": [
+          "me"
+        ],
+        "x-access": "session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chainId",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "31337",
+                "31338"
+              ],
+              "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+            },
+            "required": true,
+            "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getPendingTransferCostsResponse"
                 }
               }
             }
@@ -2968,11 +3228,39 @@
   },
   "components": {
     "schemas": {
-      "logoutResponse": {
+      "IndexActionName": {
+        "type": "string",
+        "enum": [
+          "INITIALIZE",
+          "REBALANCE",
+          "PROPOSE_WEIGHTS",
+          "EXECUTE_WEIGHTS",
+          "CANCEL_WEIGHTS",
+          "COLLECT_FEES"
+        ]
+      },
+      "NotificationType": {
+        "type": "string",
+        "enum": [
+          "TRADE_CONFIRMED",
+          "SHARES_RECEIVED",
+          "REBALANCE_EXECUTED",
+          "REBALANCE_FAILED",
+          "WEIGHTS_PROPOSED",
+          "WEIGHTS_UPDATED",
+          "WEIGHTS_CANCELLED",
+          "PRICE_FEED_STALE",
+          "PRICE_FEED_PROPOSED",
+          "UPGRADE_SCHEDULED",
+          "MULTISIG_TO_SIGN",
+          "MULTISIG_READY"
+        ]
+      },
+      "getLinkedWalletsResponse": {
         "type": "object",
         "properties": {
           "data": {
-            "type": "null"
+            "$ref": "#/components/schemas/LinkedWallets"
           },
           "meta": {
             "type": "object",
@@ -2983,6 +3271,50 @@
         "required": [
           "data",
           "meta"
+        ],
+        "additionalProperties": false
+      },
+      "LinkedWallets": {
+        "type": "object",
+        "properties": {
+          "wallets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-f]{40}$",
+                  "description": "Address, lowercase",
+                  "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+                },
+                "linkedAt": {
+                  "anyOf": [
+                    {
+                      "description": "ISO 8601, UTC",
+                      "example": "2026-12-06T12:00:00.000Z",
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "When the wallet joined the group; null for a wallet without links"
+                }
+              },
+              "required": [
+                "address",
+                "linkedAt"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The session's group, sorted by address: the session's wallet alone when it has no links"
+          }
+        },
+        "required": [
+          "wallets"
         ],
         "additionalProperties": false
       },
@@ -3028,7 +3360,8 @@
               "UNSUPPORTED_MEDIA_TYPE",
               "RATE_LIMITED",
               "INTERNAL_ERROR",
-              "RPC_UNAVAILABLE"
+              "RPC_UNAVAILABLE",
+              "DB_UNAVAILABLE"
             ]
           },
           "detail": {
@@ -3073,6 +3406,24 @@
         ],
         "additionalProperties": false,
         "description": "RFC 9457 problem details with a stable code"
+      },
+      "logoutResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "null"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
       },
       "getSessionResponse": {
         "type": "object",
@@ -3512,15 +3863,7 @@
             "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
           },
           "action": {
-            "type": "string",
-            "enum": [
-              "INITIALIZE",
-              "REBALANCE",
-              "PROPOSE_WEIGHTS",
-              "EXECUTE_WEIGHTS",
-              "CANCEL_WEIGHTS",
-              "COLLECT_FEES"
-            ]
+            "$ref": "#/components/schemas/IndexActionName"
           },
           "success": {
             "type": "boolean"
@@ -5265,7 +5608,7 @@
             "pattern": "^\\d+$"
           },
           "feesCollectedUsdc": {
-            "description": "Fees collected since creation, USDC 6 decimals",
+            "description": "Fees collected in the period (FeesCollected events), USDC 6 decimals. The whole history is GET /indexes/{index}/fees",
             "example": "1000000000000000000",
             "type": "string",
             "pattern": "^\\d+$"
@@ -6165,15 +6508,7 @@
             ]
           },
           "action": {
-            "type": "string",
-            "enum": [
-              "INITIALIZE",
-              "REBALANCE",
-              "PROPOSE_WEIGHTS",
-              "EXECUTE_WEIGHTS",
-              "CANCEL_WEIGHTS",
-              "COLLECT_FEES"
-            ]
+            "$ref": "#/components/schemas/IndexActionName"
           },
           "reasonData": {
             "type": [
@@ -6447,6 +6782,786 @@
           "maxDelay",
           "lastUpdatedAt",
           "blockedIndexes"
+        ],
+        "additionalProperties": false
+      },
+      "getUserNotificationsResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationGroup"
+            }
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "nextCursor": {
+                "description": "Pass it as `cursor` with the same filters for the next page; null on the last page",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "nextCursor"
+            ],
+            "additionalProperties": false
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "chainId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Chain id of the path"
+              },
+              "indexedBlock": {
+                "anyOf": [
+                  {
+                    "description": "Block number",
+                    "example": "26178000",
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Last block written by the indexer (Checkpoint): the data include at least every block up to this one. Null before the first block"
+              }
+            },
+            "required": [
+              "chainId",
+              "indexedBlock"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "page",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "NotificationGroup": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/NotificationType"
+          },
+          "dedupKey": {
+            "type": "string",
+            "description": "\"<txHash>:<logIndex>\" of the source log, \"stale:<feed>:<lastUpdatedAt>\" for PRICE_FEED_STALE. With type, the id of the notification"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Index concerned, null for the MultiSig and protocol-wide ones"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/NotificationPayload"
+          },
+          "read": {
+            "type": "boolean",
+            "description": "Every row of the group is read"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Rows in the group: one per wallet of the group that received it"
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^0x[0-9a-f]{40}$",
+              "description": "Address, lowercase",
+              "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+            },
+            "description": "Wallets of the group that received it, sorted"
+          },
+          "blockNumber": {
+            "anyOf": [
+              {
+                "description": "Block number",
+                "example": "26178000",
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Block of the source log (for PRICE_FEED_STALE, the block that first saw the feed stale)"
+          },
+          "txHash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{64}$",
+                "description": "Transaction hash, lowercase"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Transaction of the source log; null for PRICE_FEED_STALE"
+          },
+          "createdAt": {
+            "description": "When the indexer wrote the latest row of the group (not the block time)",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "type",
+          "dedupKey",
+          "index",
+          "payload",
+          "read",
+          "count",
+          "recipients",
+          "blockNumber",
+          "txHash",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      },
+      "NotificationPayload": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "TRADE_CONFIRMED"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "MINT",
+                  "REDEEM"
+                ]
+              },
+              "shares": {
+                "type": "string",
+                "pattern": "^\\d+$",
+                "description": "Shares minted or burned, 18 decimals"
+              },
+              "usdcAmount": {
+                "type": "string",
+                "pattern": "^\\d+$",
+                "description": "USDC 6 decimals: gross in for MINT, net out for REDEEM"
+              },
+              "feeAmount": {
+                "type": "string",
+                "pattern": "^\\d+$",
+                "description": "USDC 6 decimals"
+              }
+            },
+            "required": [
+              "type",
+              "kind",
+              "shares",
+              "usdcAmount",
+              "feeAmount"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "SHARES_RECEIVED"
+              },
+              "from": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "shares": {
+                "type": "string",
+                "pattern": "^\\d+$",
+                "description": "18 decimals"
+              }
+            },
+            "required": [
+              "type",
+              "from",
+              "shares"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "REBALANCE_EXECUTED"
+              },
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "DIRECT",
+                  "WEIGHTS_UPDATE"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "origin"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "REBALANCE_FAILED"
+              },
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "DIRECT",
+                  "WEIGHTS_UPDATE"
+                ]
+              },
+              "error": {
+                "description": "Name of the protocol's custom error, null when it is not one of them",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "origin",
+              "error"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "WEIGHTS_PROPOSED"
+              },
+              "oldWeight0": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Weight, 1_000_000 = 100%"
+              },
+              "oldWeight1": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Weight, 1_000_000 = 100%"
+              },
+              "newWeight0": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Weight, 1_000_000 = 100%"
+              },
+              "newWeight1": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Weight, 1_000_000 = 100%"
+              },
+              "executableAt": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "From when the update can be executed, Unix seconds"
+              }
+            },
+            "required": [
+              "type",
+              "oldWeight0",
+              "oldWeight1",
+              "newWeight0",
+              "newWeight1",
+              "executableAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "WEIGHTS_UPDATED"
+              },
+              "weight0": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Weight, 1_000_000 = 100%"
+              },
+              "weight1": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Weight, 1_000_000 = 100%"
+              }
+            },
+            "required": [
+              "type",
+              "weight0",
+              "weight1"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "WEIGHTS_CANCELLED"
+              },
+              "weight0": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Weight, 1_000_000 = 100%"
+              },
+              "weight1": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Weight, 1_000_000 = 100%"
+              }
+            },
+            "required": [
+              "type",
+              "weight0",
+              "weight1"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "PRICE_FEED_STALE"
+              },
+              "asset": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "feed": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "lastUpdatedAt": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Last round of the feed, Unix seconds"
+              },
+              "maxDelay": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Seconds"
+              }
+            },
+            "required": [
+              "type",
+              "asset",
+              "feed",
+              "lastUpdatedAt",
+              "maxDelay"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "PRICE_FEED_PROPOSED"
+              },
+              "asset": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "oldFeed": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-f]{40}$",
+                    "description": "Address, lowercase",
+                    "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "newFeed": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "maxDelay": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Seconds"
+              },
+              "executableAt": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "From when the update can be executed, Unix seconds"
+              }
+            },
+            "required": [
+              "type",
+              "asset",
+              "oldFeed",
+              "newFeed",
+              "maxDelay",
+              "executableAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "UPGRADE_SCHEDULED"
+              },
+              "proxy": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "newImplementation": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "operationId": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{64}$",
+                "description": "Timelock operation id, bytes32"
+              },
+              "readyAt": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "From when the operation can be executed, Unix seconds"
+              }
+            },
+            "required": [
+              "type",
+              "proxy",
+              "newImplementation",
+              "operationId",
+              "readyAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "MULTISIG_TO_SIGN"
+              },
+              "multisig": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "txId": {
+                "type": "string",
+                "pattern": "^\\d+$",
+                "description": "MultiSig transaction id, uint256"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Target of the proposed call",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "confirmations": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Confirmations after the event"
+              },
+              "required": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Confirmations required"
+              }
+            },
+            "required": [
+              "type",
+              "multisig",
+              "txId",
+              "target",
+              "confirmations",
+              "required"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "MULTISIG_READY"
+              },
+              "multisig": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Address, lowercase",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "txId": {
+                "type": "string",
+                "pattern": "^\\d+$",
+                "description": "MultiSig transaction id, uint256"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^0x[0-9a-f]{40}$",
+                "description": "Target of the proposed call",
+                "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+              },
+              "confirmations": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Confirmations after the event"
+              },
+              "required": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Confirmations required"
+              }
+            },
+            "required": [
+              "type",
+              "multisig",
+              "txId",
+              "target",
+              "confirmations",
+              "required"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "The payload of the latest notification of the group; `type` repeats the type",
+        "type": "object"
+      },
+      "markNotificationsReadResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarkNotificationsReadResult"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "chainId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Chain id of the path"
+              },
+              "indexedBlock": {
+                "anyOf": [
+                  {
+                    "description": "Block number",
+                    "example": "26178000",
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Last block written by the indexer (Checkpoint): the data include at least every block up to this one. Null before the first block"
+              }
+            },
+            "required": [
+              "chainId",
+              "indexedBlock"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "MarkNotificationsReadResult": {
+        "type": "object",
+        "properties": {
+          "updated": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Rows marked as read now: every wallet of the group, unknown or already read pairs count 0"
+          }
+        },
+        "required": [
+          "updated"
+        ],
+        "additionalProperties": false
+      },
+      "getPendingTransferCostsResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingTransferCost"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "chainId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Chain id of the path"
+              },
+              "indexedBlock": {
+                "anyOf": [
+                  {
+                    "description": "Block number",
+                    "example": "26178000",
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Last block written by the indexer (Checkpoint): the data include at least every block up to this one. Null before the first block"
+              }
+            },
+            "required": [
+              "chainId",
+              "indexedBlock"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "PendingTransferCost": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Address, lowercase",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Sender, outside the session's group",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Wallet of the session's group that received the shares",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "value": {
+            "description": "Shares, 18 decimals",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "blockNumber": {
+            "description": "Block number",
+            "example": "26178000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "txHash": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "description": "Transaction hash, lowercase"
+          },
+          "logIndex": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Position of the log in its block"
+          },
+          "timestamp": {
+            "description": "ISO 8601, UTC",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "index",
+          "from",
+          "to",
+          "value",
+          "blockNumber",
+          "txHash",
+          "logIndex",
+          "timestamp"
         ],
         "additionalProperties": false
       },
@@ -7873,7 +8988,10 @@
                 "type": "object",
                 "properties": {
                   "address": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^0x[0-9a-f]{40}$",
+                    "description": "Address, lowercase",
+                    "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
                   },
                   "minDelay": {
                     "anyOf": [
@@ -8297,7 +9415,8 @@
           },
           "updatedTx": {
             "type": "string",
-            "pattern": "^0x[0-9a-f]{64}$"
+            "pattern": "^0x[0-9a-f]{64}$",
+            "description": "Transaction hash, lowercase"
           }
         },
         "required": [
@@ -8455,7 +9574,14 @@
             "description": "Every position of the address, closed ones included, by Index creation"
           },
           "personal": {
-            "type": "null",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonalPositions"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Cost basis and PnL of the address's wallet group. Null without a session of that group (meta.access)"
           }
         },
@@ -8595,6 +9721,235 @@
           "timestamp"
         ],
         "additionalProperties": false
+      },
+      "PersonalPositions": {
+        "type": "object",
+        "properties": {
+          "wallets": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^0x[0-9a-f]{40}$",
+              "description": "Address, lowercase",
+              "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+            },
+            "description": "The wallet group of the address (the address alone without links), sorted"
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalWalletPosition"
+            },
+            "description": "One row per wallet and Index, closed positions included, by Index creation then wallet"
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalTotal"
+            },
+            "description": "One row per Index: the group's total, in the order of positions"
+          }
+        },
+        "required": [
+          "wallets",
+          "positions",
+          "totals"
+        ],
+        "additionalProperties": false
+      },
+      "PersonalWalletPosition": {
+        "type": "object",
+        "properties": {
+          "wallet": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Wallet of the group",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "index": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Address, lowercase",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "balance": {
+            "description": "Shares held now, 18 decimals",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "costBasisUsd": {
+            "description": "Cost of the held shares with a known cost (average-cost method), USD 18 decimals",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "unknownCostShares": {
+            "description": "Held shares received from another person without a declared price, 18 decimals",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "realizedPnlUsd": {
+            "description": "PnL realized by sales and transfers to other people, on the known-cost part, USD 18 decimals",
+            "example": "-1500000000000000000",
+            "type": "string",
+            "pattern": "^-?\\d+$"
+          },
+          "valueUsd": {
+            "anyOf": [
+              {
+                "description": "balance × sharePriceUsd of the latest NavSnapshot / 10^18, USD 18 decimals",
+                "example": "1000000000000000000",
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "balance × sharePriceUsd of the latest NavSnapshot / 10^18, USD 18 decimals. Null while the Index has no NavSnapshot"
+          },
+          "unrealizedPnlUsd": {
+            "anyOf": [
+              {
+                "description": "(balance − unknownCostShares) × sharePriceUsd / 10^18 − costBasisUsd, USD 18 decimals",
+                "example": "-1500000000000000000",
+                "type": "string",
+                "pattern": "^-?\\d+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(balance − unknownCostShares) × sharePriceUsd / 10^18 − costBasisUsd, USD 18 decimals. Null without NavSnapshot"
+          },
+          "pnlUsd": {
+            "anyOf": [
+              {
+                "description": "realizedPnlUsd + unrealizedPnlUsd, USD 18 decimals",
+                "example": "-1500000000000000000",
+                "type": "string",
+                "pattern": "^-?\\d+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "realizedPnlUsd + unrealizedPnlUsd, USD 18 decimals. Null without NavSnapshot"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "unknownCostShares > 0: the PnL covers only the shares with a known cost"
+          }
+        },
+        "required": [
+          "wallet",
+          "index",
+          "balance",
+          "costBasisUsd",
+          "unknownCostShares",
+          "realizedPnlUsd",
+          "valueUsd",
+          "unrealizedPnlUsd",
+          "pnlUsd",
+          "partial"
+        ],
+        "additionalProperties": false
+      },
+      "PersonalTotal": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Address, lowercase",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "balance": {
+            "description": "Shares held now, 18 decimals",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "costBasisUsd": {
+            "description": "Cost of the held shares with a known cost (average-cost method), USD 18 decimals",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "unknownCostShares": {
+            "description": "Held shares received from another person without a declared price, 18 decimals",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "realizedPnlUsd": {
+            "description": "PnL realized by sales and transfers to other people, on the known-cost part, USD 18 decimals",
+            "example": "-1500000000000000000",
+            "type": "string",
+            "pattern": "^-?\\d+$"
+          },
+          "valueUsd": {
+            "anyOf": [
+              {
+                "description": "balance × sharePriceUsd of the latest NavSnapshot / 10^18, USD 18 decimals",
+                "example": "1000000000000000000",
+                "type": "string",
+                "pattern": "^\\d+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "balance × sharePriceUsd of the latest NavSnapshot / 10^18, USD 18 decimals. Null while the Index has no NavSnapshot"
+          },
+          "unrealizedPnlUsd": {
+            "anyOf": [
+              {
+                "description": "(balance − unknownCostShares) × sharePriceUsd / 10^18 − costBasisUsd, USD 18 decimals",
+                "example": "-1500000000000000000",
+                "type": "string",
+                "pattern": "^-?\\d+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(balance − unknownCostShares) × sharePriceUsd / 10^18 − costBasisUsd, USD 18 decimals. Null without NavSnapshot"
+          },
+          "pnlUsd": {
+            "anyOf": [
+              {
+                "description": "realizedPnlUsd + unrealizedPnlUsd, USD 18 decimals",
+                "example": "-1500000000000000000",
+                "type": "string",
+                "pattern": "^-?\\d+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "realizedPnlUsd + unrealizedPnlUsd, USD 18 decimals. Null without NavSnapshot"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "unknownCostShares > 0: the PnL covers only the shares with a known cost"
+          }
+        },
+        "required": [
+          "index",
+          "balance",
+          "costBasisUsd",
+          "unknownCostShares",
+          "realizedPnlUsd",
+          "valueUsd",
+          "unrealizedPnlUsd",
+          "pnlUsd",
+          "partial"
+        ],
+        "additionalProperties": false,
+        "description": "Sums of the wallet rows of one Index"
       },
       "getUserTradesResponse": {
         "type": "object",
@@ -8766,12 +10121,14 @@
           },
           "txHash": {
             "type": "string",
-            "pattern": "^0x[0-9a-f]{64}$"
+            "pattern": "^0x[0-9a-f]{64}$",
+            "description": "Transaction hash, lowercase"
           },
           "logIndex": {
             "type": "integer",
             "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+            "maximum": 9007199254740991,
+            "description": "Position of the log in its block"
           },
           "timestamp": {
             "description": "ISO 8601, UTC",

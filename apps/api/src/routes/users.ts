@@ -5,12 +5,17 @@ import { listRoute, resourceRoute } from "../http/route.js";
 import { addressIn } from "../http/schemas.js";
 import { Trade } from "../schemas/history.js";
 import { ShareTransfer, UserAllowance, UserBalance, UserPositions } from "../schemas/positions.js";
-import { getPublicPositions } from "../services/positions.js";
+import { groupVisibleTo } from "../services/access.js";
+import { getPersonalPositions, getPublicPositions } from "../services/positions.js";
 import { getUserAllowances, getUserBalances, getUserTrades, getUserTransfers } from "../services/users.js";
 
 const addressParam = { address: addressIn.meta({ description: "The user's address" }) };
 
-/** getUserPositions: public chain data of every position; `personal` stays null until the session exists (step 10). */
+/**
+ * getUserPositions: public chain data of every position of the address, and `personal` (cost and PnL of its wallet
+ * group) only for a session of that group. A session outside the group gets the public answer, which does not tell
+ * whether the address has links.
+ */
 export const getUserPositionsRoute = resourceRoute({
   operationId: "getUserPositions",
   summary: "Positions of an address on every Index, with the value at the latest price in the DB",
@@ -21,11 +26,14 @@ export const getUserPositionsRoute = resourceRoute({
   personal: true,
   params: addressParam,
   response: UserPositions,
-  handler: async ({ params }, ctx) => ({
-    address: params.address,
-    positions: await getPublicPositions(ctx.prisma, ctx.chainId, params.address),
-    personal: null,
-  }),
+  handler: async ({ params }, ctx) => {
+    const group = await groupVisibleTo(ctx.prisma, ctx.session, params.address);
+    return {
+      address: params.address,
+      positions: await getPublicPositions(ctx.prisma, ctx.chainId, params.address),
+      personal: group === null ? null : await getPersonalPositions(ctx.prisma, ctx.chainId, group),
+    };
+  },
 });
 
 export const getUserBalancesRoute = resourceRoute({

@@ -140,14 +140,37 @@ export async function getMultisigInfo(prisma: PrismaClient, client: ChainClient 
 
 type TxRow = Prisma.MultisigTransactionGetPayload<object>;
 
-async function describeTransactions(prisma: PrismaClient, client: ChainClient | undefined, chainId: SupportedChainId, rows: TxRow[], required: number, wallet: string) {
-  // The balance is only for the `fundable` flag: without an RPC, or if it fails, the list still answers, with null.
-  const balance = client === undefined ? null : await client.getBalance({ address: wallet as Address }).catch(() => null);
-  const signatures = await prisma.multisigSignature.groupBy({
-    by: ["txId"],
-    where: { chainId, wallet, status: "VALID", txId: { in: rows.map((row) => row.txId) } },
-    _count: { _all: true },
+/**
+ * Longest wait for the MultiSig's balance in the lists, in ms. The balance only sets the optional `fundable` flag of
+ * public routes, so a slow RPC must not hold the list for RPC_TIMEOUT_MS and its retry: past this the flag is null.
+ */
+export const FUNDABLE_BALANCE_TIMEOUT_MS = 1_000;
+
+/** The ETH balance of `wallet`, or null without an RPC, on an RPC error, or after FUNDABLE_BALANCE_TIMEOUT_MS. */
+async function balanceForFlag(client: ChainClient | undefined, wallet: string): Promise<bigint | null> {
+  if (client === undefined) return null;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), FUNDABLE_BALANCE_TIMEOUT_MS);
   });
+  try {
+    // The request left behind on a timeout ends on its own within the client's RPC_TIMEOUT_MS.
+    return await Promise.race([client.getBalance({ address: wallet as Address }).catch(() => null), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function describeTransactions(prisma: PrismaClient, client: ChainClient | undefined, chainId: SupportedChainId, rows: TxRow[], required: number, wallet: string) {
+  // The balance is only for the `fundable` flag: without an RPC, if it fails or if it is slow, the list still answers, with null.
+  const [balance, signatures] = await Promise.all([
+    balanceForFlag(client, wallet),
+    prisma.multisigSignature.groupBy({
+      by: ["txId"],
+      where: { chainId, wallet, status: "VALID", txId: { in: rows.map((row) => row.txId) } },
+      _count: { _all: true },
+    }),
+  ]);
   const validOf = new Map(signatures.map((group) => [group.txId.toFixed(), group._count._all]));
   return rows.map((row) => {
     const value = BigInt(row.value.toFixed());
