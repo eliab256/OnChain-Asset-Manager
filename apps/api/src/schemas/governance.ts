@@ -92,6 +92,17 @@ export const MultisigTransactionDetail = MultisigTransaction.extend({
     .meta({ description: "Confirmations, revocations and the execution, oldest first" }),
 }).meta({ id: "MultisigTransactionDetail" });
 
+export const MultisigSignature = z
+  .object({
+    signer: addressOut.meta({ description: "Owner who signed the confirmation" }),
+    signature: z.string().regex(/^0x[0-9a-f]{130}$/).meta({ description: "65-byte EIP-712 signature, v = 27 or 28 and low s: ready for confirmTransactionWithSig" }),
+    nonce: uintString("getConfirmNonce(txId, signer) the signature was made with"),
+    digest: bytes32.meta({ description: "EIP-712 digest the signature recovers signer on (getConfirmDigest at the block it was checked)" }),
+    submittedAt: isoDate.meta({ description: "First signature of this signer for this transaction" }),
+    updatedAt: isoDate.meta({ description: "Last replacement" }),
+  })
+  .meta({ id: "MultisigSignature" });
+
 export const TimelockOperation = z
   .object({
     operationId: bytes32,

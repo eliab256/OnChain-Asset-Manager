@@ -4,8 +4,10 @@ import type { RouteDefinition } from "../http/route.js";
 import {
   getIndexActionsLogRoute,
   getMultisigInfoRoute,
+  getMultisigSignaturesRoute,
   getMultisigTransactionRoute,
   getMultisigTransactionsRoute,
+  getPendingMultisigSignaturesRoute,
   getPriceFeedHistoryRoute,
   getPriceFeedProposalsRoute,
   getPriceFeedsRoute,
@@ -14,6 +16,7 @@ import {
   getRolesRoute,
   getTimelockOperationsRoute,
   getUpgradeHistoryRoute,
+  submitMultisigSignatureRoute,
 } from "./governance.js";
 import { getAssetPriceHistoryRoute, getIndexFeesHistoryRoute, getIndexNavHistoryRoute, getIndexRebalancesRoute, getIndexTradesRoute } from "./history.js";
 import {
@@ -85,6 +88,9 @@ export const apiRoutes: readonly RouteDefinition[] = [
   getMultisigInfoRoute,
   getMultisigTransactionsRoute,
   getMultisigTransactionRoute,
+  getMultisigSignaturesRoute,
+  submitMultisigSignatureRoute,
+  getPendingMultisigSignaturesRoute,
   getTimelockOperationsRoute,
   getUpgradeHistoryRoute,
   getPriceFeedsRoute,

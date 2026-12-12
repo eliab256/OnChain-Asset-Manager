@@ -12,7 +12,7 @@ const MINUTE = 60_000;
 /** A fixed clock inside one window: the tests move it by hand. */
 let clock = Date.UTC(2026, 11, 6, 12, 0, 10);
 const now = () => new Date(clock);
-const limits = { global: 8, client: 3, network: 5, nonce: 2, verify: 2, costWrite: 2 };
+const limits = { global: 8, client: 3, network: 5, nonce: 2, verify: 2, costWrite: 2, multisigSignature: 2 };
 const ip = (address: string) => ({ headers: { "x-forwarded-for": address } });
 
 describe("rate limit", () => {
@@ -129,6 +129,15 @@ describe("rate limit", () => {
     const seen = [(await unlink("192.0.2.51")).status, (await unlink("192.0.2.52")).status, (await unlink("192.0.2.53")).status];
 
     expect(seen).toEqual([200, 200, 429]);
+  });
+
+  it("limits the MultiSig signatures per client, on a chain path", async () => {
+    clock = Date.UTC(2026, 11, 6, 16, 50, 0);
+    const sign = () =>
+      request("/v1/31337/multisig/transactions/0/signatures", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "192.0.2.60" }, body: JSON.stringify({}) });
+
+    // The first two reach the route (and are refused there: no signer); the third stops at the limit.
+    expect([(await sign()).status, (await sign()).status, (await sign()).status]).toEqual([400, 400, 429]);
   });
 
   it("does not limit the probes, which are outside /v1", async () => {

@@ -2,10 +2,11 @@
 import { z } from "zod";
 import { eventCursorKey, eventKeyOf } from "../http/events.js";
 import { listRoute, resourceRoute } from "../http/route.js";
-import { addressIn, addressOut, IndexActionName, uintString } from "../http/schemas.js";
+import { addressIn, addressOut, eoaSignatureIn, IndexActionName, uintString } from "../http/schemas.js";
 import {
   IndexAction,
   MultisigInfo,
+  MultisigSignature,
   MultisigTransaction,
   MultisigTransactionDetail,
   PriceFeedEvent,
@@ -32,6 +33,7 @@ import {
   getTimelockOperations,
   getUpgradeHistory,
 } from "../services/governance.js";
+import { getMultisigSignatures, getPendingMultisigSignatures, submitMultisigSignature } from "../services/multisigSignatures.js";
 
 const txIdParam = z.string().regex(/^\d+$/).transform(BigInt).meta({ description: "Id of the MultiSig transaction" });
 const bytes32In = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform((value) => value.toLowerCase()).meta({ description: "bytes32, hex" });
@@ -97,6 +99,48 @@ export const getMultisigTransactionRoute = resourceRoute({
   params: { txId: txIdParam },
   response: MultisigTransactionDetail,
   handler: ({ params }, ctx) => getMultisigTransaction(ctx.prisma, ctx.chains.get(ctx.chainId), ctx.chainId, params.txId),
+});
+
+export const getMultisigSignaturesRoute = resourceRoute({
+  operationId: "getMultisigSignatures",
+  summary: "Off-chain EIP-712 confirmations of a MultiSig transaction still valid, by signer: check digest and nonce before using them",
+  method: "get",
+  path: "/multisig/transactions/:txId/signatures",
+  scope: "chain",
+  access: "public",
+  params: { txId: txIdParam },
+  response: z.array(MultisigSignature),
+  handler: ({ params }, ctx) => getMultisigSignatures(ctx.prisma, ctx.chainId, params.txId),
+});
+
+export const submitMultisigSignatureRoute = resourceRoute({
+  operationId: "submitMultisigSignature",
+  summary: "Stores an owner's EIP-712 confirmation of a MultiSig transaction, checked against the chain; a new one replaces the old (10 per minute per client)",
+  method: "post",
+  path: "/multisig/transactions/:txId/signatures",
+  scope: "chain",
+  // The signature is the proof: no session, no cookie, so no Origin check (api.md §11).
+  access: "signature",
+  rateLimit: "multisigSignature",
+  params: { txId: txIdParam },
+  body: {
+    signer: addressIn.meta({ description: "The owner who signed" }),
+    signature: eoaSignatureIn.meta({ description: "The owner's EIP-712 Confirm signature (buildConfirmTypedData of @oam/sdk); v 0 / 1 is accepted and stored as 27 / 28" }),
+  },
+  response: MultisigSignature,
+  handler: ({ params, body }, ctx) => submitMultisigSignature(ctx.prisma, ctx.chains.get(ctx.chainId), ctx.chainId, params.txId, body.signer, body.signature, ctx.now),
+});
+
+export const getPendingMultisigSignaturesRoute = resourceRoute({
+  operationId: "getPendingMultisigSignatures",
+  summary: "MultiSig transactions not executed that an owner has neither confirmed nor signed, newest first; empty for an address that is not an owner",
+  method: "get",
+  path: "/multisig/owners/:owner/pending",
+  scope: "chain",
+  access: "public",
+  params: { owner: addressIn.meta({ description: "An owner of the MultiSig" }) },
+  response: z.array(MultisigTransaction),
+  handler: ({ params }, ctx) => getPendingMultisigSignatures(ctx.prisma, ctx.chains.get(ctx.chainId), ctx.chainId, params.owner),
 });
 
 export const getTimelockOperationsRoute = listRoute({

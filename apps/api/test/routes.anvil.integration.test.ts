@@ -111,6 +111,7 @@ describe.skipIf(probe.client === undefined)(`every route on the indexer's data f
       address: buyer.toLowerCase(),
       asset: minter.assets.asset0.toLowerCase(),
       txId: multiSigTxId,
+      owner: (await db().multisigWallet.findFirstOrThrow()).owners[0] ?? "",
     };
     const extraQuery: Record<string, string> = { getIndexNavHistory: range, getAssetPriceHistory: range };
     const answers = new Map<string, Record<string, unknown>>();

@@ -17,7 +17,7 @@ export type Config = {
   host: string;
   /** Interval of the cleanup of expired nonces, sessions and rate-limit windows, in milliseconds (default 5 minutes). */
   cleanupIntervalMs: number;
-  /** Requests per minute of the rate limit (api.md §8): RATE_LIMIT_GLOBAL, _CLIENT, _NETWORK, _NONCE, _VERIFY and _COST_WRITE. */
+  /** Requests per minute of the rate limit (api.md §8): RATE_LIMIT_GLOBAL, _CLIENT, _NETWORK, _NONCE, _VERIFY, _COST_WRITE and _MULTISIG_SIGNATURE. */
   rateLimits: RateLimits;
   /** Postgres connection string: the database the indexer writes. */
   databaseUrl: string;
@@ -75,11 +75,12 @@ export function loadConfig(env: NodeJS.ProcessEnv, chainIds: readonly number[] =
   const rateNetwork = readPositiveInt(env, "RATE_LIMIT_NETWORK", DEFAULT_RATE_LIMITS.network, problems);
   const rateVerify = readPositiveInt(env, "RATE_LIMIT_VERIFY", DEFAULT_RATE_LIMITS.verify, problems);
   const rateCostWrite = readPositiveInt(env, "RATE_LIMIT_COST_WRITE", DEFAULT_RATE_LIMITS.costWrite, problems);
+  const rateMultisig = readPositiveInt(env, "RATE_LIMIT_MULTISIG_SIGNATURE", DEFAULT_RATE_LIMITS.multisigSignature, problems);
 
-  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined || rateGlobal === undefined || rateClient === undefined || rateNonce === undefined || rateNetwork === undefined || rateVerify === undefined || rateCostWrite === undefined || cleanupIntervalMs === undefined) {
+  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined || rateGlobal === undefined || rateClient === undefined || rateNonce === undefined || rateNetwork === undefined || rateVerify === undefined || rateCostWrite === undefined || rateMultisig === undefined || cleanupIntervalMs === undefined) {
     throw new ConfigError("API", problems);
   }
-  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy, cleanupIntervalMs, rateLimits: { global: rateGlobal, client: rateClient, network: rateNetwork, nonce: rateNonce, verify: rateVerify, costWrite: rateCostWrite } };
+  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy, cleanupIntervalMs, rateLimits: { global: rateGlobal, client: rateClient, network: rateNetwork, nonce: rateNonce, verify: rateVerify, costWrite: rateCostWrite, multisigSignature: rateMultisig } };
 }
 
 /** Reads the listening interface: an IPv4 or IPv6 address, or localhost. Unset or blank gives DEFAULT_HOST. */

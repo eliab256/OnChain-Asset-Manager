@@ -29,12 +29,14 @@ export type RateLimits = {
    * review).
    */
   costWrite: number;
+  /** submitMultisigSignature per minute from one client: each that passes the checks of the DB costs two RPC reads. */
+  multisigSignature: number;
 };
 
 /** Counters that a route opts into (RouteDefinition.rateLimit), beyond the ones of every /v1 request. */
-export type RouteLimit = "costWrite";
+export type RouteLimit = "costWrite" | "multisigSignature";
 
-export const DEFAULT_RATE_LIMITS: RateLimits = { global: 30_000, client: 300, network: 1500, nonce: 10, verify: 10, costWrite: 20 };
+export const DEFAULT_RATE_LIMITS: RateLimits = { global: 30_000, client: 300, network: 1500, nonce: 10, verify: 10, costWrite: 20, multisigSignature: 10 };
 const WINDOW_MS = 60_000;
 
 /**
@@ -53,6 +55,7 @@ const SCOPES: Record<string, string> = {
   nonce: "the SIWE nonce",
   verify: "the SIWE verification",
   costWrite: "the writes that recompute personal costs",
+  multisigSignature: "the MultiSig signatures",
 };
 
 /**

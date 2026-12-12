@@ -108,7 +108,7 @@ export async function getRoleHistory(prisma: PrismaClient, chainId: SupportedCha
 }
 
 /** The MultiSig of the chain: its row and the owners of MultiSigInitialized (the owners never change). */
-async function multisigOf(prisma: PrismaClient, chainId: SupportedChainId) {
+export async function multisigOf(prisma: PrismaClient, chainId: SupportedChainId) {
   const address = lower(protocolAddresses[chainId].multiSigWallet);
   const [wallet, init] = await Promise.all([
     prisma.multisigWallet.findUnique({ where: { chainId_address: { chainId, address } } }),
@@ -161,7 +161,7 @@ async function balanceForFlag(client: ChainClient | undefined, wallet: string): 
   }
 }
 
-async function describeTransactions(prisma: PrismaClient, client: ChainClient | undefined, chainId: SupportedChainId, rows: TxRow[], required: number, wallet: string) {
+export async function describeTransactions(prisma: PrismaClient, client: ChainClient | undefined, chainId: SupportedChainId, rows: TxRow[], required: number, wallet: string) {
   // The balance is only for the `fundable` flag: without an RPC, if it fails or if it is slow, the list still answers, with null.
   const [balance, signatures] = await Promise.all([
     balanceForFlag(client, wallet),

@@ -2409,6 +2409,66 @@
         }
       }
     },
+    "/v1/{chainId}/multisig/owners/{owner}/pending": {
+      "get": {
+        "operationId": "getPendingMultisigSignatures",
+        "summary": "MultiSig transactions not executed that an owner has neither confirmed nor signed, newest first; empty for an address that is not an owner",
+        "description": "Public: no session.",
+        "tags": [
+          "multisig"
+        ],
+        "x-access": "public",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "schema": {
+              "description": "An owner of the MultiSig",
+              "example": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+              "type": "string"
+            },
+            "required": true,
+            "description": "An owner of the MultiSig"
+          },
+          {
+            "in": "path",
+            "name": "chainId",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "31337",
+                "31338"
+              ],
+              "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+            },
+            "required": true,
+            "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getPendingMultisigSignaturesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/{chainId}/multisig/transactions": {
       "get": {
         "operationId": "getMultisigTransactions",
@@ -2535,6 +2595,151 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/getMultisigTransactionResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/{chainId}/multisig/transactions/{txId}/signatures": {
+      "get": {
+        "operationId": "getMultisigSignatures",
+        "summary": "Off-chain EIP-712 confirmations of a MultiSig transaction still valid, by signer: check digest and nonce before using them",
+        "description": "Public: no session.",
+        "tags": [
+          "multisig"
+        ],
+        "x-access": "public",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "txId",
+            "schema": {
+              "description": "Id of the MultiSig transaction",
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            "required": true,
+            "description": "Id of the MultiSig transaction"
+          },
+          {
+            "in": "path",
+            "name": "chainId",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "31337",
+                "31338"
+              ],
+              "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+            },
+            "required": true,
+            "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getMultisigSignaturesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "submitMultisigSignature",
+        "summary": "Stores an owner's EIP-712 confirmation of a MultiSig transaction, checked against the chain; a new one replaces the old (10 per minute per client)",
+        "description": "Public, authenticated by the EIP-712 signature in the body.",
+        "tags": [
+          "multisig"
+        ],
+        "x-access": "signature",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "txId",
+            "schema": {
+              "description": "Id of the MultiSig transaction",
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            "required": true,
+            "description": "Id of the MultiSig transaction"
+          },
+          {
+            "in": "path",
+            "name": "chainId",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "31337",
+                "31338"
+              ],
+              "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+            },
+            "required": true,
+            "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signer": {
+                    "description": "The owner who signed",
+                    "example": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+                    "type": "string"
+                  },
+                  "signature": {
+                    "description": "The owner's EIP-712 Confirm signature (buildConfirmTypedData of @oam/sdk); v 0 / 1 is accepted and stored as 27 / 28",
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{130}$"
+                  }
+                },
+                "required": [
+                  "signer",
+                  "signature"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/submitMultisigSignatureResponse"
                 }
               }
             }
@@ -8027,7 +8232,7 @@
         ],
         "additionalProperties": false
       },
-      "getMultisigTransactionsResponse": {
+      "getPendingMultisigSignaturesResponse": {
         "type": "object",
         "properties": {
           "data": {
@@ -8035,22 +8240,6 @@
             "items": {
               "$ref": "#/components/schemas/MultisigTransaction"
             }
-          },
-          "page": {
-            "type": "object",
-            "properties": {
-              "nextCursor": {
-                "description": "Pass it as `cursor` with the same filters for the next page; null on the last page",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "nextCursor"
-            ],
-            "additionalProperties": false
           },
           "meta": {
             "type": "object",
@@ -8085,7 +8274,6 @@
         },
         "required": [
           "data",
-          "page",
           "meta"
         ],
         "additionalProperties": false
@@ -8308,6 +8496,69 @@
           }
         ],
         "description": "A decoded argument: integers as decimal strings, tuples as arrays"
+      },
+      "getMultisigTransactionsResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MultisigTransaction"
+            }
+          },
+          "page": {
+            "type": "object",
+            "properties": {
+              "nextCursor": {
+                "description": "Pass it as `cursor` with the same filters for the next page; null on the last page",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "nextCursor"
+            ],
+            "additionalProperties": false
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "chainId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Chain id of the path"
+              },
+              "indexedBlock": {
+                "anyOf": [
+                  {
+                    "description": "Block number",
+                    "example": "26178000",
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Last block written by the indexer (Checkpoint): the data include at least every block up to this one. Null before the first block"
+              }
+            },
+            "required": [
+              "chainId",
+              "indexedBlock"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "page",
+          "meta"
+        ],
+        "additionalProperties": false
       },
       "getMultisigTransactionResponse": {
         "type": "object",
@@ -8591,6 +8842,145 @@
           "timestamp",
           "owners",
           "history"
+        ],
+        "additionalProperties": false
+      },
+      "getMultisigSignaturesResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MultisigSignature"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "chainId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Chain id of the path"
+              },
+              "indexedBlock": {
+                "anyOf": [
+                  {
+                    "description": "Block number",
+                    "example": "26178000",
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Last block written by the indexer (Checkpoint): the data include at least every block up to this one. Null before the first block"
+              }
+            },
+            "required": [
+              "chainId",
+              "indexedBlock"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "MultisigSignature": {
+        "type": "object",
+        "properties": {
+          "signer": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Owner who signed the confirmation",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{130}$",
+            "description": "65-byte EIP-712 signature, v = 27 or 28 and low s: ready for confirmTransactionWithSig"
+          },
+          "nonce": {
+            "description": "getConfirmNonce(txId, signer) the signature was made with",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "description": "EIP-712 digest the signature recovers signer on (getConfirmDigest at the block it was checked)"
+          },
+          "submittedAt": {
+            "description": "First signature of this signer for this transaction",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "updatedAt": {
+            "description": "Last replacement",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "signer",
+          "signature",
+          "nonce",
+          "digest",
+          "submittedAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "submitMultisigSignatureResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MultisigSignature"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "chainId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Chain id of the path"
+              },
+              "indexedBlock": {
+                "anyOf": [
+                  {
+                    "description": "Block number",
+                    "example": "26178000",
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Last block written by the indexer (Checkpoint): the data include at least every block up to this one. Null before the first block"
+              }
+            },
+            "required": [
+              "chainId",
+              "indexedBlock"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
         ],
         "additionalProperties": false
       },
