@@ -301,7 +301,7 @@ function checkOriginOf(origin: string | undefined, frontendOrigin: string): void
  * Checks the chainId of the path (api.md §7): not a number is an unknown route, a number without a deployment is
  * CHAIN_NOT_SUPPORTED. Both 404.
  */
-const checkChainId: RequestHandler = (req, _res, next) => {
+export const checkChainId: RequestHandler = (req, _res, next) => {
   const raw = (req.params as { chainId?: string }).chainId ?? "";
   if (!/^\d+$/.test(raw)) return next(new ApiError("ROUTE_NOT_FOUND", `No route for ${req.method} ${req.originalUrl.split("?")[0] ?? ""}`));
   if (!isSupportedChainId(Number(raw))) return next(new ApiError("CHAIN_NOT_SUPPORTED", `Chain ${raw} has no deployment`));

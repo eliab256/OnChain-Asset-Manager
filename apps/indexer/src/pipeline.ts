@@ -1,6 +1,6 @@
 // Pipeline: how a block is processed (indexer.md §4). One block is written entirely in one database
 // transaction, or not at all. RPC reads of the block happen before the transaction opens.
-import { ContractKind, lockPersonalCosts, type PrismaClient } from "@oam/db";
+import { ContractKind, lockPersonalCosts, notifyBlockIndexed, type PrismaClient } from "@oam/db";
 import type { Address, PublicClient } from "viem";
 import { fetchBlockHeader, type BlockHeader } from "./chain/blocks.js";
 import { LogBlockMismatchError, assertLogsBelongToBlock } from "./chain/consistency.js";
@@ -287,6 +287,9 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
       await runEndOfBlock(tx, chainId, block, endOfBlock, blockInserted);
 
       await setCheckpoint(tx, chainId, { blockNumber, blockHash: block.hash });
+      // Last statement: Postgres delivers the notice only at the commit, so the API's SSE streams never hear of a
+      // block that was rolled back (apps/api/api.md §12).
+      await notifyBlockIndexed(tx, chainId, blockNumber);
       return { block, blockInserted, rawEventsInserted, addedContracts };
     },
     { timeout: BLOCK_TX_TIMEOUT_MS, maxWait: BLOCK_TX_MAX_WAIT_MS },

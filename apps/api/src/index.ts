@@ -11,6 +11,8 @@ import { createApp } from "./app.js";
 import { checkChainClients, createChainClients } from "./chain.js";
 import { configSecrets, describeConfig, loadConfig } from "./config.js";
 import { cleanupExpired } from "./services/cleanup.js";
+import { UpdatesHub } from "./updates/hub.js";
+import { startBlockListener } from "./updates/listener.js";
 
 /** Longest wait for the requests in progress after a stop; past it the remaining connections are closed. */
 const SHUTDOWN_GRACE_MS = 10_000;
@@ -83,7 +85,12 @@ async function main(): Promise<void> {
     const missing = describeMissingRpc(config.rpcUrls);
     if (missing !== undefined) logger.info("chains without RPC: their on-chain endpoints answer 503", { chainIds: missing });
 
-    const server = createServer(createApp({ prisma, chains, frontendOrigin: config.frontendOrigin, shutdown: stop.signal, trustProxy: config.trustProxy, rateLimits: config.rateLimits }));
+    // The SSE streams and the LISTEN connection that feeds them (api.md §12).
+    const updates = new UpdatesHub(prisma, config.streamLimits);
+    const listener = startBlockListener(config.databaseUrl, (notice) => updates.notify(notice), (listening) => updates.setListening(listening));
+    const server = createServer(
+      createApp({ prisma, chains, frontendOrigin: config.frontendOrigin, shutdown: stop.signal, trustProxy: config.trustProxy, rateLimits: config.rateLimits, updates }),
+    );
     await listen(server, config.port, config.host);
     logger.info("listening", { host: config.host, port: config.port });
 
@@ -107,6 +114,9 @@ async function main(): Promise<void> {
     await aborted(stop.signal);
     clearInterval(cleanupTimer);
     await cleaning;
+    // The streams never end on their own: closed first, so server.close waits only for the other requests.
+    await listener.stop();
+    updates.closeAll();
     await close(server, SHUTDOWN_GRACE_MS);
     logger.info("api stopped cleanly");
   } finally {

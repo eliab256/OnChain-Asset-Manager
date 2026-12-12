@@ -2,6 +2,7 @@
 import { ANVIL_CHAIN_ID, isSupportedChainId, MAINNET_FORK_CHAIN_ID, supportedChainIds, type SupportedChainId } from "@oam/abi";
 import { isIP } from "node:net";
 import { DEFAULT_RATE_LIMITS, type RateLimits } from "./http/rateLimit.js";
+import { DEFAULT_STREAM_LIMITS, type StreamLimits } from "./updates/hub.js";
 import { ConfigError, checkUrl, isSet, maskUrl, readPositiveInt, readUrl, urlSecrets } from "@oam/node-utils";
 
 export { ConfigError };
@@ -33,6 +34,8 @@ export type Config = {
    * 0 = none: the client IP is the address of the TCP connection, and a forged header changes nothing.
    */
   trustProxy: number;
+  /** Open SSE streams per instance (api.md §12): SSE_MAX_PER_CLIENT and SSE_MAX_CONNECTIONS. */
+  streamLimits: StreamLimits;
 };
 
 export const DEFAULT_PORT = 3001;
@@ -76,11 +79,13 @@ export function loadConfig(env: NodeJS.ProcessEnv, chainIds: readonly number[] =
   const rateVerify = readPositiveInt(env, "RATE_LIMIT_VERIFY", DEFAULT_RATE_LIMITS.verify, problems);
   const rateCostWrite = readPositiveInt(env, "RATE_LIMIT_COST_WRITE", DEFAULT_RATE_LIMITS.costWrite, problems);
   const rateMultisig = readPositiveInt(env, "RATE_LIMIT_MULTISIG_SIGNATURE", DEFAULT_RATE_LIMITS.multisigSignature, problems);
+  const ssePerClient = readPositiveInt(env, "SSE_MAX_PER_CLIENT", DEFAULT_STREAM_LIMITS.perClient, problems);
+  const sseTotal = readPositiveInt(env, "SSE_MAX_CONNECTIONS", DEFAULT_STREAM_LIMITS.total, problems);
 
-  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined || rateGlobal === undefined || rateClient === undefined || rateNonce === undefined || rateNetwork === undefined || rateVerify === undefined || rateCostWrite === undefined || rateMultisig === undefined || cleanupIntervalMs === undefined) {
+  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined || rateGlobal === undefined || rateClient === undefined || rateNonce === undefined || rateNetwork === undefined || rateVerify === undefined || rateCostWrite === undefined || rateMultisig === undefined || ssePerClient === undefined || sseTotal === undefined || cleanupIntervalMs === undefined) {
     throw new ConfigError("API", problems);
   }
-  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy, cleanupIntervalMs, rateLimits: { global: rateGlobal, client: rateClient, network: rateNetwork, nonce: rateNonce, verify: rateVerify, costWrite: rateCostWrite, multisigSignature: rateMultisig } };
+  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy, cleanupIntervalMs, rateLimits: { global: rateGlobal, client: rateClient, network: rateNetwork, nonce: rateNonce, verify: rateVerify, costWrite: rateCostWrite, multisigSignature: rateMultisig }, streamLimits: { perClient: ssePerClient, total: sseTotal } };
 }
 
 /** Reads the listening interface: an IPv4 or IPv6 address, or localhost. Unset or blank gives DEFAULT_HOST. */
@@ -164,6 +169,7 @@ export function describeConfig(config: Config): Record<string, string | number> 
     rpcUrls: rpcUrls.length === 0 ? "none" : rpcUrls.join(", "),
     trustProxy: config.trustProxy,
     rateLimits: Object.entries(config.rateLimits).map(([name, limit]) => `${name} ${limit}`).join(", ") + " per minute",
+    sseStreams: `${config.streamLimits.perClient} per client, ${config.streamLimits.total} in all`,
   };
 }
 

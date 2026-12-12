@@ -186,7 +186,8 @@ Poi, in una `prisma.$transaction` (`timeout` 30 s e `maxWait` 10 s, costanti `BL
 3. per ogni log `unknown`, una riga in `IndexerError` (§5, "Log non decodificabili");
 4. per ogni log decodificato, in ordine di `logIndex`, l'handler se esiste e se il tipo dell'emittente è fra quelli attesi (§3, "Dispatch degli handler"). Gli eventi senza handler restano solo in `RawEvent`;
 5. passi di fine blocco: prezzi dei feed e `NavSnapshot` (regole in `db.md`, "Prezzi"). Oggi non ce ne sono: il posto è segnato in `pipeline.ts`, prima del checkpoint;
-6. `Checkpoint` a `n`.
+6. `Checkpoint` a `n`;
+7. `notifyBlockIndexed` di `@oam/db` (dal 2026-12-12): `pg_notify` sul canale `oam_block` con chain id e numero del blocco, per gli stream SSE dell'API (`apps/api/api.md` §12). Postgres lo consegna solo al commit, quindi un blocco poi annullato non avvisa nessuno. Il rollback di un reorg non avvisa.
 
 I log di avviso (log sconosciuto, emittente inatteso) si scrivono dopo il commit: un avviso su un blocco poi annullato descriverebbe righe che non esistono. `processBlock` restituisce `{ block, blockInserted, rawEventsInserted, addedContracts }`; `blockInserted` è `false` quando il blocco era già nel DB.
 

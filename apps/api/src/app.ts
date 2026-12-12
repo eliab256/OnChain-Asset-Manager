@@ -11,6 +11,8 @@ import { sessionLoader } from "./http/session.js";
 import { buildOpenApiDocument } from "./openapi.js";
 import { healthRouter } from "./routes/health.js";
 import { apiRoutes } from "./routes/index.js";
+import type { UpdatesHub } from "./updates/hub.js";
+import { updatesRouter } from "./updates/route.js";
 
 /** Largest JSON body accepted: the biggest write (two EIP-712 signatures of linkWallets) is well under it. */
 export const MAX_BODY_BYTES = 16 * 1024;
@@ -34,6 +36,10 @@ export type AppDeps = {
   rateLimits?: RateLimits;
   /** Clock of the rate-limit windows and of the sessions (tests pass their own). */
   now?: () => Date;
+  /** The SSE streams of GET /v1/{chainId}/updates (api.md §12). Without it the route answers 503. */
+  updates?: UpdatesHub;
+  /** Interval of the SSE heartbeat (default HEARTBEAT_MS); tests shorten it. */
+  heartbeatMs?: number;
 };
 
 /** Builds the application without listening: src/index.ts starts it, the tests call it on an ephemeral port. */
@@ -74,6 +80,8 @@ export function createApp(deps: AppDeps): Express {
   });
   const routers = buildRouters(routes, { prisma: deps.prisma, chains: deps.chains, frontendOrigin: deps.frontendOrigin, now, limitRoute: routeLimiter(deps.prisma, rateLimits, clock) });
   app.use("/v1", routers.global);
+  // Before the chain's JSON routes: /updates is a stream, not a route of the builder (api.md §12).
+  app.use("/v1/:chainId", updatesRouter(deps.updates, deps.heartbeatMs));
   app.use("/v1/:chainId", routers.chain);
 
   app.use(notFound);

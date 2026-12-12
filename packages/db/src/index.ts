@@ -16,3 +16,4 @@ export function createPrismaClient(databaseUrl: string): PrismaClient {
 export { computeGroupCosts, lockPersonalCosts, recomputeCostsOfUsers, recomputeGroupCosts, walletGroupOf } from "./positionCost.js";
 export type { CostEvent, GroupCosts, TransferCostRow, WalletCost } from "./positionCost.js";
 export type { NotificationPayload, NotificationPayloadOf } from "./notifications.js";
+export { BLOCK_CHANNEL, notifyBlockIndexed, parseBlockNotification, type BlockNotification } from "./blockNotification.js";
