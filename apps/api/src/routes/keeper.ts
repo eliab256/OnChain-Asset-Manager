@@ -1,4 +1,4 @@
-// Routes of the keeper and operations section of the admin page (api.md §7, table "Keeper e operativo"; roadmap step 9).
+// Routes of the keeper and operations section of the admin page (api.md §7, table "Keeper and operations"; roadmap step 9).
 import { z } from "zod";
 import { eventCursorKey, eventKeyOf } from "../http/events.js";
 import { listRoute, resourceRoute } from "../http/route.js";

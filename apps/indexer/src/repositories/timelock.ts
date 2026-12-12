@@ -1,4 +1,4 @@
-// The Timelock tables (db.md, "Operazioni del Timelock", "`Upgraded` e operazione del Timelock", "Reorg" point 3;
+// The Timelock tables (db.md, "Timelock operations", "`Upgraded` e operazione del Timelock", "Reorg" point 3;
 // roadmap step 16): TimelockOperation with its TimelockCall rows, TimelockConfig (minDelay), and ProxyUpgrade.
 // The functions that apply an event are the same for the handlers and for the rebuild after a reorg, which replays the
 // events left in RawEvent in chain order: one implementation, so a replay and a rollback cannot disagree.

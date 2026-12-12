@@ -1,6 +1,6 @@
-// Event tables of the share flows (seed, mint, redeem, transfer): Trade and ShareTransfer (db.md, "Evento → tabella"). One row per log, unique on
+// Event tables of the share flows (seed, mint, redeem, transfer): Trade and ShareTransfer (db.md, "Event → table"). One row per log, unique on
 // (chainId, txHash, logIndex). The insert says whether the row is new: the handler applies the increments to
-// Index and Position only then (indexer.md §5, "Incrementi solo su righe nuove").
+// Index and Position only then (indexer.md §5, "Increments only on new rows").
 import type { TradeKind } from "@oam/db";
 import type { Db } from "./db.js";
 

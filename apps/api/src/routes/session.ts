@@ -1,4 +1,4 @@
-// Sign-In with Ethereum and sessions (api.md §7, table "Sessione e wallet collegati"; roadmap step 10). Global routes:
+// Sign-In with Ethereum and sessions (api.md §7, table "Session and linked wallets"; roadmap step 10). Global routes:
 // a session is of a wallet, valid on every chain.
 import { z } from "zod";
 import { resourceRoute } from "../http/route.js";

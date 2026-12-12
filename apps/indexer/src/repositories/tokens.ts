@@ -1,4 +1,4 @@
-// Token: metadata of the assets of the Indexes (db.md, "Evento → tabella", IndexCreated). Read once over RPC the
+// Token: metadata of the assets of the Indexes (db.md, "Event → table", IndexCreated). Read once over RPC the
 // first time an asset appears, then never again: ERC20 metadata does not change.
 import type { Db } from "./db.js";
 

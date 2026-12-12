@@ -1,4 +1,4 @@
-// The client of a request for the rate limit (api.md §7, "Accesso"): the IPv4 address, or the /64 prefix of an IPv6
+// The client of a request for the rate limit (api.md §7, "Access"): the IPv4 address, or the /64 prefix of an IPv6
 // one. A single customer usually gets a whole IPv6 /64, so a key on the full address could be changed at every request.
 import { isIPv4, isIPv6 } from "node:net";
 

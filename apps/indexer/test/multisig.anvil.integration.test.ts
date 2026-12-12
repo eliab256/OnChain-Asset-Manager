@@ -1,4 +1,4 @@
-// Step 15 of localHelpers/indexer-roadmap.md: the MultiSig driven by its real owners (2 of 3), with confirmation
+// Indexer step 15: the MultiSig driven by its real owners (2 of 3), with confirmation
 // signatures stored in MultisigSignature as the API would, against anvil. Proposals, confirmations (direct and with a
 // signature), a revoke, executions, the status of every signature, and a reorg that cancels an execution. Needs anvil
 // with the deployment of deployments/31337.json (make dev, or anvil --load-state .anvil/31337.json); the transactions

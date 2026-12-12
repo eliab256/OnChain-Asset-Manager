@@ -1,4 +1,4 @@
-// The personal cost of the positions (db.md, "Costo delle posizioni"): average cost per wallet, in PositionCost, and the
+// The personal cost of the positions (db.md, "Position cost"): average cost per wallet, in PositionCost, and the
 // cost carried by every transfer between users, in TransferCost. One function, shared by the indexer (after every
 // block and after a reorg) and by the API (after a wallet link or a price declaration changes), so the two can never
 // disagree. It lives here because it works only on rows of this database.
@@ -135,7 +135,7 @@ const COST_LOCK_NAMESPACE = 0x6f616d;
 
 /**
  * Takes the transaction-level advisory lock of the personal costs of each chain, in ascending order (db.md, "Costo
- * delle posizioni", "Concorrenza"). Who recomputes PositionCost or TransferCost, or changes what they are computed from
+ * delle posizioni", "Concurrency"). Who recomputes PositionCost or TransferCost, or changes what they are computed from
  * (WalletLink, TransferCostDeclaration), holds the lock of the chain first: without it the indexer could read the wallet
  * groups, wait on a row the API is writing, and then overwrite the API's result with costs of the old groups.
  * The indexer takes the lock of its chain as the first statement of a block or rollback transaction; the API takes the

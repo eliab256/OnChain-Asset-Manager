@@ -265,7 +265,7 @@
                   },
                   "signature": {
                     "type": "string",
-                    "maxLength": 20000,
+                    "maxLength": 12000,
                     "pattern": "^0x[0-9a-fA-F]+$",
                     "description": "Signature of the message (65 bytes for an EOA; longer for ERC-1271 and ERC-6492 smart wallets)"
                   }

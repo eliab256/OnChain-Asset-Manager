@@ -1,4 +1,4 @@
-// Handlers of the MultiSigWallet events (roadmap step 15; db.md, "Evento → tabella", "Firme del MultiSig"). The proposal
+// Handlers of the MultiSigWallet events (roadmap step 15; db.md, "Event → table", "MultiSig signatures"). The proposal
 // rows are inserted with skipDuplicates; confirmations, revokes and executions change current state (and the status of
 // the API's signatures), so those handlers write only on a block written for the first time (blockIsNew).
 import { multiSigWalletAbi } from "@oam/abi";

@@ -1,4 +1,4 @@
-// Types shared by the handlers and the pipeline that calls them (indexer.md §3, "Dispatch degli handler").
+// Types shared by the handlers and the pipeline that calls them (indexer.md §3, "Handler dispatch").
 // They live here, under the pipeline, so that a handler never imports pipeline.ts (layers only look down).
 import type { ContractKind } from "@oam/db";
 import type { PublicClient } from "viem";

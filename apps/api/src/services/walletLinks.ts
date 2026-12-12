@@ -1,4 +1,4 @@
-// Writes of the wallet groups (api.md §10; db.md, "Metriche dell'index e metriche personali" and "Costo delle
+// Writes of the wallet groups (api.md §10; db.md, "Index metrics and personal metrics" and "Costo delle
 // posizioni"): linkWallets with two EIP-712 signatures, unlinkWallet with the session. A group holds on every chain, so
 // every write takes the cost locks of all supported chains, changes WalletLink and recomputes the personal costs of
 // every (chain, Index) where a wallet of the old or new groups has a Position, all in one transaction.
@@ -87,7 +87,7 @@ async function refreshSameGroup(prisma: PrismaClient, wallets: readonly [SignedW
 }
 
 /**
- * Links two wallets (apis.md, linkWallets). Two wallets already in different groups merge the groups: the link is
+ * Links two wallets (docs/apis.md, linkWallets). Two wallets already in different groups merge the groups: the link is
  * transitive (db.md). Linking two wallets already together only refreshes their signatures.
  * @param wallets Lowercase addresses with their signatures.
  * @param deadline Unix seconds of the signed message.
@@ -137,7 +137,7 @@ export async function linkWallets(prisma: PrismaClient, wallets: readonly [Signe
 }
 
 /**
- * Takes `address` out of the session's group (apis.md, unlinkWallet): the session's own wallet or another of its group.
+ * Takes `address` out of the session's group (docs/apis.md, unlinkWallet): the session's own wallet or another of its group.
  * A group left with one wallet is deleted: a wallet alone is a group of its own (db.md). Unlinking a wallet without
  * links changes nothing.
  * @param sessionAddress The session's wallet, lowercase.

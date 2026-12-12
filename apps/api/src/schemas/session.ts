@@ -1,4 +1,4 @@
-// Schemas of SIWE and sessions (api.md §7, table "Sessione e wallet collegati"; roadmap step 10).
+// Schemas of SIWE and sessions (api.md §7, table "Session and linked wallets"; roadmap step 10).
 import { z } from "zod";
 import { addressOut, isoDate } from "../http/schemas.js";
 
@@ -14,7 +14,9 @@ export const SiweVerifyBody = {
   signature: z
     .string()
     .regex(/^0x[0-9a-fA-F]+$/)
-    .max(20_000)
+    // With an ASCII message of the longest length the body stays under MAX_BODY_BYTES (16 KiB): a longer limit here
+    // would only turn into a 413 before the validation.
+    .max(12_000)
     .meta({ description: "Signature of the message (65 bytes for an EOA; longer for ERC-1271 and ERC-6492 smart wallets)" }),
 };
 

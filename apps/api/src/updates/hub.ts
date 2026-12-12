@@ -5,12 +5,15 @@
 // chain got to: nothing that an answer depends on.
 import type { BlockNotification, PrismaClient } from "@oam/db";
 import { errorFields, logger } from "@oam/node-utils";
+import { NETWORK_ROUTE_FACTOR } from "../http/rateLimit.js";
 
 /** One open SSE stream. */
 export type UpdateStream = {
   chainId: number;
   /** clientKey of the request, for the per-client limit. */
   client: string;
+  /** networkKey of the request (IPv6 /48), undefined for IPv4: a /48 counts NETWORK_ROUTE_FACTOR clients. */
+  network: string | undefined;
   /** SHA-256 of the session token at the opening, if any: the session is checked again at every range. */
   tokenHash: string | undefined;
   /** Writes one event (event + data lines). */
@@ -67,11 +70,16 @@ export class UpdatesHub {
    * Registers a stream if the limits allow it.
    * @returns "ok", or the limit that refused it.
    */
-  open(stream: UpdateStream): "ok" | "client" | "total" {
+  open(stream: UpdateStream): "ok" | "client" | "network" | "total" {
     if (this.streams.size >= this.limits.total) return "total";
     let ofClient = 0;
-    for (const other of this.streams) if (other.client === stream.client) ofClient += 1;
+    let ofNetwork = 0;
+    for (const other of this.streams) {
+      if (other.client === stream.client) ofClient += 1;
+      if (stream.network !== undefined && other.network === stream.network) ofNetwork += 1;
+    }
     if (ofClient >= this.limits.perClient) return "client";
+    if (ofNetwork >= this.limits.perClient * NETWORK_ROUTE_FACTOR) return "network";
     this.streams.add(stream);
     return "ok";
   }
@@ -157,11 +165,16 @@ export class UpdatesHub {
   private async sendRange(chainId: number, from: bigint, to: bigint, streams: UpdateStream[]): Promise<void> {
     const range = { gt: from, lte: to };
     const withSession = streams.filter((stream) => stream.tokenHash !== undefined);
+    // The groups first: positions and notifications are read only for their wallets (point 6 of the fourth review).
+    const groups = withSession.length === 0 ? new Map<string, Set<string>>() : await this.groupsOf(withSession);
+    const wallets = [...new Set([...groups.values()].flatMap((group) => [...group]))];
     const [indexes, navs, positions, notifications] = await Promise.all([
       this.prisma.index.findMany({ where: { chainId, updatedBlock: range }, select: { address: true, updatedBlock: true } }),
       this.prisma.navSnapshot.findMany({ where: { chainId, blockNumber: range }, select: { indexAddress: true, blockNumber: true } }),
-      withSession.length === 0 ? [] : this.prisma.position.findMany({ where: { chainId, updatedBlock: range }, select: { indexAddress: true, user: true, updatedBlock: true } }),
-      withSession.length === 0 ? [] : this.prisma.notification.findMany({ where: { chainId, blockNumber: range }, select: { type: true, dedupKey: true, recipient: true, blockNumber: true } }),
+      wallets.length === 0 ? [] : this.prisma.position.findMany({ where: { chainId, updatedBlock: range, user: { in: wallets } }, select: { indexAddress: true, user: true, updatedBlock: true } }),
+      wallets.length === 0
+        ? []
+        : this.prisma.notification.findMany({ where: { chainId, blockNumber: range, recipient: { in: wallets } }, select: { type: true, dedupKey: true, recipient: true, blockNumber: true } }),
     ]);
 
     // The last block of each Index in the range, from its own events or from a NAV moved by a price.
@@ -178,7 +191,6 @@ export class UpdatesHub {
         data: { chainId, type: n.type, dedupKey: n.dedupKey, recipient: n.recipient, blockNumber: n.blockNumber?.toString() ?? null },
       })),
     ];
-    const groups = personal.length === 0 ? new Map<string, Set<string>>() : await this.groupsOf(withSession);
 
     for (const stream of streams) {
       stream.send("block", { chainId, blockNumber: to.toString() });

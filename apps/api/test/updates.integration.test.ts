@@ -2,6 +2,7 @@
 // and the indexer's notices sent by hand with notifyBlockIndexed after writing the rows of the block, as the indexer's
 // transaction would. Events, the session filter read again at every range, the limits, the heartbeat, the end of the
 // streams when LISTEN is lost.
+import { request as httpRequest } from "node:http";
 import { notifyBlockIndexed, type PrismaClient } from "@oam/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashToken, SESSION_COOKIE } from "../src/http/session.js";
@@ -199,3 +200,74 @@ describe("SSE updates", () => {
     back.close();
   });
 });
+
+describe("SSE limits of the fourth security review", () => {
+  const db = useTestDatabase();
+  const prisma = new Proxy({} as PrismaClient, { get: (_target, key) => Reflect.get(db(), key) as unknown });
+  // One stream per client: five per /48 (NETWORK_ROUTE_FACTOR).
+  const hub = new UpdatesHub(prisma, { perClient: 1, total: 100 });
+  const { request } = useApp(db, { updates: hub, trustProxy: 1, streamMaxAgeMs: 400 });
+  let listener: BlockListener;
+  beforeAll(async () => {
+    listener = startBlockListener(testDatabaseUrl(), (notice) => hub.notify(notice), (listening) => hub.setListening(listening));
+    while (!hub.available) await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  afterAll(async () => {
+    hub.closeAll();
+    await listener.stop();
+  });
+
+  it("counts the streams of every /64 of a /48 together, and ends a stream after its longest life", async () => {
+    const streams = [];
+    for (let i = 0; i < 6; i += 1) streams.push(await openStream(request, path, { "x-forwarded-for": `2001:db8:5:${i}::1` }));
+
+    expect(streams.map((s) => s.status)).toEqual([200, 200, 200, 200, 200, 429]);
+    expect(JSON.parse(streams[5]?.body ?? "{}")).toMatchObject({ code: "RATE_LIMITED", detail: expect.stringContaining("network") as string });
+
+    // streamMaxAgeMs = 400: every stream ends on its own, and its place is free again.
+    await Promise.all(streams.slice(0, 5).map((s) => s.ended));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(hub.size).toBe(0);
+  });
+
+  it("cuts a stream whose client does not read once too much waits to leave", async () => {
+    // Many Index rows changed in each block: every notice sends one event per Index.
+    await db().index.createMany({
+      data: Array.from({ length: 3000 }, (_, i) => ({
+        chainId: CHAIN, address: address(0xb0000 + i), name: "I", symbol: "I", asset0: address(0xa0), asset1: address(0xa1), feePercentage: 1, assetManager: address(0xee),
+        initialWeight0: 500_000, initialWeight1: 500_000, weight0: 500_000, weight1: 500_000, createdBlock: 1n, createdTxHash: `0x${"0".repeat(63)}1`, createdAt: at(1), updatedBlock: 50n,
+      })),
+    });
+    // A raw HTTP client that never reads: its socket fills, then the instance's buffer.
+    const port = await portOf(request);
+    const closed = new Promise<void>((resolve) => {
+      const req = httpRequest({ host: "127.0.0.1", port, path, headers: { "x-forwarded-for": "198.51.100.77" } }, (res) => {
+        res.pause();
+        res.socket.on("close", () => resolve());
+      });
+      req.end();
+    });
+    while (hub.size === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+
+    let cut = false;
+    void closed.then(() => {
+      cut = true;
+    });
+    for (let block = 50n; block < 250n && !cut; block += 1n) {
+      await notifyBlockIndexed(db(), CHAIN, block);
+      await hub.whenIdle();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+
+    expect(cut).toBe(true);
+    expect(hub.size).toBe(0);
+  });
+});
+
+/** The port of useApp's server, read from the URL of an answer. */
+async function portOf(request: (path: string, init?: RequestInit) => Promise<Response>): Promise<number> {
+  const res = await request("/healthz");
+  const url = new URL(res.url);
+  return Number(url.port);
+}
+

@@ -1,4 +1,4 @@
-// Checks of a SIWE message (EIP-4361) before its nonce is consumed (db.md, "Sessioni (SIWE)"): first everything that
+// Checks of a SIWE message (EIP-4361) before its nonce is consumed (db.md, "Sessions (SIWE)"): first everything that
 // writes nothing (parsing, domain and uri of the front-end, supported chain, version, times), then a read of the nonce,
 // then the signature with viem's verifySiweMessage, which covers EOAs, ERC-1271 and ERC-6492 through the chain's RPC.
 // The nonce is read before the signature so that a message with an invented nonce never costs an eth_call (MEDIA-1 of

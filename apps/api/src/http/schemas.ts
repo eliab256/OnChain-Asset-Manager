@@ -1,4 +1,4 @@
-// Building blocks of the zod schemas (api.md §7, "Forma delle risposte" and "Input"). Output scalars take what Prisma
+// Building blocks of the zod schemas (api.md §7, "Response shape" and "Input"). Output scalars take what Prisma
 // returns (bigint, Decimal, Date) and give the JSON form, so a route cannot forget a conversion: the response schema
 // is the only serialization. Every output scalar ends in a pipe to the JSON type, which is what the OpenAPI document
 // describes (zod-openapi renders responses with their output type).
@@ -125,7 +125,7 @@ export function queryList<T extends z.ZodType>(item: T) {
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
 
-/** `limit` and `cursor` of every paginated list (api.md §7, "Paginazione"). */
+/** `limit` and `cursor` of every paginated list (api.md §7, "Pagination"). */
 export const paginationQuery = {
   limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT).meta({ description: `Rows per page, 1 to ${MAX_LIMIT}` }),
   cursor: z.string().min(1).optional().meta({ description: "nextCursor of the previous page, unchanged" }),

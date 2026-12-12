@@ -1,4 +1,4 @@
-// Step 11 of localHelpers/indexer-roadmap.md: weights updates (WeightProposal opened, executed, overwritten, cancelled,
+// Indexer step 11: weights updates (WeightProposal opened, executed, overwritten, cancelled,
 // expired) and fee collection (FeeCollection, accruedFees back to zero), against anvil. The MultiSig (ASSET_MANAGER_ROLE)
 // is impersonated to propose and cancel; the keepers execute and collect; time moves with evm_increaseTime. Needs anvil
 // with the deployment of deployments/31337.json (make dev, or anvil --load-state .anvil/31337.json); the transactions are

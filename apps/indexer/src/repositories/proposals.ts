@@ -1,5 +1,5 @@
 // WeightProposal: one row per WeightsUpdateProposed, closed by WeightsUpdated (EXECUTED) or WeightsUpdateCancelled
-// (CANCELLED), or marked EXPIRED by the end of the block that passes expiresAt (db.md, "Proposte scadute" and "Proposte
+// (CANCELLED), or marked EXPIRED by the end of the block that passes expiresAt (db.md, "Expired proposals" and "Proposte
 // sovrascritte"; roadmap step 11). At most one row per Index is open (PENDING or EXPIRED): the contract keeps one
 // pending update. PriceFeedProposal (step 12) follows the same rules per asset, without closedBy (the schema has none).
 import { ProposalStatus } from "@oam/db";

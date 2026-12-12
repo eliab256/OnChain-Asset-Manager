@@ -1,17 +1,17 @@
 # `@oam/node-utils`
 
-Codice Node condiviso dai servizi off-chain: indexer, API e, dalla Fase 7, keeper. Nato il 2026-12-06 (passo 1 di `localHelpers/api-roadmap.md`) spostando qui logger e segreti dell'indexer, per non averne tre copie.
+Node code shared by the off-chain services: indexer, API and, from Phase 7, keeper. Born on 2026-12-06 (step 1 of the API) by moving here the indexer's logger and secrets, so there aren't three copies of them.
 
-| File | Cosa contiene |
+| File | What it holds |
 |---|---|
-| `logger.ts` | log in righe JSON (`bigint` come stringhe), `errorMessage`, `errorFields` con lo stack, `logger.redact` |
-| `secrets.ts` | `maskUrl`, `urlSecrets`, `redact`: le regole sono in `apps/indexer/indexer.md` §2, "Segreti negli URL" |
-| `env.ts` | lettori delle variabili (`readUrl`, `readUrlList`, `readPositiveInt`, `readBoolean`, `isSet`) e `ConfigError(service, problems)`. Ogni lettore aggiunge il suo problema a una lista invece di lanciare, così `loadConfig` di ogni servizio li elenca tutti insieme |
-| `testDatabase.ts` | `assertTestDatabaseUrl`: il DB dei test d'integrazione deve finire in `_test` e non essere `DATABASE_URL`. Una sola regola per tutti i pacchetti, perché i test svuotano le tabelle |
-| `serviceProcess.ts` | `startServiceProcess`: un servizio come processo figlio per i test (righe del logger lette come JSON, `waitFor`, `stop` con segnale, `exitCode` per un avvio fallito). Lo importano solo i test |
+| `logger.ts` | logs as JSON lines (`bigint` as strings), `errorMessage`, `errorFields` with the stack, `logger.redact` |
+| `secrets.ts` | `maskUrl`, `urlSecrets`, `redact`: the rules are in `apps/indexer/indexer.md` §2, "Secrets in URLs" |
+| `env.ts` | variable readers (`readUrl`, `readUrlList`, `readPositiveInt`, `readBoolean`, `isSet`) and `ConfigError(service, problems)`. Every reader adds its problem to a list instead of throwing, so each service's `loadConfig` lists them all at once |
+| `testDatabase.ts` | `assertTestDatabaseUrl`: the integration tests' DB must end in `_test` and must not be `DATABASE_URL`. One rule for every package, because the tests empty the tables |
+| `serviceProcess.ts` | `startServiceProcess`: a service as a child process for the tests (logger lines read as JSON, `waitFor`, `stop` with a signal, `exitCode` for a failed start). Only tests import it |
 
-Regole:
+Rules:
 
-- niente viem, Prisma, Express o pacchetti del protocollo: se una funzione ne ha bisogno, sta nel servizio;
-- il logger tiene i segreti registrati in una variabile del modulo. Va bene perché ogni processo ha un solo modulo `@oam/node-utils`; un servizio li registra all'avvio, prima di scrivere qualunque riga;
-- unit test accanto ai sorgenti, `npm test --workspace @oam/node-utils`.
+- no viem, Prisma, Express or protocol packages: if a function needs them, it belongs in the service;
+- the logger keeps the registered secrets in a module variable. That's fine because each process has a single `@oam/node-utils` module; a service registers them at startup, before writing any line;
+- unit tests next to the sources, `npm test --workspace @oam/node-utils`.

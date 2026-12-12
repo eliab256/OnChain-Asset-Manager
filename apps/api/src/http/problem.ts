@@ -1,4 +1,4 @@
-// Errors of the API as application/problem+json (RFC 9457) with a stable `code` (api.md §7, "Codici di errore").
+// Errors of the API as application/problem+json (RFC 9457) with a stable `code` (api.md §7, "Error codes").
 // The answer never carries a stack, a SQL query or an RPC URL: an unexpected error becomes INTERNAL_ERROR and its
 // cause goes only to the log.
 import { z } from "zod";

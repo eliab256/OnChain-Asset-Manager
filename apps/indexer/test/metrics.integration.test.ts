@@ -1,4 +1,4 @@
-// Step 18 of localHelpers/indexer-roadmap.md: the metrics reporter (src/metrics.ts) on Postgres, with a fake head and a
+// Indexer step 18: the metrics reporter (src/metrics.ts) on Postgres, with a fake head and a
 // fake clock, and the counters of processRange after a real backfill on anvil (skipped without the anvil of the tests).
 import { protocolAddresses } from "@oam/abi";
 import type { PublicClient } from "viem";

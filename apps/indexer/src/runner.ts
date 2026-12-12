@@ -39,7 +39,7 @@ export async function bootstrap(db: Db, chainId: number, fixed: FixedContracts):
 /**
  * How far the head may be below the checkpoint at startup before the indexer refuses to start. A few blocks
  * are normal with backup providers: the one answering may be a little behind the one that wrote the checkpoint
- * (indexer.md §2, "RPC di riserva"). Far more means another chain under the same chain id, typically an anvil
+ * (indexer.md §2, "Backup RPCs"). Far more means another chain under the same chain id, typically an anvil
  * restarted from scratch. 64 is two epochs of Ethereum: no healthy node lags that much.
  */
 export const MAX_HEAD_BEHIND_CHECKPOINT = 64n;

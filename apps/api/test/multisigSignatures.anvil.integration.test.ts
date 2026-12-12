@@ -7,7 +7,7 @@ import { MultiSigCalls } from "@oam/sdk";
 import { createTestClient, http, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createChainClients } from "../src/chain.js";
+import { createChainClients, type ChainClients } from "../src/chain.js";
 import { useApp } from "./helpers/app.js";
 import { useTestDatabase } from "./helpers/db.js";
 import { testRpcUrl } from "./helpers/env.js";
@@ -22,7 +22,26 @@ type Signature = { signer: string; signature: string; nonce: string; digest: str
 
 describe.skipIf(probe.client === undefined)(`MultiSig signatures${probe.reason === undefined ? "" : ` (skipped: ${probe.reason})`}`, () => {
   const db = useTestDatabase();
-  const { request } = useApp(db, { chains: () => createChainClients(new Map([[ANVIL_CHAIN_ID, rpcUrl]])) });
+  // The chain client counts its RPC reads, to check the cache per block (api.md §11, "RPC reads per block").
+  const rpcReads = { readContract: 0, getBalance: 0 };
+  const countingChains = () => {
+    const client = createChainClients(new Map([[ANVIL_CHAIN_ID, rpcUrl]])).get(ANVIL_CHAIN_ID);
+    if (client === undefined) throw new Error("no anvil client");
+    const counted = new Proxy(client, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver) as unknown;
+        if ((key === "readContract" || key === "getBalance") && typeof value === "function") {
+          return (...args: unknown[]) => {
+            rpcReads[key] += 1;
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        }
+        return value;
+      },
+    });
+    return new Map([[ANVIL_CHAIN_ID, counted]]) as ChainClients;
+  };
+  const { request } = useApp(db, { chains: countingChains });
   const noRpc = useApp(db);
   const testClient = createTestClient({ mode: "anvil", transport: http(rpcUrl, { retryCount: 0 }) });
   let driver: MultiSigDriver;
@@ -223,5 +242,34 @@ describe.skipIf(probe.client === undefined)(`MultiSig signatures${probe.reason =
     expect(again.submittedAt).toBe(first.submittedAt);
     expect(await db().multisigSignature.findMany({ select: { status: true, usedTxHash: true } })).toEqual([{ status: "VALID", usedTxHash: null }]);
     expect(await getJson<Signature[]>(`${v1}/multisig/transactions/${txId}/signatures`)).toHaveLength(1);
+  });
+
+  it("reads nonce, digest and balance once per block of the checkpoint, however many requests ask", async () => {
+    const txId = await proposal();
+    const forged = { signer: driver.addressOf(1), signature: (await driver.sign(2, txId)).signature };
+    const before = { ...rpcReads };
+
+    for (let i = 0; i < 3; i += 1) expect((await submit(txId, forged, 400)).code).toBe("INVALID_SIGNATURE");
+    for (let i = 0; i < 3; i += 1) expect((await request(`${v1}/multisig`)).status).toBe(200);
+    expect(rpcReads.readContract - before.readContract).toBe(2);
+    expect(rpcReads.getBalance - before.getBalance).toBe(1);
+
+    // A new checkpoint: the reads are made again, once.
+    await proposal();
+    expect((await submit(txId, forged, 400)).code).toBe("INVALID_SIGNATURE");
+    await request(`${v1}/multisig`);
+    expect(rpcReads.readContract - before.readContract).toBe(4);
+    expect(rpcReads.getBalance - before.getBalance).toBe(2);
+  });
+
+  it("answers 500, not RPC_UNAVAILABLE, when the contract reverts: the DB has a proposal the chain does not", async () => {
+    const real = await proposal();
+    const signed = await driver.sign(0, real);
+    const ghost = real + 1000n;
+    await db().multisigTransaction.create({
+      data: { chainId: ANVIL_CHAIN_ID, wallet: wallet(), txId: ghost.toString(), proposer: owner(0), target: wallet(), value: "0", data: "0x", blockNumber: 1n, txHash: `0x${"9a".repeat(32)}`, logIndex: 0, timestamp: new Date() },
+    });
+
+    expect((await submit(ghost, { signer: signed.signer, signature: signed.signature }, 500)).code).toBe("INTERNAL_ERROR");
   });
 });

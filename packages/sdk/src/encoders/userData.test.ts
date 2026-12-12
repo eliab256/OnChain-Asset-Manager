@@ -42,7 +42,7 @@ const nonZeroAddress = address.filter((value) => value.toLowerCase() !== ZERO);
 const uint256 = fc.bigInt({ min: 0n, max: maxUint256 });
 const txHash = fc.uint8Array({ minLength: 32, maxLength: 32 }).map((bytes) => bytesToHex(bytes));
 
-/** Digest rebuilt from the EIP-712 spec and the struct in apis.md, independently of viem's typed-data code. */
+/** Digest rebuilt from the EIP-712 spec and the struct in docs/apis.md, independently of viem's typed-data code. */
 function linkWalletsDigest(walletA: Address, walletB: Address, deadline: bigint): Hex {
   const domainTypeHash = keccak256(toHex("EIP712Domain(string name,string version)"));
   const domainSeparator = keccak256(
@@ -112,7 +112,7 @@ describe("user data domain and types", () => {
     expect(USER_DATA_DOMAIN).not.toHaveProperty("salt");
   });
 
-  it("the struct types match the ones the API checks (apis.md)", () => {
+  it("the struct types match the ones the API checks (docs/apis.md)", () => {
     expect(LINK_WALLETS_TYPES).toEqual({
       LinkWallets: [
         { name: "walletA", type: "address" },

@@ -1,5 +1,5 @@
 // RoleMember: who holds which role on the AccessControl contracts of the protocol, IndexManager and TimelockController
-// (db.md, "Evento → tabella"; roadmap step 14). A current state: RoleGranted adds the row, RoleRevoked removes it. OZ
+// (db.md, "Event → table"; roadmap step 14). A current state: RoleGranted adds the row, RoleRevoked removes it. OZ
 // emits RoleGranted only when the account did not have the role, and RoleRevoked only when it had it.
 import type { Db } from "./db.js";
 

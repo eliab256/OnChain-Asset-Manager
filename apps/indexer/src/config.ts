@@ -8,7 +8,7 @@ export type Config = {
   /** HTTP RPC of the chain: every read (blocks, logs, contract calls) goes through it. */
   rpcUrl: string;
   /**
-   * Backup HTTP RPCs of the same chain, tried in this order when rpcUrl fails (indexer.md §2, "RPC di riserva").
+   * Backup HTTP RPCs of the same chain, tried in this order when rpcUrl fails (indexer.md §2, "Backup RPCs").
    * Empty when RPC_FALLBACK_URLS is not set.
    */
   rpcFallbackUrls: readonly string[];
@@ -28,7 +28,7 @@ export type Config = {
   /** Interval in milliseconds of the metrics reporter (metrics.ts): one "metrics" log line and IndexerStatus each time. */
   metricsIntervalMs: number;
   /**
-   * Whether a reorg may roll back only down to the chain's finalized block (indexer.md §6, "Limite di finalità"):
+   * Whether a reorg may roll back only down to the chain's finalized block (indexer.md §6, "Finality limit"):
    * a common block below it stops the indexer instead. Off by default on the dev chains, where a deep evm_revert is
    * normal; on by default on any other chain.
    */

@@ -1,4 +1,4 @@
-// The OpenAPI 3.1 document of the /v1 routes (api.md §7, "Schema OpenAPI"), built with zod-openapi from the same route
+// The OpenAPI 3.1 document of the /v1 routes (api.md §7, "OpenAPI schema"), built with zod-openapi from the same route
 // definitions the app mounts: a route cannot exist in one and not in the other. Inputs are rendered with their input
 // type (what the client sends), answers with their output type (the JSON after the serialization of http/schemas.ts).
 import { supportedChainIds } from "@oam/abi";

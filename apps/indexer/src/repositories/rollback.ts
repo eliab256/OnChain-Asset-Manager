@@ -115,7 +115,7 @@ export async function rollbackAfter(
   signatures: { toCheck: readonly SignatureToCheck[]; nonces: ReadonlyMap<bigint, bigint> } = { toCheck: [], nonces: new Map() },
 ): Promise<RollbackSummary> {
   // First statement: the deletes below lock TransferCost rows, and the recompute takes this lock at the end. Taken late,
-  // an API write holding it and waiting on one of those rows would deadlock with us (db.md, "Costo delle posizioni").
+  // an API write holding it and waiting on one of those rows would deadlock with us (db.md, "Position cost").
   await lockPersonalCosts(db, [chainId]);
   const after = { chainId, blockNumber: { gt: common.number } };
   const touched = await touchedAfter(db, chainId, common.number);
@@ -163,7 +163,7 @@ export async function rollbackAfter(
   for (const [index, users] of touched) {
     if (!(await recomputeIndexState(db, chainId, index, [...users]))) continue;
     recomputedIndexes++;
-    // The personal cost of the groups of the touched users (db.md, "Costo delle posizioni": recomputed after a reorg).
+    // The personal cost of the groups of the touched users (db.md, "Position cost": recomputed after a reorg).
     // TransferCost rows of deleted transfers went with them (cascade), PositionCost rows with deleted positions.
     await recomputeCostsOfUsers(db, chainId, index, users);
   }

@@ -1,4 +1,4 @@
-// Unit tests of computeGroupCosts of @oam/db (roadmap step 13; db.md, "Costo delle posizioni"). They live here because
+// Unit tests of computeGroupCosts of @oam/db (roadmap step 13; db.md, "Position cost"). They live here because
 // @oam/db has no test runner and the indexer is its first user. Shares and USD have 18 decimals, USDC 6.
 import { computeGroupCosts, type CostEvent } from "@oam/db";
 import { describe, expect, it } from "vitest";

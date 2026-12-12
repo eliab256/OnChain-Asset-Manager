@@ -2,7 +2,8 @@
 // shares them. Every request increments, in one SQL statement, the global counter, the counter of its client and, for
 // IPv6, the counter of its /48; GET /v1/siwe/nonce and POST /v1/siwe/verify also a counter of their own per client.
 // The writes that take the indexer's cost lock have one more counter, per client and per session wallet, counted by the
-// route builder once the session is known (routeLimiter). Past a limit the answer is 429 RATE_LIMITED with Retry-After. A rejected request still counts: an abusive client does
+// route builder once the session is known (routeLimiter). Every per-route counter also has one for the client's IPv6
+// /48, at NETWORK_ROUTE_FACTOR times its limit. Past a limit the answer is 429 RATE_LIMITED with Retry-After. A rejected request still counts: an abusive client does
 // not get its quota back by insisting.
 import { Prisma, type PrismaClient } from "@oam/db";
 import type { RequestHandler, Response } from "express";
@@ -35,6 +36,13 @@ export type RateLimits = {
 
 /** Counters that a route opts into (RouteDefinition.rateLimit), beyond the ones of every /v1 request. */
 export type RouteLimit = "costWrite" | "multisigSignature";
+
+/**
+ * Limit of a per-route counter for an IPv6 /48, as a multiple of the per-client one: the ratio of the defaults of
+ * RATE_LIMIT_NETWORK and RATE_LIMIT_CLIENT. Without it a /48 changes /64 at every request and every per-route limit
+ * rises to the generic network one (MEDIA-1 of the fourth review, 2026-12-12). Also used for the SSE streams.
+ */
+export const NETWORK_ROUTE_FACTOR = 5;
 
 export const DEFAULT_RATE_LIMITS: RateLimits = { global: 30_000, client: 300, network: 1500, nonce: 10, verify: 10, costWrite: 20, multisigSignature: 10 };
 const WINDOW_MS = 60_000;
@@ -89,7 +97,9 @@ export function rateLimiter(prisma: PrismaClient, limits: RateLimits, now: () =>
     ];
     if (network !== undefined) counters.push([`net48:${network}`, limits.network]);
     for (const route of ROUTE_COUNTERS) {
-      if (req.method === route.method && req.path === route.path) counters.push([`${route.name}:${client}`, limits[route.name]]);
+      if (req.method !== route.method || req.path !== route.path) continue;
+      counters.push([`${route.name}:${client}`, limits[route.name]]);
+      if (network !== undefined) counters.push([`${route.name}:net48:${network}`, limits[route.name] * NETWORK_ROUTE_FACTOR]);
     }
     await count(prisma, res, counters, now());
     next();
@@ -108,6 +118,8 @@ export type RouteLimiter = (req: { ip?: string | undefined }, res: Response, lim
 export function routeLimiter(prisma: PrismaClient, limits: RateLimits, now: () => number = Date.now): RouteLimiter {
   return async (req, res, limit, sessionAddress) => {
     const counters: [key: string, limit: number][] = [[`${limit}:${clientKey(req.ip)}`, limits[limit]]];
+    const network = networkKey(req.ip);
+    if (network !== undefined) counters.push([`${limit}:net48:${network}`, limits[limit] * NETWORK_ROUTE_FACTOR]);
     if (sessionAddress !== undefined) counters.push([`${limit}:wallet:${sessionAddress}`, limits[limit]]);
     await count(prisma, res, counters, now());
   };

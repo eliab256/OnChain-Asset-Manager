@@ -3,7 +3,7 @@
 // scratch, from the rows of Trade and ShareTransfer. A rollback calls them for the entities its deleted rows
 // touched; the replay check calls them on everything and expects no change.
 //
-// The rules mirror the handlers exactly (indexer.md §5, "Scelte del flusso di acquisto"), so that recomputing
+// The rules mirror the handlers exactly (indexer.md §5, "Choices of the buy flow"), so that recomputing
 // gives what a replay from an empty database gives:
 // - a Position exists when the user has a Trade (SEED, MINT or REDEEM) or a non-zero ShareTransfer as `from` or `to`;
 // - its updatedBlock is the last block of those rows, the Index's the last block of its Trade and non-zero

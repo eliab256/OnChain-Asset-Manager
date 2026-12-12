@@ -1,4 +1,4 @@
-// Backfill of the anvil snapshot (indexer-roadmap.md steps 3 and 4): bootstrap + processRange from startBlock
+// Backfill of the anvil snapshot (indexer steps 3 and 4): bootstrap + processRange from startBlock
 // to the head against a real node, with the Index of the deploy discovered from its IndexCreated. Needs anvil with the deployment of deployments/31337.json (make dev, or
 // anvil --load-state .anvil/31337.json). Sends no transactions: the chain stays as the snapshot left it.
 import { readFileSync } from "node:fs";

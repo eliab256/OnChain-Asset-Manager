@@ -185,6 +185,15 @@ describe.skipIf(probe.client === undefined)(`SIWE and sessions${probe.reason ===
 
     expect(((await (await request("/v1/session", { headers: { cookie } })).json()) as { data: unknown }).data).toBeNull();
   });
+
+  it("refuses a signature longer than 12,000 characters with 400 VALIDATION_FAILED, not 413", async () => {
+    const account = privateKeyToAccount(generatePrivateKey());
+    const text = message(account, await nonce());
+    const tooLong = await verify({ message: text, signature: `0x${"ab".repeat(6_000)}` });
+
+    expect(tooLong.status).toBe(400);
+    expect(await code(tooLong)).toBe("VALIDATION_FAILED");
+  });
 });
 
 describe("SIWE without an RPC for the chain", () => {

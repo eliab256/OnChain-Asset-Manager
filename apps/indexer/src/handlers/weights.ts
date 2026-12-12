@@ -1,5 +1,5 @@
-// Handlers of the weights updates and of the fee collection of an Index (roadmap step 11; db.md, "Proposte scadute",
-// "Proposte sovrascritte", "Controllo sulle fee"). A proposal is a WeightProposal row: WeightsUpdateProposed opens it,
+// Handlers of the weights updates and of the fee collection of an Index (roadmap step 11; db.md, "Expired proposals",
+// "Overwritten proposals", "Fee check"). A proposal is a WeightProposal row: WeightsUpdateProposed opens it,
 // WeightsUpdated (EXECUTED) or WeightsUpdateCancelled (CANCELLED) closes it, and the end of the block that passes its
 // expiresAt marks it EXPIRED (pipeline.ts). The rebalance tried by executeWeightUpdate gives a Rebalance row with origin
 // WEIGHTS_UPDATE: IndexRebalanced (indexContract.ts), WeightsUpdateRebalanceFailed or WeightsUpdateRebalanceSkipped (here).

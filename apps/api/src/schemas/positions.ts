@@ -1,4 +1,4 @@
-// Output of getUserPositions (api.md §7, route table "Utente"): the chain data of every position of an address, and the
+// Output of getUserPositions (api.md §7, route table "User"): the chain data of every position of an address, and the
 // personal data of its wallet group (cost and PnL), filled only for a session of that group (roadmap step 11).
 import { z } from "zod";
 import { eventFields } from "../http/events.js";

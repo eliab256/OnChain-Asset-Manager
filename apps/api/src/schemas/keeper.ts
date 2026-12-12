@@ -1,4 +1,4 @@
-// Output schemas of the keeper and operations routes (api.md §7, table "Keeper e operativo"; roadmap step 9). The keeper
+// Output schemas of the keeper and operations routes (api.md §7, table "Keeper and operations"; roadmap step 9). The keeper
 // does not use them (it reads the chain with the SDK): they feed the admin page.
 import { z } from "zod";
 import { eventFields } from "../http/events.js";

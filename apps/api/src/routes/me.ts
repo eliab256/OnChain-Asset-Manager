@@ -1,4 +1,4 @@
-// Personal data of the session (api.md §7, tables "Utente" and "Sessione e wallet collegati"; roadmap steps 11 and 12,
+// Personal data of the session (api.md §7, tables "User" and "Session and linked wallets"; roadmap steps 11 and 12,
 // api.md §9 and §10). Every
 // route reads the group of the session's wallet on each request (services/access.ts): unlinking a wallet takes its
 // data out of the answers at once. The builder answers 401 SESSION_REQUIRED without a session, and checks Origin on

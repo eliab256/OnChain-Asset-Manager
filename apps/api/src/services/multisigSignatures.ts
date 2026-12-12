@@ -1,4 +1,4 @@
-// Off-chain confirmations of the MultiSig (api.md §11; roadmap step 13; db.md, "Firme del MultiSig"). Anyone may send
+// Off-chain confirmations of the MultiSig (api.md §11; roadmap step 13; db.md, "MultiSig signatures"). Anyone may send
 // a signature: the filter is the signature itself, recovered by ECDSA (the owners are EOAs only). Checks that cost
 // nothing come first, the chain last: getConfirmNonce and getConfirmDigest are read at the indexer's checkpoint, so the
 // signature's status stays coherent with what the indexer has seen, and the row is written under the chain's lock
@@ -6,9 +6,10 @@
 import type { SupportedChainId } from "@oam/abi";
 import { lockPersonalCosts, type Prisma, type PrismaClient } from "@oam/db";
 import { MultiSigCalls, normalizeConfirmSignature } from "@oam/sdk";
-import { recoverAddress, type Address, type Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, recoverAddress, type Address, type Hex } from "viem";
 import type { ChainClient } from "../chain.js";
 import { ApiError } from "../http/problem.js";
+import { blockReadCache, checkpointOf } from "./blockReadCache.js";
 import { describeTransactions, multisigOf } from "./governance.js";
 
 const TX_EVENTS = ["TransactionConfirmed", "ConfirmationRevoked", "TransactionExecuted"];
@@ -50,7 +51,7 @@ async function checkIndexedMeanwhile(tx: Prisma.TransactionClient, chainId: numb
 }
 
 /**
- * Checks and stores an owner's EIP-712 confirmation (apis.md, submitMultisigSignature). One per (txId, signer): a new
+ * Checks and stores an owner's EIP-712 confirmation (docs/apis.md, submitMultisigSignature). One per (txId, signer): a new
  * one replaces the old. Closes the signer's MULTISIG_TO_SIGN of the proposal in the same transaction.
  * @param signer Lowercase.
  * @throws ApiError INVALID_SIGNATURE, MULTISIG_TX_NOT_FOUND, MULTISIG_TX_EXECUTED, ALREADY_CONFIRMED, RPC_UNAVAILABLE.
@@ -65,13 +66,14 @@ export async function submitMultisigSignature(prisma: PrismaClient, client: Chai
   }
 
   // 2. The DB: proposal, owner, confirmation. Nothing here costs an RPC call.
-  const checkedBlock = (await prisma.checkpoint.findUnique({ where: { chainId }, select: { lastBlockNumber: true } }))?.lastBlockNumber ?? null;
+  const checkpoint = await checkpointOf(prisma, chainId);
   const { multisig, proposal } = await proposalOf(prisma, chainId, txId);
   if (proposal.executed) throw new ApiError("MULTISIG_TX_EXECUTED", `MultiSig transaction ${txId} was executed`);
   if (!multisig.owners.includes(signer)) throw new ApiError("INVALID_SIGNATURE", `${signer} is not an owner of the MultiSig`);
   const confirmed = await prisma.multisigConfirmation.findFirst({ where: { chainId, wallet: multisig.address, txId: txId.toString(), owner: signer, active: true }, select: { owner: true } });
   if (confirmed !== null) throw new ApiError("ALREADY_CONFIRMED", `${signer} has already confirmed MultiSig transaction ${txId}`);
-  if (checkedBlock === null) throw new ApiError("MULTISIG_TX_NOT_FOUND", `No MultiSig transaction ${txId} on chain ${chainId}`);
+  if (checkpoint === null) throw new ApiError("MULTISIG_TX_NOT_FOUND", `No MultiSig transaction ${txId} on chain ${chainId}`);
+  const checkedBlock = checkpoint.number;
 
   // 3. The chain, last: the nonce and the digest the contract has at the indexer's checkpoint.
   if (client === undefined) throw new ApiError("RPC_UNAVAILABLE", `No RPC for chain ${chainId}: the signature cannot be checked`);
@@ -79,12 +81,20 @@ export async function submitMultisigSignature(prisma: PrismaClient, client: Chai
   let nonce: bigint;
   let digest: Hex;
   try {
-    [nonce, digest] = await Promise.all([
-      client.readContract({ ...MultiSigCalls.confirmNonceRead({ ...params, owner: signer as Address }), blockNumber: checkedBlock }),
-      client.readContract({ ...MultiSigCalls.confirmDigestRead({ ...params, signer: signer as Address }), blockNumber: checkedBlock }),
-    ]);
-  } catch {
-    throw new ApiError("RPC_UNAVAILABLE", "The RPC did not answer: the signature cannot be checked");
+    // Cached per block (api.md §11): a forged signature with a real owner costs the two reads once per block.
+    [nonce, digest] = await blockReadCache.get(chainId, checkpoint, `confirm:${multisig.address}:${txId}:${signer}`, () =>
+      Promise.all([
+        client.readContract({ ...MultiSigCalls.confirmNonceRead({ ...params, owner: signer as Address }), blockNumber: checkedBlock }),
+        client.readContract({ ...MultiSigCalls.confirmDigestRead({ ...params, signer: signer as Address }), blockNumber: checkedBlock }),
+      ]),
+    );
+  } catch (error) {
+    // A revert is not an RPC down: the proposal of the DB does not exist on chain at that block, so DB and chain
+    // disagree. A plain Error answers 500 with the cause in the log.
+    if (error instanceof BaseError && error.walk((e) => e instanceof ContractFunctionRevertedError) !== null) {
+      throw new Error(`MultiSig transaction ${txId}: the contract reverted at block ${checkedBlock}, the DB and the chain disagree`, { cause: error });
+    }
+    throw new ApiError("RPC_UNAVAILABLE", `The RPC did not answer, or no longer has the state of block ${checkedBlock}: the signature cannot be checked`);
   }
   let recovered: string;
   try {
@@ -125,7 +135,7 @@ export async function submitMultisigSignature(prisma: PrismaClient, client: Chai
   });
 }
 
-/** The VALID signatures of a proposal, by signer (apis.md, getMultisigSignatures). */
+/** The VALID signatures of a proposal, by signer (docs/apis.md, getMultisigSignatures). */
 export async function getMultisigSignatures(prisma: PrismaClient, chainId: SupportedChainId, txId: bigint) {
   const { multisig } = await proposalOf(prisma, chainId, txId);
   return prisma.multisigSignature.findMany({
@@ -137,7 +147,7 @@ export async function getMultisigSignatures(prisma: PrismaClient, chainId: Suppo
 
 /**
  * The proposals not executed that `owner` has neither confirmed (active confirmation) nor signed (VALID signature),
- * newest first (apis.md, getPendingMultisigSignatures). An address that is not an owner has none.
+ * newest first (docs/apis.md, getPendingMultisigSignatures). An address that is not an owner has none.
  * @param owner Lowercase.
  */
 export async function getPendingMultisigSignatures(prisma: PrismaClient, client: ChainClient | undefined, chainId: SupportedChainId, owner: string) {

@@ -1,4 +1,4 @@
-// Access to personal data (api.md §7, "Accesso"; db.md, "Sessioni"): a session sees the data of its wallet and of every
+// Access to personal data (api.md §7, "Access"; db.md, "Sessioni"): a session sees the data of its wallet and of every
 // wallet of its group (WalletLink). The group is read on every request, never stored in the session, so unlinking a
 // wallet takes its access away at once. walletGroupOf is the function the indexer uses for the costs.
 import { walletGroupOf, type PrismaClient } from "@oam/db";

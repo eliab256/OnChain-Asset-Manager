@@ -14,7 +14,7 @@ export const FRONTEND = "http://localhost:5173";
 export type AppOptions = {
   /** viem clients (default none: the RPC routes answer 503). A function, because they may need the file's anvil. */
   chains?: () => ChainClients;
-} & Pick<AppDeps, "rateLimits" | "now" | "trustProxy" | "updates" | "heartbeatMs">;
+} & Pick<AppDeps, "rateLimits" | "now" | "trustProxy" | "updates" | "heartbeatMs" | "streamMaxAgeMs">;
 
 /**
  * Registers an app for the file and returns helpers on it: `get` parses JSON and checks the status, `request` is the

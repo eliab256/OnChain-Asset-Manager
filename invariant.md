@@ -2,194 +2,194 @@
 
 ## Index.sol
 
-### Invariant di Stato
+### State invariants
 
-1. **Supply–Reserve consistency**: Se `totalSupply() > 0`, allora `s_asset0Reserve > 0 && s_asset1Reserve > 0`. Non possono esistere shares senza riserve sottostanti.
+1. **Supply–Reserve consistency**: if `totalSupply() > 0`, then `s_asset0Reserve > 0 && s_asset1Reserve > 0`. Shares can't exist without underlying reserves.
 
-2. **Reserve–Balance consistency**: `s_asset0Reserve <= i_asset0.balanceOf(address(this))` e `s_asset1Reserve <= i_asset1.balanceOf(address(this))`. Le riserve contabili non possono mai superare il bilancio effettivo del token.
+2. **Reserve–Balance consistency**: `s_asset0Reserve <= i_asset0.balanceOf(address(this))` and `s_asset1Reserve <= i_asset1.balanceOf(address(this))`. The accounting reserves can never exceed the token's actual balance.
 
-3. **Weight sum**: `s_weight0 + s_weight1 == MAX_PERCENTAGE` (1_000_000). I pesi devono sempre sommare al 100%.
+3. **Weight sum**: `s_weight0 + s_weight1 == MAX_PERCENTAGE` (1_000_000). The weights must always add up to 100%.
 
-4. **Pending weight sum**: Se `s_weightUpdateExecutableAt > 0`, allora `s_pendingWeight0 + s_pendingWeight1 == MAX_PERCENTAGE`.
+4. **Pending weight sum**: if `s_weightUpdateExecutableAt > 0`, then `s_pendingWeight0 + s_pendingWeight1 == MAX_PERCENTAGE`.
 
-5. **Weight bounds**: `s_weight0 > MIN_WEIGHT && s_weight0 < MAX_WEIGHT` e lo stesso per `s_weight1`. Nessun peso può essere 0% o 100%.
+5. **Weight bounds**: `s_weight0 > MIN_WEIGHT && s_weight0 < MAX_WEIGHT`, and the same for `s_weight1`. No weight can be 0% or 100%.
 
-6. **Initialization monotonicity**: `s_initialized` una volta `true`, non torna mai `false`.
+6. **Initialization monotonicity**: once `s_initialized` is `true`, it never goes back to `false`.
 
-7. **No shares before initialization**: Se `!s_initialized`, allora `totalSupply() == 0`.
+7. **No shares before initialization**: if `!s_initialized`, then `totalSupply() == 0`.
 
-8. **Fee accumulation non-decreasing** (tra collect): `s_totalFees` può solo aumentare tra due chiamate a `collectFees`. Dopo `collectFees`, `s_totalFees == 0`.
+8. **Fee accumulation non-decreasing** (between collects): `s_totalFees` can only grow between two calls to `collectFees`. After `collectFees`, `s_totalFees == 0`.
 
-9. **Fee percentage immutability di fatto**: `s_feePercentage` viene settato nel constructor e non viene mai modificato.
+9. **Fee percentage immutable in practice**: `s_feePercentage` is set in the constructor and never changed.
 
-10. **Shares value solvency**: Il valore USD totale delle riserve (`getAssetsUsdValue().totalUsdValue`) deve essere ≥ al valore teorico del `totalSupply()` (a meno dello slippage di rebalance).
+10. **Shares value solvency**: the total USD value of the reserves (`getAssetsUsdValue().totalUsdValue`) must be ≥ the theoretical value of `totalSupply()` (up to the rebalance slippage).
 
-11. **Decimal standard invariant**: `i_decimals0 <= DECIMALS_STANDARD` e `i_decimals1 <= DECIMALS_STANDARD` e `i_decimalsUsdc <= DECIMALS_STANDARD`. Altrimenti `_convertToDecimalStandard` reverta.
+11. **Decimal standard invariant**: `i_decimals0 <= DECIMALS_STANDARD`, `i_decimals1 <= DECIMALS_STANDARD` and `i_decimalsUsdc <= DECIMALS_STANDARD`. Otherwise `_convertToDecimalStandard` reverts.
 
-12. **Mint increases supply and reserves**: Dopo `mintShares`, `totalSupply()` e entrambe le riserve devono aumentare (o restare invariate se `sharesToMint == 0` → revert).
+12. **Mint increases supply and reserves**: after `mintShares`, `totalSupply()` and both reserves must grow (or stay the same if `sharesToMint == 0` → revert).
 
-13. **Redeem decreases supply and reserves**: Dopo `redeem`, `totalSupply()` e almeno una riserva devono diminuire.
+13. **Redeem decreases supply and reserves**: after `redeem`, `totalSupply()` and at least one reserve must go down.
 
-14. **Rebalance preserves total value**: Dopo `rebalanceIndex`, `totalAssetUsdValueBefore - totalAssetUsdValueAfter <= swappedUsdValue * REBALANCE_SWAP_SLIPPAGE / MAX_PERCENTAGE`, dove `swappedUsdValue` è il valore oracolo dell'asset venduto. Lo swap del rebalance ha `amountOutMinimum` = output atteso da oracolo meno `REBALANCE_SWAP_SLIPPAGE`.
+14. **Rebalance preserves total value**: after `rebalanceIndex`, `totalAssetUsdValueBefore - totalAssetUsdValueAfter <= swappedUsdValue * REBALANCE_SWAP_SLIPPAGE / MAX_PERCENTAGE`, where `swappedUsdValue` is the oracle value of the asset sold. The rebalance swap has `amountOutMinimum` = output expected from the oracle minus `REBALANCE_SWAP_SLIPPAGE`.
 
-15. **Rebalance preserves total supply**: `rebalanceIndex` non minta né brucia shares; `totalSupply()` resta invariato.
+15. **Rebalance preserves total supply**: `rebalanceIndex` neither mints nor burns shares; `totalSupply()` stays the same.
 
-16. **Weight update delay**: `executeWeightUpdate` può essere chiamato solo se `s_weightUpdateExecutableAt > 0` e `s_weightUpdateExecutableAt <= block.timestamp <= s_weightUpdateExecutableAt + WEIGHT_UPDATE_EXECUTION_WINDOW`. `cancelWeightUpdate` azzera sempre pesi pendenti e timestamp.
-16b. **Weight update e rebalance interno**: dopo aver applicato i pesi, `executeWeightUpdate` tenta il rebalance. `Index__RebalanceNotNeeded` → `WeightsUpdateRebalanceSkipped`; un altro custom error → `WeightsUpdateRebalanceFailed(reasonData)` con i pesi applicati; un errore comune (revert data sotto 4 byte, out-of-gas incluso, `Error(string)`, `Panic(uint256)`, vedi `src/libraries/RevertData.sol`) fa revert di tutta l'esecuzione con lo stesso revert data, quindi pesi target, pesi pendenti e timestamp restano invariati (dal 2026-10-28).
+16. **Weight update delay**: `executeWeightUpdate` can be called only if `s_weightUpdateExecutableAt > 0` and `s_weightUpdateExecutableAt <= block.timestamp <= s_weightUpdateExecutableAt + WEIGHT_UPDATE_EXECUTION_WINDOW`. `cancelWeightUpdate` always resets the pending weights and the timestamp.
+16b. **Weight update and inner rebalance**: after applying the weights, `executeWeightUpdate` tries the rebalance. `Index__RebalanceNotNeeded` → `WeightsUpdateRebalanceSkipped`; another custom error → `WeightsUpdateRebalanceFailed(reasonData)` with the weights applied; a common error (revert data under 4 bytes, out-of-gas included, `Error(string)`, `Panic(uint256)`, see `src/libraries/RevertData.sol`) reverts the whole execution with the same revert data, so target weights, pending weights and timestamp stay unchanged (since 2026-10-28).
 
-17. **No double pending**: `proposeUpdateWeights` reverta se esiste già un update pendente non ancora eseguibile (`s_weightUpdateExecutableAt != 0 && block.timestamp < s_weightUpdateExecutableAt`).
+17. **No double pending**: `proposeUpdateWeights` reverts if there's already a pending update that isn't executable yet (`s_weightUpdateExecutableAt != 0 && block.timestamp < s_weightUpdateExecutableAt`).
 
-18. **collectFees drains exactly s_totalFees**: Dopo `collectFees`, l'ammontare trasferito == il valore pre-call di `s_totalFees`, e `s_totalFees == 0`.
+18. **collectFees drains exactly s_totalFees**: after `collectFees`, the amount transferred == the pre-call value of `s_totalFees`, and `s_totalFees == 0`.
 
-19. **Price feed freshness**: l'Index legge i prezzi solo per asset0, asset1 e USDC con l'helper interno `_getPrice`, che delega a `PriceFeedManager.getPrice`, che reverta se il feed non è registrato, `answer <= 0`, `answeredInRound < roundId` o `block.timestamp - updatedAt > maxDelay` del feed.
+19. **Price feed freshness**: the Index reads prices only for asset0, asset1 and USDC, with the internal helper `_getPrice`, which delegates to `PriceFeedManager.getPrice`, which reverts if the feed isn't registered, `answer <= 0`, `answeredInRound < roundId` or `block.timestamp - updatedAt > maxDelay` of the feed.
 
 
-20. **Index manager fissato alla creazione**: `i_indexManager` è il parametro `_indexManager` del costruttore (mai zero, `Index__ZeroAddress`) e non cambia mai. La `IndexFactory` passa sempre il proprio chiamante, quindi per ogni index creato con `IndexManager.createIndex` vale `getIndexManager() == address(indexManager)`.
+20. **Index manager fixed at creation**: `i_indexManager` is the constructor's `_indexManager` parameter (never zero, `Index__ZeroAddress`) and never changes. The `IndexFactory` always passes its own caller, so for every index created with `IndexManager.createIndex`, `getIndexManager() == address(indexManager)` holds.
 ---
 
 ## IndexManager.sol
 
-### Invariant di Stato
+### State invariants
 
-1. **Index uniqueness**: Per ogni coppia `(asset0, asset1)` ordinata, esiste al più un index: `s_getIndex[asset0][asset1]` è impostato una sola volta e non viene mai sovrascritto.
+1. **Index uniqueness**: for every sorted pair `(asset0, asset1)` there's at most one index: `s_getIndex[asset0][asset1]` is set once and never overwritten.
 
-2. **Bidirectional mapping consistency**: Se `s_getIndex[a0][a1] == index`, allora `s_indexAssets[index] == (a0, a1)` e `s_isIndex[index] == true`.
+2. **Bidirectional mapping consistency**: if `s_getIndex[a0][a1] == index`, then `s_indexAssets[index] == (a0, a1)` and `s_isIndex[index] == true`.
 
-3. **isIndex monotonicity**: Una volta `s_isIndex[addr] = true`, non torna mai `false`.
+3. **isIndex monotonicity**: once `s_isIndex[addr] = true`, it never goes back to `false`.
 
-4. **isInitialized monotonicity**: Una volta `s_isInitialized[addr] = true`, non torna mai `false`.
+4. **isInitialized monotonicity**: once `s_isInitialized[addr] = true`, it never goes back to `false`.
 
-5. **Initialization requires isIndex**: `s_isInitialized[addr] == true` implica `s_isIndex[addr] == true`.
+5. **Initialization requires isIndex**: `s_isInitialized[addr] == true` implies `s_isIndex[addr] == true`.
 
-6. **deployedIndexes ⊇ initializedIndexes**: Ogni indirizzo in `s_initializedIndexes` è anche in `s_deployedIndexes`.
+6. **deployedIndexes ⊇ initializedIndexes**: every address in `s_initializedIndexes` is also in `s_deployedIndexes`.
 
-7. **No duplicate in deployedIndexes**: Ogni indirizzo appare al più una volta in `s_deployedIndexes` (garantito dal check `IndexAlreadyExists`).
+7. **No duplicate in deployedIndexes**: every address appears at most once in `s_deployedIndexes` (guaranteed by the `IndexAlreadyExists` check).
 
-8. **No duplicate in initializedIndexes**: Ogni indirizzo appare al più una volta in `s_initializedIndexes` (garantito dal check `IndexAlreadyInitialized`).
+8. **No duplicate in initializedIndexes**: every address appears at most once in `s_initializedIndexes` (guaranteed by the `IndexAlreadyInitialized` check).
 
-9. **USDC exclusion**: Nessun index può avere `i_usdc` come asset0 o asset1.
+9. **USDC exclusion**: no index can have `i_usdc` as asset0 or asset1.
 
-10. **Fee percentage bounds**: Ogni index creato ha `MIN_FEES_PERCENTAGE <= feePercentage <= MAX_FEES_PERCENTAGE`.
+10. **Fee percentage bounds**: every index created has `MIN_FEES_PERCENTAGE <= feePercentage <= MAX_FEES_PERCENTAGE`.
 
-11. **Weight sum at creation**: Per ogni index creato, `asset0.weightPercentage + asset1.weightPercentage == MAX_WEIGHT`.
+11. **Weight sum at creation**: for every index created, `asset0.weightPercentage + asset1.weightPercentage == MAX_WEIGHT`.
 
-12. **Single Router proxy**: `i_router` è il proxy ERC1967 creato nel costruttore, non cambia mai e ogni Index lo salva come immutabile `i_router` (leggibile con `getRouter()`). Un upgrade del Router (solo tramite il `TimelockController`) vale per tutti gli index, compresi quelli già creati.
+12. **Single Router proxy**: `i_router` is the ERC1967 proxy created in the constructor, it never changes, and every Index saves it as the immutable `i_router` (readable with `getRouter()`). An upgrade of the Router (only through the `TimelockController`) applies to every index, the ones already created included.
 
-13. **Single SwapManager proxy**: `i_swapManager` è il proxy ERC1967 creato nel costruttore, non cambia mai ed è lo stesso indirizzo passato a ogni Index (`Index.i_swapManager == IndexManager.getSwapManagerAddress()`). L'owner del proxy è l'IndexManager.
+13. **Single SwapManager proxy**: `i_swapManager` is the ERC1967 proxy created in the constructor, it never changes, and it's the same address passed to every Index (`Index.i_swapManager == IndexManager.getSwapManagerAddress()`). The proxy's owner is the IndexManager.
 
-14. **totalFeesCollected monotonicity**: `s_totalFeesCollected` può solo aumentare (mai decrementato).
+14. **totalFeesCollected monotonicity**: `s_totalFeesCollected` can only grow (never decremented).
 
-15. **totalFeesCollected consistency**: `s_totalFeesCollected == Σ` di tutti i `feeAmount` raccolti con successo dai singoli index.
+15. **totalFeesCollected consistency**: `s_totalFeesCollected == Σ` of every `feeAmount` collected successfully from the single indexes.
 
-16. **sortAssets determinism**: `_sortAssets(a, b) == _sortAssets(b, a)` e `token0 < token1` sempre (funzione interna dell'IndexManager).
+16. **sortAssets determinism**: `_sortAssets(a, b) == _sortAssets(b, a)` and always `token0 < token1` (internal function of the IndexManager).
 
-17. **No self-pair index**: `createIndex` reverta se `_assetA.asset == _assetB.asset`.
+17. **No self-pair index**: `createIndex` reverts if `_assetA.asset == _assetB.asset`.
 
-18. **ERC20 validation**: la fa il PriceFeedManager in `registerPriceFeed`: l'asset deve rispondere a `symbol()` con dati (`PriceFeedManager__InvalidAsset`) e a `decimals()` con un valore ≤ 18 (`PriceFeedManager__InvalidAssetDecimals`). Dato che `createIndex` richiede un feed registrato per entrambi gli asset (invariante 19), ogni asset di un index è stato validato.
+18. **ERC20 validation**: the PriceFeedManager does it in `registerPriceFeed`: the asset must answer `symbol()` with data (`PriceFeedManager__InvalidAsset`) and `decimals()` with a value ≤ 18 (`PriceFeedManager__InvalidAssetDecimals`). Since `createIndex` requires a registered feed for both assets (invariant 19), every asset of an index has been validated.
 
-19. **Price feed registration**: `createIndex` reverta se asset0, asset1 o USDC non hanno un feed registrato nel PriceFeedManager.
+19. **Price feed registration**: `createIndex` reverts if asset0, asset1 or USDC have no feed registered in the PriceFeedManager.
 
-20. **Rebalance/fee collection non-reverting batch**: rebalance, esecuzione dei pesi e raccolta fee (varianti single e multiple, tutte via `_tryIndexAction`) non revertano se un index fallisce con un custom error: emettono `IndexActionFailed(index, caller, action, reasonData)` con il revert data originale. Le varianti multiple assorbono anche gli errori comuni (revert data sotto 4 byte, out-of-gas incluso, `Error(string)`, `Panic(uint256)`); le varianti single su un errore comune fanno revert con lo stesso revert data e non emettono `IndexActionFailed` (dal 2026-10-27). Le varianti multiple revertano solo se un indirizzo della lista non è un index inizializzato.
+20. **Rebalance/fee collection non-reverting batch**: rebalance, execution of weights and fee collection (single and multiple variants, all through `_tryIndexAction`) don't revert if an index fails with a custom error: they emit `IndexActionFailed(index, caller, action, reasonData)` with the original revert data. The multiple variants also absorb common errors (revert data under 4 bytes, out-of-gas included, `Error(string)`, `Panic(uint256)`); the single variants, on a common error, revert with the same revert data and don't emit `IndexActionFailed` (since 2026-10-27). The multiple variants revert only if an address in the list isn't an initialized index.
 
-21. **Proxy upgrade timelock**: SwapManager, PriceFeedManager e Router hanno come `upgrader` (`UpgraderAuth`, storage ERC-7201 `onchainassetmanager.storage.UpgraderAuth`) il `TimelockController` passato al costruttore dell'IndexManager (mai zero, `IndexManager__ZeroAddress`). Solo l'upgrader può chiamare `upgradeToAndCall`: IndexManager, owner, admin o chiunque altro ricevono `UpgraderAuth__Unauthorized(caller)`. Ogni upgrade richiede quindi `schedule` + attesa di almeno `getMinDelay()` (2 giorni) + `execute` da parte del MultiSig; `cancel` è possibile finché non è eseguito. L'upgrader non ha setter: cambia solo con un upgrade. L'IndexManager non ha più funzioni di upgrade.
+21. **Proxy upgrade timelock**: SwapManager, PriceFeedManager and Router have as `upgrader` (`UpgraderAuth`, ERC-7201 storage `onchainassetmanager.storage.UpgraderAuth`) the `TimelockController` passed to the IndexManager's constructor (never zero, `IndexManager__ZeroAddress`). Only the upgrader can call `upgradeToAndCall`: IndexManager, owner, admin or anyone else get `UpgraderAuth__Unauthorized(caller)`. Every upgrade therefore needs `schedule` + a wait of at least `getMinDelay()` (2 days) + `execute` by the MultiSig; `cancel` is possible until it's executed. The upgrader has no setter: it changes only with an upgrade. The IndexManager no longer has upgrade functions.
 
 
-22. **Index creati solo tramite la factory**: `i_indexFactory` è fissato nel costruttore (deve avere codice, `IndexManager__InvalidIndexFactory`) e non cambia mai. `createIndex` deploya ogni index con `IIndexFactory.deployIndex` e l'IndexManager non incorpora il bytecode dell'Index. L'indirizzo dell'index è il CREATE2 della factory con il salt `keccak256(asset0, asset1)` e l'IndexManager come chiamante.
+22. **Indexes created only through the factory**: `i_indexFactory` is fixed in the constructor (it must have code, `IndexManager__InvalidIndexFactory`) and never changes. `createIndex` deploys every index with `IIndexFactory.deployIndex`, and the IndexManager doesn't embed the Index's bytecode. The index's address is the factory's CREATE2 with salt `keccak256(asset0, asset1)` and the IndexManager as caller.
 
 ---
 
 ## IndexFactory.sol
 
-### Invariant di Stato
+### State invariants
 
-1. **Creation code immutabile**: i due contratti dati (`getCodePointers()`) sono creati nel costruttore e il loro codice è `0x00` seguito da una metà dell'initcode dell'Index. Gli indirizzi e le lunghezze sono immutabili, quindi `getIndexCreationCode()` restituisce sempre lo stesso valore (uguale al `type(Index).creationCode` passato al deploy).
+1. **Immutable creation code**: the two data contracts (`getCodePointers()`) are created in the constructor and their code is `0x00` followed by one half of the Index's initcode. Addresses and lengths are immutable, so `getIndexCreationCode()` always returns the same value (equal to the `type(Index).creationCode` passed at deploy).
 
-2. **Contratti dati inerti**: il primo byte di ogni contratto dati è `STOP`, quindi una chiamata diretta non esegue nulla e non cambia stato.
+2. **Inert data contracts**: the first byte of each data contract is `STOP`, so a direct call executes nothing and changes no state.
 
-3. **Manager = chiamante**: `deployIndex` passa sempre `msg.sender` come `_indexManager` del nuovo Index. Chiunque può chiamarla, ma ottiene un Index gestito da sé stesso e non registrato nell'IndexManager ufficiale (`isIndexAddress == false`).
+3. **Manager = caller**: `deployIndex` always passes `msg.sender` as the new Index's `_indexManager`. Anyone can call it, but gets an Index managed by themselves and not registered in the official IndexManager (`isIndexAddress == false`).
 
-4. **Indirizzo deterministico per chiamante**: l'indirizzo dipende da factory, salt e initcode (che include il chiamante come `_indexManager`). Chiamanti diversi con gli stessi parametri finiscono su indirizzi diversi, quindi nessuno può occupare in anticipo l'indirizzo di un index ufficiale. Stesso chiamante e stesso salt due volte: `IndexFactory__IndexDeployFailed`.
+4. **Deterministic address per caller**: the address depends on factory, salt and initcode (which includes the caller as `_indexManager`). Different callers with the same parameters end up at different addresses, so nobody can take an official index's address in advance. Same caller and same salt twice: `IndexFactory__IndexDeployFailed`.
 
-5. **Nessun evento e nessuno stato mutabile**: la factory non ha storage e non emette eventi; `IndexCreated` resta dell'IndexManager.
+5. **No events and no mutable state**: the factory has no storage and emits no events; `IndexCreated` stays with the IndexManager.
 
-6. **Limiti di dimensione**: ogni contratto dati ha al massimo 24.576 byte di runtime (`SplitCode__DataTooLarge`). L'initcode dell'Index ricomposto deve rispettare EIP-3860 (49.152 B) e il runtime dell'Index EIP-170 (24.576 B), altrimenti il CREATE2 fallisce con `IndexFactory__IndexDeployFailed`.
+6. **Size limits**: each data contract has at most 24,576 bytes of runtime (`SplitCode__DataTooLarge`). The rebuilt Index initcode must respect EIP-3860 (49,152 B) and the Index runtime EIP-170 (24,576 B), otherwise the CREATE2 fails with `IndexFactory__IndexDeployFailed`.
 ---
 
 ## Router.sol
 
-### Invariant di Stato
+### State invariants
 
-1. **Storage e proxy**: indexManager e usdc vivono nello storage ERC-7201 `onchainassetmanager.storage.Router`, sono impostati una sola volta da `initialize` (mai zero) e restano invariati dopo un upgrade. L'implementation non è inizializzabile; solo l'upgrader (`TimelockController`) può chiamare `upgradeToAndCall`. Il Router non ha owner.
+1. **Storage and proxy**: indexManager and usdc live in the ERC-7201 storage `onchainassetmanager.storage.Router`, are set once by `initialize` (never zero) and stay the same after an upgrade. The implementation can't be initialized; only the upgrader (`TimelockController`) can call `upgradeToAndCall`. The Router has no owner.
 
 2. **USDC consistency**: `getUsdc() == IIndexManager(getIndexManager()).getUsdc()`.
 
-3. **Valid index gate**: Ogni operazione `buy/sell` richiede che l'index sia inizializzato in `IndexManager`.
+3. **Valid index gate**: every `buy/sell` operation requires the index to be initialized in `IndexManager`.
 
-4. **Non-zero amount**: `buyExactUsdcAmountOfShares` e `sellExactAmountOfSharesForUsdc` revertano se `_amount == 0`.
+4. **Non-zero amount**: `buyExactUsdcAmountOfShares` and `sellExactAmountOfSharesForUsdc` revert if `_amount == 0`.
 
-5. **Tolerance bounds**: `0 < _maxTolerance < 10_000`. Valori fuori range revertano.
+5. **Tolerance bounds**: `0 < _maxTolerance < 10_000`. Values out of range revert.
 
-6. **Sufficient balance (buy)**: `buyExactUsdcAmountOfShares` reverta se `i_usdc.balanceOf(msg.sender) < _usdcAmount`.
+6. **Sufficient balance (buy)**: `buyExactUsdcAmountOfShares` reverts if `i_usdc.balanceOf(msg.sender) < _usdcAmount`.
 
-7. **Sufficient balance (sell)**: `sellExactAmountOfSharesForUsdc` reverta se `index.balanceOf(msg.sender) < _sharesAmount`.
+7. **Sufficient balance (sell)**: `sellExactAmountOfSharesForUsdc` reverts if `index.balanceOf(msg.sender) < _sharesAmount`.
 
-8. **Reentrancy protection**: Nessuna chiamata rientrante è possibile grazie a `ReentrancyGuard.nonReentrant`.
+8. **Reentrancy protection**: no reentrant call is possible thanks to `ReentrancyGuard.nonReentrant`.
 
-9. **Router is stateless**: Oltre alla configurazione scritta da `initialize` (e allo stato del `ReentrancyGuard`), il Router non mantiene stato mutabile proprio; funge da puro dispatcher.
+9. **Router is stateless**: besides the configuration written by `initialize` (and the state of the `ReentrancyGuard`), the Router keeps no mutable state of its own; it acts as a pure dispatcher.
 
-10. **Preview consistency**: `getMinMintPreview` e `getMinRedeemPreview` restituiscono valori coerenti con la logica di `Index.minMintPreview` / `Index.minRedeemPreview` per gli stessi input.
+10. **Preview consistency**: `getMinMintPreview` and `getMinRedeemPreview` return values consistent with the logic of `Index.minMintPreview` / `Index.minRedeemPreview` for the same inputs.
 
 ---
 
 ## SwapManager.sol
 
-### Invariant di Stato
+### State invariants
 
-1. **Route registration completeness**: Dopo `registerIndex`, tutte e tre le route (`ASSET0_USDC`, `ASSET1_USDC`, `ASSET0_ASSET1`) sono settate per quell'index.
+1. **Route registration completeness**: after `registerIndex`, all three routes (`ASSET0_USDC`, `ASSET1_USDC`, `ASSET0_ASSET1`) are set for that index.
 
-2. **V4 route validity**: Ogni route V4 registrata ha `currency0 != address(0) || currency1 != address(0)` (almeno una currency non-zero).
+2. **V4 route validity**: every registered V4 route has `currency0 != address(0) || currency1 != address(0)` (at least one non-zero currency).
 
-3. **V3 route validity**: Ogni route V3 registrata ha `v3Path.length >= 43`.
+3. **V3 route validity**: every registered V3 route has `v3Path.length >= 43`.
 
-4. **Index registration check**: `buildSingleSwapParams` e `buildDoubleSwapParams` revertano con `SwapManager__IndexNotRegistered` se l'index non ha route registrate.
+4. **Index registration check**: `buildSingleSwapParams` and `buildDoubleSwapParams` revert with `SwapManager__IndexNotRegistered` if the index has no registered routes.
 
-5. **updateRoute requires prior registration**: `updateRoute` reverta se l'index non è registrato.
+5. **updateRoute requires prior registration**: `updateRoute` reverts if the index isn't registered.
 
-6. **Route update atomicity**: `updateRoute` modifica solo lo `SwapType` specificato; le altre due route restano invariate.
+6. **Route update atomicity**: `updateRoute` changes only the given `SwapType`; the other two routes stay the same.
 
-7. **Command byte correctness**: Per route V4, il command byte è `0x10` (`V4_SWAP`). Per route V3, è `0x00` (`V3_SWAP_EXACT_IN`).
+7. **Command byte correctness**: for V4 routes, the command byte is `0x10` (`V4_SWAP`). For V3 routes, it's `0x00` (`V3_SWAP_EXACT_IN`).
 
-8. **Token direction correctness (V4)**: Se `tokenIn == currency0`, `tokenOut == currency1` e viceversa. Il flag `zeroForOne` è coerente.
+8. **Token direction correctness (V4)**: if `tokenIn == currency0`, then `tokenOut == currency1`, and vice versa. The `zeroForOne` flag is consistent.
 
-9. **Token direction correctness (V3)**: `tokenOut` è sempre estratto dagli ultimi 20 bytes di `v3Path`.
+9. **Token direction correctness (V3)**: `tokenOut` is always taken from the last 20 bytes of `v3Path`.
 
-10. **Double swap decomposition**: `buildDoubleSwapParams` produce `commands` e `inputs` tali che `commands[i]` e `inputs[i]` corrispondono esattamente a `buildSingleSwapParams` con i rispettivi parametri.
+10. **Double swap decomposition**: `buildDoubleSwapParams` produces `commands` and `inputs` such that `commands[i]` and `inputs[i]` match exactly `buildSingleSwapParams` with the respective parameters.
 
-11. **Owner-only registration**: Solo l'indirizzo con il ruolo appropriato (IndexManager) può chiamare `registerIndex` e `updateRoute`.
+11. **Owner-only registration**: only the address with the right role (IndexManager) can call `registerIndex` and `updateRoute`.
 
-11b. **Upgrade e storage**: Solo l'upgrader (`TimelockController`) può chiamare `upgradeToAndCall`; l'owner (IndexManager) resta per le funzioni operative. Le route vivono nello storage ERC-7201 `onchainassetmanager.storage.SwapManager` e restano invariate dopo un upgrade. L'implementation non è inizializzabile (`_disableInitializers`) e `initialize` sul proxy si chiama una volta sola.
+11b. **Upgrade and storage**: only the upgrader (`TimelockController`) can call `upgradeToAndCall`; the owner (IndexManager) stays for the operational functions. The routes live in the ERC-7201 storage `onchainassetmanager.storage.SwapManager` and stay the same after an upgrade. The implementation can't be initialized (`_disableInitializers`) and `initialize` on the proxy is called only once.
 
-12. **V3 input encoding**: L'input V3 codifica `payerIsUser == false` e `amountOutMin` uguale al `_amountOutMinimum` passato (V4: `ExactInputSingleParams.amountOutMinimum`).
+12. **V3 input encoding**: the V3 input encodes `payerIsUser == false` and `amountOutMin` equal to the `_amountOutMinimum` passed (V4: `ExactInputSingleParams.amountOutMinimum`).
 
-13. **V4 action count**: L'input V4 decodificato contiene esattamente 3 action: `SWAP_EXACT_IN_SINGLE`, `SETTLE_ALL`, `TAKE_ALL`.
+13. **V4 action count**: the decoded V4 input contains exactly 3 actions: `SWAP_EXACT_IN_SINGLE`, `SETTLE_ALL`, `TAKE_ALL`.
 
 ---
 
 ## PriceFeedManager.sol
 
-### Invariant di Stato
+### State invariants
 
-1. **Un feed per asset**: Ogni asset ha al più una `FeedConfig`; tutti gli index con lo stesso asset leggono lo stesso feed.
+1. **One feed per asset**: every asset has at most one `FeedConfig`; all the indexes with the same asset read the same feed.
 
-2. **Validità della configurazione**: Ogni feed registrato ha codice, ha restituito `answer > 0` alla registrazione, ha `decimals() <= 18`, e `0 < maxDelay <= MAX_FEED_DELAY_LIMIT`.
+2. **Valid configuration**: every registered feed has code, returned `answer > 0` at registration, has `decimals() <= 18`, and `0 < maxDelay <= MAX_FEED_DELAY_LIMIT`.
 
-3. **Registrazione una sola volta**: `registerPriceFeed` riesce solo se l'asset non ha già un feed; ogni sostituzione passa da `proposePriceFeedUpdate` → `executePriceFeedUpdate`.
+3. **Registered only once**: `registerPriceFeed` succeeds only if the asset doesn't already have a feed; every replacement goes through `proposePriceFeedUpdate` → `executePriceFeedUpdate`.
 
-4. **Timelock sui feed**: `executePriceFeedUpdate` riesce solo se `executableAt <= block.timestamp <= executableAt + PRICE_FEED_UPDATE_EXECUTION_WINDOW`; il feed proposto viene ri-validato all'esecuzione. Dopo execute o cancel la proposta è azzerata.
+4. **Timelock on feeds**: `executePriceFeedUpdate` succeeds only if `executableAt <= block.timestamp <= executableAt + PRICE_FEED_UPDATE_EXECUTION_WINDOW`; the proposed feed is validated again at execution. After execute or cancel the proposal is reset.
 
-5. **Autorizzazioni**: register/propose/execute/cancel richiedono `ASSET_MANAGER_ROLE` sull'IndexManager (owner); `upgradeToAndCall` solo l'upgrader (`TimelockController`).
+5. **Permissions**: register/propose/execute/cancel need `ASSET_MANAGER_ROLE` on the IndexManager (owner); `upgradeToAndCall` only the upgrader (`TimelockController`).
 
-6. **Prezzi normalizzati**: `getPrice` restituisce sempre il prezzo a 18 decimali.
+6. **Normalized prices**: `getPrice` always returns the price with 18 decimals.
 
-7. **Storage e proxy**: La configurazione vive nello storage ERC-7201 `onchainassetmanager.storage.PriceFeedManager` e resta invariata dopo un upgrade; il proxy è unico e il suo indirizzo è immutabile in IndexManager e in ogni Index.
+7. **Storage and proxy**: the configuration lives in the ERC-7201 storage `onchainassetmanager.storage.PriceFeedManager` and stays the same after an upgrade; the proxy is unique and its address is immutable in the IndexManager and in every Index.
 

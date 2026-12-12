@@ -1,4 +1,4 @@
-// Step 12 of localHelpers/indexer-roadmap.md: feeds (PriceFeed from the registrations of the deploy, a feed switched
+// Indexer step 12: feeds (PriceFeed from the registrations of the deploy, a feed switched
 // through a PriceFeedProposal), prices read at every block (PricePoint, PriceFeed.last*) and NavSnapshot, against
 // anvil. The NAV is checked against Index.getAssetsUsdValue() read at the same block, the contract's own number. Needs
 // anvil with the deployment of deployments/31337.json (make dev, or anvil --load-state .anvil/31337.json); the

@@ -1,4 +1,4 @@
-// Notifications of a session (roadmap step 11; db.md, "Notifiche"; api.md §7, "Ordinamento"). The indexer writes one
+// Notifications of a session (roadmap step 11; db.md, "Notifications"; api.md §7, "Ordering"). The indexer writes one
 // row per recipient wallet; the API reads the rows of every wallet of the session's group and groups them by
 // (type, dedupKey) in SQL, so a group is never split across two pages. SHARES_RECEIVED sent by a wallet of the same
 // group are left out with the links of the moment: the indexer writes them without looking at WalletLink.
@@ -84,7 +84,7 @@ export async function getNotificationGroups(
 
 /**
  * Marks as read every unread row of the group's wallets with one of the pairs, and sets readAt: readAt is what tells a
- * row read by a person from one closed by the indexer, which a rollback may reopen (db.md, "Notifiche").
+ * row read by a person from one closed by the indexer, which a rollback may reopen (db.md, "Notifications").
  * @returns The rows updated.
  */
 export async function markNotificationsRead(

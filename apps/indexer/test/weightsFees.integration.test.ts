@@ -1,4 +1,4 @@
-// Step 11 of localHelpers/indexer-roadmap.md with a fake node, whose block timestamps the test chooses: the edge of the
+// Indexer step 11 with a fake node, whose block timestamps the test chooses: the edge of the
 // expiry, two open proposals, a close without a proposal, fees that do not match, the rebalance outcomes after a weights
 // update, and the rollback that opens again an executed proposal and un-expires an expired one. The real handlers run;
 // the Index row is written by the test.

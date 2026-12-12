@@ -1,4 +1,4 @@
-// Index: one row per Index of the protocol, the state the API reads (db.md, "Evento → tabella").
+// Index: one row per Index of the protocol, the state the API reads (db.md, "Event → table").
 // Created by IndexCreated, then updated by increments from the Index's events (indexer.md §5, "Incrementi solo su
 // righe nuove"): the handler applies a delta only after inserting the event's own row.
 import type { Prisma } from "@oam/db";
@@ -118,7 +118,7 @@ export async function setIndexWeights(db: Db, chainId: number, address: string, 
 
 /**
  * Sets accruedFees to zero (FeesCollected) and moves updatedBlock.
- * @returns The accrued fees before, for the check against the event's amount (db.md, "Controllo sulle fee").
+ * @returns The accrued fees before, for the check against the event's amount (db.md, "Fee check").
  */
 export async function resetAccruedFees(db: Db, chainId: number, address: string, blockNumber: bigint): Promise<bigint> {
   const where = { chainId_address: { chainId, address: address.toLowerCase() } };

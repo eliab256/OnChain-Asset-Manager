@@ -1,4 +1,4 @@
-// Building blocks of the event lists (api.md §7, "Ordinamento"): every list of chain events is sorted by
+// Building blocks of the event lists (api.md §7, "Ordering"): every list of chain events is sorted by
 // (timestamp, blockNumber, logIndex), newest first. The order is the chain's and survives reorg rollbacks and replays,
 // unlike the autoincrement ids. The timestamp leads because the indexes of the event tables are (chainId, subject,
 // timestamp); block and logIndex make the order total inside a block.
@@ -47,7 +47,7 @@ export const eventFields = {
   timestamp: isoDate,
 };
 
-/** ISO 8601 time in the query: `from` included, `to` excluded (api.md §7, "Filtri"). */
+/** ISO 8601 time in the query: `from` included, `to` excluded (api.md §7, "Filters"). */
 export const isoQueryTime = z.iso
   .datetime({ offset: true })
   .transform((value) => new Date(value))

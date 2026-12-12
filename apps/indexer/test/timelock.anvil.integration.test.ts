@@ -1,4 +1,4 @@
-// Step 16 of localHelpers/indexer-roadmap.md: TimelockOperation, TimelockCall, TimelockConfig and ProxyUpgrade, with a
+// Indexer step 16: TimelockOperation, TimelockCall, TimelockConfig and ProxyUpgrade, with a
 // whole upgrade against anvil (schedule, evm_increaseTime past the 2-day delay, execute), an operation cancelled and
 // scheduled again under the same id, a batch that upgrades two proxies, and a reorg that cancels an execution. The
 // MultiSig (proposer, executor and canceller of the Timelock) is impersonated; every upgrade re-installs the proxy's

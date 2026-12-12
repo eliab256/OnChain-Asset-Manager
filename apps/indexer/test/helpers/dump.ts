@@ -1,4 +1,4 @@
-// The dump of the replay check (indexer-roadmap.md step 8): every table the indexer derives from the chain, read back
+// The dump of the replay check (indexer step 8): every table the indexer derives from the chain, read back
 // without service columns and in a fixed order, so that two databases built from the same chain give the same dump.
 // The tables come from the Prisma client and the service columns from schema.prisma, not from a list written here: a
 // model added by a later step is dumped as soon as it exists, and must be left out explicitly (NOT_CHAIN_STATE) if it
@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { Prisma, type PrismaClient } from "@oam/db";
 
-/** Models left out of the dump, with the reason (db.md, "Metriche dell'index e metriche personali" and "Reorg"). */
+/** Models left out of the dump, with the reason (db.md, "Index metrics and personal metrics" and "Reorg"). */
 export const NOT_CHAIN_STATE = {
   IndexerError: "a log of errors, not state (db.md, Reorg, point 6)",
   IndexerStatus: "the head read against the clock by the metrics reporter",

@@ -1,4 +1,4 @@
-// Step 10 of localHelpers/indexer-roadmap.md with a fake node: the cases of the IndexManager's actions that a real chain
+// Indexer step 10 with a fake node: the cases of the IndexManager's actions that a real chain
 // does not produce at will. A failed rebalance with empty or other revert data, a failure of another action, an event for
 // an Index the DB does not know, an IndexRebalanced without its IndexActionTriggered, reserves that do not match, the
 // origin WEIGHTS_UPDATE, and the positional matching across two Indexes of one transaction. The real handlers run (none

@@ -1,4 +1,4 @@
-// Step 9 of localHelpers/indexer-roadmap.md: IndexInitialized (Trade SEED, initialized Index, seedUsdValue),
+// Indexer step 9: IndexInitialized (Trade SEED, initialized Index, seedUsdValue),
 // SharesBurned (Trade REDEEM, sharesBurned, usdcOut, reserves) and the allowances (Approval, and the rereads after a
 // Transfer of the owner, db.md "`Allowance` e `transferFrom`"), checked against the chain after real redeems, approvals
 // and a transferFrom. Needs anvil with the deployment of deployments/31337.json (make dev, or

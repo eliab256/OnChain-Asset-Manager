@@ -1,4 +1,4 @@
-// Stopping a range between two blocks (indexer-roadmap.md step 5, part 3): with its AbortSignal aborted,
+// Stopping a range between two blocks (indexer step 5, part 3): with its AbortSignal aborted,
 // processRange finishes the block in progress and returns before the next one. Fake node and test database.
 import { ContractKind } from "@oam/db";
 import type { Address } from "viem";

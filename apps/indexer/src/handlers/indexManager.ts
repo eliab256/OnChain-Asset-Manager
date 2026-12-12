@@ -1,5 +1,5 @@
 // Handlers of the IndexManager events (indexer.md §5). IndexCreated writes Contract (step 4), Index and Token
-// (step 6 of localHelpers/indexer-roadmap.md); IndexActionTriggered and IndexActionFailed write IndexActionLog, and a
+// (indexer step 6); IndexActionTriggered and IndexActionFailed write IndexActionLog, and a
 // failed REBALANCE also a Rebalance row (step 10).
 import { decodeProtocolError } from "@oam/sdk";
 import { ContractKind, IndexAction, RebalanceOrigin, RebalanceOutcome } from "@oam/db";
@@ -16,7 +16,7 @@ import { actionName } from "./pairing.js";
 import type { Handler, HandlerContext } from "./types.js";
 
 /**
- * Stores the metadata of an asset the first time it appears. The reads are secondary (indexer.md §5, "Errori"): a
+ * Stores the metadata of an asset the first time it appears. The reads are secondary (indexer.md §5, "Errors"): a
  * token whose name, symbol or decimals do not answer leaves an IndexerError row and the block goes on.
  */
 async function ensureToken(context: HandlerContext<"IndexCreated">, asset: Address): Promise<void> {

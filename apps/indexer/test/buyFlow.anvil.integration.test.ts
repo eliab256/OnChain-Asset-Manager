@@ -1,4 +1,4 @@
-// Step 6 of localHelpers/indexer-roadmap.md, the buy flow: IndexCreated (Index, Token), SharesMinted (Trade, Position,
+// Indexer step 6, the buy flow: IndexCreated (Index, Token), SharesMinted (Trade, Position,
 // accruedFees, reserves) and Transfer (ShareTransfer, Position.balance, totalSupply, holderCount), checked against the
 // chain after real mints made with the SDK and share transfers between users. Needs anvil with the deployment of
 // deployments/31337.json (make dev, or anvil --load-state .anvil/31337.json); the transactions are reverted at the end.

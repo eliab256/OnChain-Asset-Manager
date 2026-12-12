@@ -29,7 +29,7 @@ export async function getIndexesToRebalance(prisma: PrismaClient, chainId: numbe
   return candidates;
 }
 
-/** Proposals the keeper can execute now: PENDING with executableAt <= now <= expiresAt (db.md, "Proposte scadute"). */
+/** Proposals the keeper can execute now: PENDING with executableAt <= now <= expiresAt (db.md, "Expired proposals"). */
 export async function getExecutableWeightUpdates(prisma: PrismaClient, chainId: number) {
   const now = await getChainNow(prisma, chainId);
   const rows = await prisma.weightProposal.findMany({

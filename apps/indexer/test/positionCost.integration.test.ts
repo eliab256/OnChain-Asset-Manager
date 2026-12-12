@@ -1,4 +1,4 @@
-// Step 13 of localHelpers/indexer-roadmap.md with a fake node: PositionCost and TransferCost written at the end of every
+// Indexer step 13 with a fake node: PositionCost and TransferCost written at the end of every
 // block by the function shared with the API (@oam/db, positionCost.ts), with wallet links and price declarations that
 // the test writes as the API would, a declaration arriving after the transfer, and a reorg. The real handlers of the
 // Index run (none of them reads over RPC); the Index row is written by the test.

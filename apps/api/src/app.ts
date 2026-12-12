@@ -14,7 +14,10 @@ import { apiRoutes } from "./routes/index.js";
 import type { UpdatesHub } from "./updates/hub.js";
 import { updatesRouter } from "./updates/route.js";
 
-/** Largest JSON body accepted: the biggest write (two EIP-712 signatures of linkWallets) is well under it. */
+/**
+ * Largest JSON body accepted. The biggest write is verifySiwe with a smart-wallet signature: an ASCII message of 4096
+ * characters and a signature of 12,000 stay under it (api.md §8).
+ */
 export const MAX_BODY_BYTES = 16 * 1024;
 
 export type AppDeps = {
@@ -40,6 +43,8 @@ export type AppDeps = {
   updates?: UpdatesHub;
   /** Interval of the SSE heartbeat (default HEARTBEAT_MS); tests shorten it. */
   heartbeatMs?: number;
+  /** Longest life of an SSE stream (default STREAM_MAX_AGE_MS); tests shorten it. */
+  streamMaxAgeMs?: number;
 };
 
 /** Builds the application without listening: src/index.ts starts it, the tests call it on an ephemeral port. */
@@ -49,7 +54,7 @@ export function createApp(deps: AppDeps): Express {
   app.disable("x-powered-by");
   // Without proxies X-Forwarded-For is ignored: anyone can send it, and the rate limit counts by req.ip.
   app.set("trust proxy", deps.trustProxy ?? 0);
-  // Headers of every answer (api.md §7, "Cache" and "Intestazioni"). no-store: the data change at every block and a
+  // Headers of every answer (api.md §7, "Cache" and "Headers"). no-store: the data change at every block and a
   // reorg can take them back, and a stale "ready" from /readyz would keep a dead instance in rotation. nosniff and
   // default-src 'none': an error answer quotes the client's input (the path of a 404), and nothing the API sends is
   // ever meant to be run or rendered as a page.
@@ -81,7 +86,7 @@ export function createApp(deps: AppDeps): Express {
   const routers = buildRouters(routes, { prisma: deps.prisma, chains: deps.chains, frontendOrigin: deps.frontendOrigin, now, limitRoute: routeLimiter(deps.prisma, rateLimits, clock) });
   app.use("/v1", routers.global);
   // Before the chain's JSON routes: /updates is a stream, not a route of the builder (api.md §12).
-  app.use("/v1/:chainId", updatesRouter(deps.updates, deps.heartbeatMs));
+  app.use("/v1/:chainId", updatesRouter(deps.updates, deps.heartbeatMs, deps.streamMaxAgeMs));
   app.use("/v1/:chainId", routers.chain);
 
   app.use(notFound);

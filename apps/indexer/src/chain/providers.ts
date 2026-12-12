@@ -1,4 +1,4 @@
-// Startup checks of every HTTP provider (indexer.md §2, "RPC di riserva"). A backup provider is used only when
+// Startup checks of every HTTP provider (indexer.md §2, "Backup RPCs"). A backup provider is used only when
 // RPC_URL fails, which may happen in the middle of a backfill: a provider that cannot serve the indexer must be
 // found here, at startup, and not then. Each provider is checked on its own, never through the fallback client.
 import { indexManagerAbi } from "@oam/abi";
@@ -96,7 +96,7 @@ async function checkOne({ url, client }: ProviderClient, probe: ProviderProbe): 
 }
 
 /**
- * Checks every provider in order (indexer.md §2, "RPC di riserva"): chain id, a deployless multicall that
+ * Checks every provider in order (indexer.md §2, "Backup RPCs"): chain id, a deployless multicall that
  * matches the deployment file, a read at startBlock. A provider that answers but fails a check stops the start
  * (ProviderCheckError, naming it with the masked URL). One that does not answer (transient error, e.g. connection
  * refused) is reported as unreachable and the start goes on: the fallback client skips it while it is down.

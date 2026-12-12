@@ -1,489 +1,494 @@
 # API (`@oam/api`)
 
-Come è fatto il processo dell'API: layer, configurazione, avvio e chiusura, test, come si scrive un endpoint. Se cambi una convenzione descritta qui, aggiorna questo file nello stesso commit.
+How the API process is built: layers, configuration, startup and shutdown, tests, how to write an endpoint. If you change a convention described here, update this file in the same commit.
 
-**Stato (2026-12-12): Parti A e B e passi 10, 11, 12, 13 e 15 di `localHelpers/api-roadmap.md` fatti.** C'è il pacchetto con configurazione, client RPC per chain, `createApp(deps)`, le due probe `/healthz` e `/readyz`, la chiusura pulita su SIGTERM e l'ossatura HTTP (§6): costruttore delle rotte con validazione, busta, serializzazione e cursore, errori in problem+json, prefisso `/v1/{chainId}` e CORS. Ci sono le 36 rotte pubbliche di §7 (Index, storici, utente senza sessione, admin, governance, keeper), provate su righe scritte via Prisma e tutte insieme end-to-end su dati scritti dall'indexer vero da uno scenario su anvil. Dal passo 10 ci sono anche SIWE, sessioni, controllo di `Origin` e rate limit (§8). Dal passo 11 ci sono i dati personali in lettura (costo e PnL in `getUserPositions`, notifiche, trasferimenti in attesa di prezzo, wallet collegati) e `markNotificationsRead` (§9). Dal passo 12 le scritture dei collegamenti fra wallet e dei prezzi dichiarati, con i costi ricalcolati nella stessa transazione sotto il lock condiviso con l'indexer (§10). Dal passo 13 le firme off-chain del MultiSig (§11). Dal passo 15 gli aggiornamenti in tempo reale via SSE (§12). Il contratto di tutte le rotte (forma delle risposte, filtri, ordinamento, paginazione, accesso) è congelato in §7 dal 2026-12-06: un endpoint nuovo si scrive come dice lì, e una modifica a §7 va decisa con l'utente prima del codice.
+**Status (2026-12-12): Phase 5 closed, all the API steps done, final check included (sequence on anvil and fork with two API instances on the same DB).** There is the package with configuration, an RPC client per chain, `createApp(deps)`, the two probes `/healthz` and `/readyz`, clean shutdown on SIGTERM and the HTTP skeleton (§6): route builder with validation, envelope, serialization and cursor, errors in problem+json, `/v1/{chainId}` prefix and CORS. There are the 36 public routes of §7 (Index, history, user without session, admin, governance, keeper), tested on rows written through Prisma and all together end to end on data written by the real indexer from a scenario on anvil. Since step 10 there are also SIWE, sessions, the `Origin` check and rate limit (§8). Since step 11 there is the personal data for reading (cost and PnL in `getUserPositions`, notifications, transfers waiting for a price, linked wallets) and `markNotificationsRead` (§9). Since step 12 the writes of wallet links and declared prices, with costs recomputed in the same transaction under the lock shared with the indexer (§10). Since step 13 the off-chain MultiSig signatures (§11). Since step 15 the real-time updates over SSE (§12). The contract of all routes (response shape, filters, ordering, pagination, access) has been frozen in §7 since 2026-12-06: a new endpoint is written as it says there, and a change to §7 must be decided with the user before the code.
 
-Cosa sta dove:
+What lives where:
 
-- questo file: come è fatto il processo;
-- `localHelpers/apis.md`: cosa espone l'API (nome e scopo di ogni voce, livelli di accesso, SIWE);
-- `packages/db/db.md`: cosa c'è in ogni tabella;
-- `localHelpers/api-roadmap.md`: l'ordine dei lavori, con lo stato di ogni passo e le decisioni prese prima di iniziare.
+- this file: how the process is built;
+- `docs/apis.md`: what the API exposes (name and purpose of each entry, access levels, SIWE);
+- `packages/db/db.md`: what is in each table;
 
-## 1. Principi
+## 1. Principles
 
-- **Si legge dal DB.** L'indexer scrive, l'API legge. Una chiamata RPC solo quando il dato non c'è (saldo ETH del MultiSig) o quando una risposta va verificata sulla chain (SIWE con ERC-1271, firme di smart wallet, firme del MultiSig).
-- **Nessuno stato nel processo.** Sessioni, nonce e contatori del rate limit stanno nel DB. Niente cache in memoria che cambi una risposta. Qualunque istanza si può fermare in qualunque momento, e due istanze sulla stessa base rispondono uguale (prova al passo 17, poi Fase 10).
-- **Il backend non ha chiavi** e non manda transazioni: raccoglie firme e basta.
-- **Servizi separati dagli handler HTTP.** Un servizio riceve il client Prisma e parametri già validati, mai `Request` o `Response` di Express, così un GraphQL futuro in sola lettura li riusa.
+- **Reads come from the DB.** The indexer writes, the API reads. An RPC call only when the data isn't there (ETH balance of the MultiSig) or when an answer has to be checked on chain (SIWE with ERC-1271, smart wallet signatures, MultiSig signatures).
+- **No state in the process.** Sessions, nonces and rate limit counters live in the DB. No in-memory cache that changes a response. Any instance can be stopped at any time, and two instances on the same database answer the same (tested at step 17, then Phase 10). Two exceptions that change no response (2026-12-12): open SSE streams (§12), which are connections, and the cache of RPC reads per block (§11, "RPC reads per block"), keyed by number and hash of the checkpoint block: a read at a given block always gives the same value, so the cache only changes how many times the RPC is asked.
+- **The backend holds no keys** and sends no transactions: it only collects signatures.
+- **Services separate from HTTP handlers.** A service receives the Prisma client and already validated parameters, never Express `Request` or `Response`, so a future read-only GraphQL can reuse them.
 
-## 2. Pacchetti e configurazione
+## 2. Packages and configuration
 
-| Dipendenza | Uso |
+| Dependency | Use |
 |---|---|
-| `express` 5 | server HTTP. Le promise rifiutate negli handler arrivano da sole al gestore degli errori: niente wrapper `asyncHandler` |
-| `zod` 4 | schemi di input e output; dal passo 4 anche la fonte dello schema OpenAPI |
-| `viem` | un client HTTP per chain, solo per le verifiche on-chain |
-| `@oam/db` | `createPrismaClient`, i tipi generati, `walletGroupOf`, `recomputeCostsOfUsers` e `lockPersonalCosts` (dal passo 12) |
-| `@oam/abi` | `supportedChainIds` e indirizzi dei contratti |
-| `@oam/sdk` | definizioni delle chain (`supportedChains`), typed data (`LinkWallets` e `DeclareTransferCost` dal passo 12), `decodeProposal` e la matematica di NAV e pesi |
-| `@oam/node-utils` | logger con redazione dei segreti, maschera degli URL, lettori delle variabili d'ambiente, helper dei test (`packages/node-utils/node-utils.md`) |
+| `express` 5 | HTTP server. Promises rejected in handlers reach the error handler on their own: no `asyncHandler` wrapper |
+| `zod` 4 | input and output schemas; since step 4 also the source of the OpenAPI schema |
+| `viem` | one HTTP client per chain, only for on-chain checks |
+| `@oam/db` | `createPrismaClient`, the generated types, `walletGroupOf`, `recomputeCostsOfUsers` and `lockPersonalCosts` (since step 12) |
+| `@oam/abi` | `supportedChainIds` and contract addresses |
+| `@oam/sdk` | chain definitions (`supportedChains`), typed data (`LinkWallets` and `DeclareTransferCost` since step 12), `decodeProposal` and the NAV and weight math |
+| `@oam/node-utils` | logger with secret redaction, URL masking, environment variable readers, test helpers (`packages/node-utils/node-utils.md`) |
 
-Variabili in `apps/api/.env` (modello in `.env.example`), validate all'avvio da `loadConfig`. Come nell'indexer, tutti i problemi escono insieme in un solo `ConfigError`.
+Variables in `apps/api/.env` (template in `.env.example`), validated at startup by `loadConfig`. As in the indexer, all problems come out together in a single `ConfigError`.
 
-| Variabile | Significato |
+| Variable | Meaning |
 |---|---|
-| `PORT` | porta del server, default 3001 |
-| `HOST` | interfaccia su cui ascolta, default `127.0.0.1` (dal 2026-12-06, revisione di sicurezza): l'API si raggiunge solo da questa macchina (proxy di Vite, load balancer della Fase 10 con `network_mode: host`), così le probe restano interne e `TRUST_PROXY` non si aggira connettendosi direttamente a un'istanza. Indirizzo IP o `localhost`; `0.0.0.0` solo dentro un container |
-| `DATABASE_URL` | il DB scritto dall'indexer (Postgres di `docker-compose.yml`). Obbligatoria |
-| `FRONTEND_ORIGIN` | l'unica origine del browser accettata. Default `http://localhost:5173` (Vite) **solo finché tutte le chain supportate sono di sviluppo** (31337, 31338); con un deploy su un'altra chain la variabile è obbligatoria, così un deploy che la dimentica non dà il CORS di un'API pubblica a una pagina su localhost (revisione del 2026-12-06). Solo schema, host e porta: un percorso, una query o delle credenziali sono un errore. Una `/` finale si toglie, perché l'header `Origin` non ce l'ha mai e il confronto è esatto. La usano CORS (passo 2) e il controllo CSRF delle scritture (passo 10) |
-| `RPC_URL_<chainId>` | RPC HTTP di una chain, una variabile per chain (`RPC_URL_31337`, `RPC_URL_31338`). Il chain id deve avere `deployments/<chainId>.json`. Facoltative. Una variabile vuota conta come assente |
-| `TRUST_PROXY` | numero di proxy davanti all'API di cui fidarsi per `X-Forwarded-For` (`trust proxy` di Express), default 0. Con 0 l'IP del client è quello della connessione TCP e un header falsificato non cambia niente; dietro il load balancer della Fase 10 vale 1. Il rate limit conta per `req.ip`, quindi questa variabile decide se si può aggirare. **Con 1 l'API deve essere raggiungibile solo dal load balancer** (rete privata o `127.0.0.1`): con un hop fidato `req.ip` è l'ultimo indirizzo di `X-Forwarded-For`, e un client che si connette direttamente all'istanza lo sceglie lui |
-| `RATE_LIMIT_GLOBAL`, `_CLIENT`, `_NETWORK`, `_NONCE`, `_VERIFY`, `_COST_WRITE`, `_MULTISIG_SIGNATURE` | richieste al minuto del rate limit (§8): tutti insieme (default 30000), un client (300), un /48 IPv6 (1500), `GET /v1/siwe/nonce` di un client (10), `POST /v1/siwe/verify` di un client (10), scritture che ricalcolano i costi personali di un client e di un wallet di sessione (20), `submitMultisigSignature` di un client (10) |
-| `SSE_MAX_PER_CLIENT`, `SSE_MAX_CONNECTIONS` | stream SSE aperti per istanza (§12): di un client (default 5) e in tutto (default 1000). Oltre il limite 429 `RATE_LIMITED` |
-| `CLEANUP_INTERVAL_MS` | intervallo della pulizia di nonce scaduti, sessioni scadute e finestre del rate limit più vecchie di un'ora (default 300000) |
-| `TEST_DATABASE_URL` | solo per i test d'integrazione (§5), mai letta dal processo |
+| `PORT` | server port, default 3001 |
+| `HOST` | interface it listens on, default `127.0.0.1` (since 2026-12-06, security review): the API can be reached only from this machine (Vite proxy, Phase 10 load balancer with `network_mode: host`), so the probes stay internal and `TRUST_PROXY` can't be bypassed by connecting directly to an instance. IP address or `localhost`; `0.0.0.0` only inside a container |
+| `DATABASE_URL` | the DB written by the indexer (Postgres from `docker-compose.yml`). Required |
+| `FRONTEND_ORIGIN` | the only browser origin accepted. Default `http://localhost:5173` (Vite) **only as long as all supported chains are development chains** (31337, 31338); with a deploy on another chain the variable is required, so a deploy that forgets it doesn't give a public API's CORS to a page on localhost (review of 2026-12-06). Scheme, host and port only: a path, a query or credentials are an error. A trailing `/` is removed, because the `Origin` header never has it and the comparison is exact. Used by CORS (step 2) and by the CSRF check on writes (step 10) |
+| `RPC_URL_<chainId>` | HTTP RPC of a chain, one variable per chain (`RPC_URL_31337`, `RPC_URL_31338`). The chain id must have `deployments/<chainId>.json`. Optional. An empty variable counts as absent |
+| `TRUST_PROXY` | number of proxies in front of the API to trust for `X-Forwarded-For` (Express `trust proxy`), default 0. With 0 the client IP is the one of the TCP connection and a forged header changes nothing; behind the Phase 10 load balancer it is 1. The rate limit counts by `req.ip`, so this variable decides whether it can be bypassed. **With 1 the API must be reachable only from the load balancer** (private network or `127.0.0.1`): with one trusted hop `req.ip` is the last address of `X-Forwarded-For`, and a client connecting directly to the instance picks it |
+| `RATE_LIMIT_GLOBAL`, `_CLIENT`, `_NETWORK`, `_NONCE`, `_VERIFY`, `_COST_WRITE`, `_MULTISIG_SIGNATURE` | requests per minute of the rate limit (§8): all together (default 30000), one client (300), one IPv6 /48 (1500), `GET /v1/siwe/nonce` of one client (10), `POST /v1/siwe/verify` of one client (10), writes that recompute personal costs of one client and of one session wallet (20), `submitMultisigSignature` of one client (10) |
+| `SSE_MAX_PER_CLIENT`, `SSE_MAX_CONNECTIONS` | open SSE streams per instance (§12): of one client (default 5) and in total (default 1000). Over the limit 429 `RATE_LIMITED` |
+| `CLEANUP_INTERVAL_MS` | interval of the cleanup of expired nonces, expired sessions and rate limit windows older than one hour (default 300000) |
+| `TEST_DATABASE_URL` | only for integration tests (§5), never read by the process |
 
-**RPC.** `createChainClients` (`src/chain.ts`) crea un client per ogni `RPC_URL_<chainId>`, con la definizione della chain presa da `supportedChains` dell'SDK. Timeout di 5 s e un solo retry: c'è un utente che aspetta, e un RPC lento si segnala meglio con un 503. All'avvio `checkChainClients` chiede `eth_chainId` a ognuno:
+**RPC.** `createChainClients` (`src/chain.ts`) creates a client for each `RPC_URL_<chainId>`, with the chain definition taken from the SDK's `supportedChains`. 5 s timeout and a single retry: there's a user waiting, and a slow RPC is better reported with a 503. At startup `checkChainClients` asks each one for `eth_chainId`:
 
-- chain id diverso da quello del nome della variabile: l'avvio si ferma (`ChainIdMismatchError`, URL mascherato). Una firma verificata sulla chain sbagliata sarebbe accettata o rifiutata per il motivo sbagliato;
-- RPC che non risponde: un `warn`, e l'avvio continua. Gli endpoint on-chain di quella chain risponderanno 503 finché non torna;
-- chain supportata senza variabile: una riga `info` all'avvio. Tutto quello che si legge dal DB funziona lo stesso.
+- chain id different from the one in the variable name: startup stops (`ChainIdMismatchError`, masked URL). A signature checked on the wrong chain would be accepted or rejected for the wrong reason;
+- RPC that doesn't answer: a `warn`, and startup continues. The on-chain endpoints of that chain will answer 503 until it comes back;
+- supported chain without a variable: one `info` line at startup. Everything read from the DB works anyway.
 
-**Segreti.** Le stesse due difese dell'indexer (`apps/indexer/indexer.md` §2), dal codice condiviso: `describeConfig` stampa degli URL RPC solo protocollo e host e del DB maschera la password; `logger.redact(configSecrets(config))` toglie le parti segrete da ogni riga di log. Niente `console.log` diretti.
+**Secrets.** The same two defenses as the indexer (`apps/indexer/indexer.md` §2), from the shared code: `describeConfig` prints only protocol and host of the RPC URLs and masks the DB password; `logger.redact(configSecrets(config))` strips the secret parts from every log line. No direct `console.log`.
 
-## 3. Layer
+## 3. Layers
 
 ```
 src/
-  config.ts          variabili d'ambiente validate
-  chain.ts           client viem per chain e controllo del chain id all'avvio
-  app.ts             createApp(deps): l'app Express, senza aprire porte
-  index.ts           avvio, ascolto, chiusura pulita su SIGINT / SIGTERM
-  http/              ossatura uguale per ogni rotta (§6)
-    route.ts           resourceRoute, listRoute, buildRouters: validazione, busta, cursore, prefisso della chain
-    schemas.ts         scalari di output (uintString, blockNumberString, isoDate…), di input (addressIn, uintIn, txHashIn, eoaSignatureIn), queryList, paginationQuery
-    cursor.ts          cursore base64url con chiave d'ordine e impronta dei filtri
-    problem.ts         ApiError, codici e status di §7, schema Problem
-    errorHandler.ts    404 delle rotte sconosciute e conversione di ogni errore in problem+json
-    cors.ts            CORS solo per FRONTEND_ORIGIN
-    session.ts         cookie __Host-oam_session, token e hash, sessionLoader (§8)
-    rateLimit.ts       rateLimiter: tre finestre in RateLimitCounter (§8)
-    clientKey.ts       chiave del client: IPv4, o prefisso IPv6 /64
-    events.ts          cursore, ordine e intervalli delle liste di eventi
-  routes/            definizioni delle rotte: schemi, accesso, handler che chiama un servizio
-    index.ts           apiRoutes: l'elenco delle rotte /v1, nell'ordine della tabella di §7
-    health.ts          /healthz, /readyz (fuori dal costruttore: niente busta)
-    indexes.ts         Index: lista, dettaglio, composizione, statistiche, holder, proposte di pesi
-    history.ts         serie di NAV e prezzi, trade, rebalance, fee di un Index
-    users.ts           posizioni, saldi, trade, trasferimenti, allowance di un indirizzo
-    governance.ts      ruoli, MultiSig, Timelock, upgrade, feed, azioni dell'IndexManager, contratti
-    keeper.ts          candidati al rebalance, pesi eseguibili, fee, azioni fallite, feed vecchi, tentativi, stato dell'indexer
-    session.ts         nonce SIWE, verifySiwe, sessione, logout, logoutAll
-    me.ts              dati personali della sessione e le tre scritture del passo 12
-  services/          query e logica, senza tipi di Express (stessi nomi delle rotte)
-    health.ts          checkDatabase: SELECT 1 con un limite di tempo
-    meta.ts            getIndexedBlock: il blocco di Checkpoint per meta.indexedBlock
-    chainTime.ts       getChainNow: l'ora dell'ultimo blocco indicizzato, l'"adesso" delle regole a tempo
-    indexes.ts         requireIndex (404), valuationOf (valutazione con l'SDK) e i servizi degli Index
-    history.ts         serie in SQL, decodeReason, storici
+  config.ts          validated environment variables
+  chain.ts           viem client per chain and chain id check at startup
+  app.ts             createApp(deps): the Express app, without opening ports
+  index.ts           startup, listening, clean shutdown on SIGINT / SIGTERM
+  http/              skeleton shared by every route (§6)
+    route.ts           resourceRoute, listRoute, buildRouters: validation, envelope, cursor, chain prefix
+    schemas.ts         output scalars (uintString, blockNumberString, isoDate…), input scalars (addressIn, uintIn, txHashIn, eoaSignatureIn), queryList, paginationQuery
+    cursor.ts          base64url cursor with order key and filter fingerprint
+    problem.ts         ApiError, codes and statuses of §7, Problem schema
+    errorHandler.ts    404 for unknown routes and conversion of every error to problem+json
+    cors.ts            CORS only for FRONTEND_ORIGIN
+    session.ts         __Host-oam_session cookie, token and hash, sessionLoader (§8)
+    rateLimit.ts       rateLimiter: three windows in RateLimitCounter (§8)
+    clientKey.ts       client key: IPv4, or IPv6 /64 prefix
+    events.ts          cursor, order and ranges of event lists
+  routes/            route definitions: schemas, access, handler that calls a service
+    index.ts           apiRoutes: the list of /v1 routes, in the order of the §7 table
+    health.ts          /healthz, /readyz (outside the builder: no envelope)
+    indexes.ts         Index: list, detail, composition, stats, holders, weight proposals
+    history.ts         NAV and price series, trades, rebalances, fees of an Index
+    users.ts           positions, balances, trades, transfers, allowances of an address
+    governance.ts      roles, MultiSig, Timelock, upgrades, feeds, IndexManager actions, contracts
+    keeper.ts          rebalance candidates, executable weights, fees, failed actions, stale feeds, attempts, indexer status
+    session.ts         SIWE nonce, verifySiwe, session, logout, logoutAll
+    me.ts              personal data of the session and the three writes of step 12
+  services/          queries and logic, without Express types (same names as the routes)
+    health.ts          checkDatabase: SELECT 1 with a time limit
+    meta.ts            getIndexedBlock: the Checkpoint block for meta.indexedBlock
+    chainTime.ts       getChainNow: the time of the last indexed block, the "now" of time-based rules
+    indexes.ts         requireIndex (404), valuationOf (valuation with the SDK) and the Index services
+    history.ts         series in SQL, decodeReason, history
     positions.ts       getPublicPositions
-    users.ts           saldi, trade, trasferimenti, allowance
-    governance.ts      contractNames, roleNameOf, decodeCall e i servizi di governance
-    keeper.ts          servizi del keeper e dello stato dell'indexer
-    sessions.ts        nonce e sessioni: creazione, apertura in una transazione, revoca
-    siwe.ts            controlli del messaggio EIP-4361 e della firma
-    access.ts          gruppo della sessione e visibilità dei dati personali
-    me.ts              wallet collegati e trasferimenti in attesa di prezzo
+    users.ts           balances, trades, transfers, allowances
+    governance.ts      contractNames, roleNameOf, decodeCall and the governance services
+    keeper.ts          keeper and indexer status services
+    sessions.ts        nonces and sessions: creation, opening in one transaction, revocation
+    siwe.ts            checks of the EIP-4361 message and of the signature
+    access.ts          session group and visibility of personal data
+    me.ts              linked wallets and transfers waiting for a price
     walletLinks.ts     linkWallets, unlinkWallet (§10)
     transferCosts.ts   declareTransferCost (§10)
-  schemas/           schemi zod di dominio, uno per area come le rotte
+  schemas/           domain zod schemas, one per area like the routes
   openapi.ts         buildOpenApiDocument, openApiPath
 ```
 
-Regole:
+Rules:
 
-- `routes/` usa `http/`, `services/` e `schemas/`; `services/` non importa niente da `routes/`, da `http/` né da Express, salvo `ApiError` per un 404 di dominio (`INDEX_NOT_FOUND`). `config.ts` e `chain.ts` stanno sotto tutti.
-- **`createApp(deps)`** riceve tutto quello che fa I/O: `prisma`, `chains` (la mappa dei client viem), `frontendOrigin`, `shutdown` (un `AbortSignal`), `dbCheckTimeoutMs`, `trustProxy` e `routes` (default `apiRoutes`). Solo `index.ts` apre connessioni. I test passano un Prisma finto, un client sul DB dei test, una mappa vuota di chain o rotte di prova.
-- Ordine dei middleware: intestazioni comuni, CORS, `express.json` (al massimo 16 KB, `MAX_BODY_BYTES`), probe, `/v1/openapi.json`, poi su `/v1` il rate limit e il caricamento della sessione, rotte globali su `/v1`, rotte di chain su `/v1/:chainId`, 404, gestore degli errori. Le rotte globali vengono prima, così `/v1/session` non si legge come un chain id.
-- Express non annuncia se stesso (`x-powered-by` spento).
-- Ogni risposta, comprese le probe e i 404, ha `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` (§7, "Cache" e "Intestazioni"): un middleware in `createApp`, prima delle rotte.
+- `routes/` uses `http/`, `services/` and `schemas/`; `services/` imports nothing from `routes/`, from `http/` or from Express, except `ApiError` for a domain 404 (`INDEX_NOT_FOUND`). `config.ts` and `chain.ts` sit below everything.
+- **`createApp(deps)`** receives everything that does I/O: `prisma`, `chains` (the map of viem clients), `frontendOrigin`, `shutdown` (an `AbortSignal`), `dbCheckTimeoutMs`, `trustProxy` and `routes` (default `apiRoutes`). Only `index.ts` opens connections. Tests pass a fake Prisma, a client on the test DB, an empty chain map or test routes.
+- Middleware order: common headers, CORS, `express.json` (at most 16 KB, `MAX_BODY_BYTES`), probes, `/v1/openapi.json`, then on `/v1` the rate limit and session loading, global routes on `/v1`, chain routes on `/v1/:chainId`, 404, error handler. Global routes come first, so `/v1/session` isn't read as a chain id.
+- Express doesn't announce itself (`x-powered-by` off).
+- Every response, probes and 404s included, has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` (§7, "Cache" and "Headers"): one middleware in `createApp`, before the routes.
 
-## 4. Avvio e chiusura
+## 4. Startup and shutdown
 
-`index.ts`: carica `apps/api/.env`, `loadConfig`, registra i segreti nel logger, crea Prisma e i client RPC, controlla gli RPC, poi ascolta su `PORT` (un `EADDRINUSE` ferma l'avvio con exit code 1, non arriva più tardi come eccezione).
+`index.ts`: loads `apps/api/.env`, `loadConfig`, registers the secrets in the logger, creates Prisma and the RPC clients, checks the RPCs, then listens on `PORT` (an `EADDRINUSE` stops startup with exit code 1 instead of arriving later as an exception).
 
-Su SIGINT o SIGTERM:
+On SIGINT or SIGTERM:
 
-1. `shutdown` viene annullato e `/readyz` risponde 503 con `draining: true`, così il load balancer smette di mandare richieste anche su una connessione keep-alive già aperta;
-2. `server.close()` smette di accettare connessioni e chiude subito quelle ferme;
-3. gli stream SSE aperti (§12) si chiudono subito, perché non finiscono mai da soli e il browser si ricollega a un'altra istanza; le altre richieste in corso hanno 10 s per finire (`SHUTDOWN_GRACE_MS`), poi le connessioni rimaste si tagliano;
-4. la connessione `LISTEN` (§12) si chiude, poi `prisma.$disconnect()`, `api stopped cleanly` ed exit code 0.
+1. `shutdown` is aborted and `/readyz` answers 503 with `draining: true`, so the load balancer stops sending requests even on a keep-alive connection already open;
+2. `server.close()` stops accepting connections and closes idle ones right away;
+3. open SSE streams (§12) close right away, because they never end on their own and the browser reconnects to another instance; the other requests in progress have 10 s to finish (`SHUTDOWN_GRACE_MS`), then the remaining connections are cut;
+4. the `LISTEN` connection (§12) closes, then `prisma.$disconnect()`, `api stopped cleanly` and exit code 0.
 
-Dopo l'ascolto parte la pulizia periodica (`src/services/cleanup.ts`, §8), subito e poi ogni `CLEANUP_INTERVAL_MS`; allo stop si ferma il timer e si aspetta il giro in corso prima di chiudere il server. Un secondo segnale durante l'attesa esce subito con 130. Un errore all'avvio scrive `api stopped` con il messaggio e lo stack ed esce con 1.
+After listening starts, the periodic cleanup runs (`src/services/cleanup.ts`, §8), right away and then every `CLEANUP_INTERVAL_MS`; on stop the timer halts and the run in progress is awaited before closing the server. A second signal during the wait exits at once with 130. An error at startup writes `api stopped` with the message and the stack and exits with 1.
 
-**Probe.** Pubbliche, fuori da `/v1/{chainId}` perché descrivono l'istanza e non una chain, e fuori dallo schema OpenAPI del front-end. Niente busta `{ data, meta }` di §7: le leggono il load balancer e gli operatori.
+**Probes.** Public, outside `/v1/{chainId}` because they describe the instance and not a chain, and outside the front-end's OpenAPI schema. No `{ data, meta }` envelope from §7: the load balancer and the operators read them.
 
-- `GET /healthz`: `{"status":"ok"}`. Risponde il processo, senza toccare il DB.
-- `GET /readyz`: `SELECT 1` con un limite di 2 s (`DB_CHECK_TIMEOUT_MS`). Risponde 200 `{"status":"ready","database":"ok","draining":false}`, oppure 503 con `database` a `unreachable` o `timeout`, o con `draining: true`. Il motivo di un errore va nel log come `warn`, mai nella risposta. Il limite di tempo c'è perché il driver `pg` non ne ha uno di default sulla connessione: con Postgres appeso la probe resterebbe appesa anche lei.
+- `GET /healthz`: `{"status":"ok"}`. The process answers, without touching the DB.
+- `GET /readyz`: `SELECT 1` with a 2 s limit (`DB_CHECK_TIMEOUT_MS`). Answers 200 `{"status":"ready","database":"ok","draining":false}`, or 503 with `database` set to `unreachable` or `timeout`, or with `draining: true`. The reason for an error goes in the log as `warn`, never in the response. The time limit exists because the `pg` driver has no default one on the connection: with Postgres hung the probe would hang too.
 
-Oggi le probe sono raggiungibili da chiunque raggiunga l'API, e `/readyz` fa una query a ogni chiamata e dice se il DB è giù o l'istanza si sta chiudendo. Nella Fase 10 l'API ascolta solo sulla rete del load balancer e le probe restano interne; il limite del pubblico non le tocca (§7, "Rate limit"). Rilievi MEDIA-1 e INFORMATIVA-5 della revisione del 2026-12-06.
+Today the probes can be reached by anyone who reaches the API, and `/readyz` runs a query on every call and tells whether the DB is down or the instance is shutting down. In Phase 10 the API listens only on the load balancer's network and the probes stay internal; the public limit doesn't touch them (§7, "Rate limit"). Findings MEDIA-1 and INFORMATIVA-5 of the review of 2026-12-06.
 
-## 5. Test
+## 5. Tests
 
-Come nell'indexer, due progetti vitest:
+As in the indexer, two vitest projects:
 
-- `npm test --workspace @oam/api`: unit test accanto ai sorgenti (`src/**/*.test.ts`), senza DB né RPC. Le probe si provano con un Prisma finto (`{ $queryRaw }`): query riuscita, fallita, appesa e processo in chiusura;
-- `npm run test:integration --workspace @oam/api`: `test/**/*.integration.test.ts`, con Postgres acceso (`make db`) e, per i file `*.anvil.integration.test.ts`, anvil caricato dallo snapshot. `TEST_DATABASE_URL` e `TEST_RPC_URL` in `apps/api/.env`. È lo stesso `oam_test` dei test dell'indexer: le due suite d'integrazione non vanno lanciate insieme.
+- `npm test --workspace @oam/api`: unit tests next to the sources (`src/**/*.test.ts`), without DB or RPC. The probes are tested with a fake Prisma (`{ $queryRaw }`): query succeeded, failed, hung, and process shutting down;
+- `npm run test:integration --workspace @oam/api`: `test/**/*.integration.test.ts`, with Postgres running (`make db`) and, for the `*.anvil.integration.test.ts` files, anvil loaded from the snapshot. `TEST_DATABASE_URL` and `TEST_RPC_URL` in `apps/api/.env`. It's the same `oam_test` as the indexer tests: the two integration suites must not be run together.
 
-**Harness** (dal passo 3, 2026-12-06), lo stesso dell'indexer, dal pacchetto `@oam/test-utils` (`packages/test-utils/test-utils.md`). `test/helpers/env.ts` lega `apps/api/.env`; `test/setup/globalSetup.ts` applica le migrazioni a `oam_test` con `migrateTestDatabase`; un file chiama `useTestDatabase()` di `test/helpers/db.ts`, che apre un client per il file e svuota le tabelle prima di ogni test. L'app di un file si crea una volta sola nel `beforeAll`, mentre il client esiste solo dopo il `beforeAll` dell'harness: il test le passa un `Proxy` che inoltra ogni chiamata al client del momento. Le righe si scrivono via Prisma con piccole funzioni nel file di test.
+**Harness** (since step 3, 2026-12-06), the same as the indexer's, from the `@oam/test-utils` package (`packages/test-utils/test-utils.md`). `test/helpers/env.ts` reads `apps/api/.env`; `test/setup/globalSetup.ts` applies the migrations to `oam_test` with `migrateTestDatabase`; a file calls `useTestDatabase()` from `test/helpers/db.ts`, which opens a client for the file and empties the tables before each test. A file's app is created only once in `beforeAll`, while the client exists only after the harness's `beforeAll`: the test passes it a `Proxy` that forwards every call to the current client. Rows are written through Prisma with small functions in the test file.
 
-Le richieste HTTP sono vere: `serve(app)` di `test/helpers/http.ts` ascolta su una porta effimera di `127.0.0.1` e `request` usa `fetch`. È quello che fa supertest, senza la dipendenza. `closedPort()` dà una porta su cui non ascolta nessuno, per un DB o un RPC giù.
+The HTTP requests are real: `serve(app)` from `test/helpers/http.ts` listens on an ephemeral port of `127.0.0.1` and `request` uses `fetch`. It's what supertest does, without the dependency. `closedPort()` gives a port nobody listens on, for a DB or an RPC that is down.
 
-Il processo intero si prova con `startServiceProcess` di `@oam/node-utils` (lo stesso helper dell'indexer): avvio con un RPC irraggiungibile, probe, SIGTERM con exit code 0; un RPC finto che risponde con chain id 1 ferma l'avvio; una configurazione sbagliata elenca tutti i problemi ed esce con 1.
+The whole process is tested with `startServiceProcess` from `@oam/node-utils` (the same helper as the indexer): startup with an unreachable RPC, probes, SIGTERM with exit code 0; a fake RPC that answers with chain id 1 stops startup; a wrong configuration lists all problems and exits with 1.
 
-**File di test delle rotte**: `test/positions.integration.test.ts` (passo 3), `test/indexes.integration.test.ts` (Index e serie), `test/activity.integration.test.ts` (utente, governance, keeper), tutti su righe scritte via Prisma con le funzioni di `test/helpers/rows.ts`; `test/helpers/app.ts` dà `useApp(db)` (l'app del file e un `get` che controlla lo status) e `allPages` (segue `nextCursor` fino alla fine). `test/routes.anvil.integration.test.ts` chiama tutte le rotte su uno scenario su anvil scritto dall'indexer vero: ogni risposta passa da `numberPaths` con l'elenco dei campi che possono essere numeri, e le cifre che ha anche la chain (supply, somma degli holder, saldo, allowance, owner e saldo del MultiSig) devono coincidere. Una rotta nuova entra in quel test da sola, perché il test scorre `apiRoutes`; se ha un parametro di percorso nuovo va aggiunto al suo `sample`.
+**Route test files**: `test/positions.integration.test.ts` (step 3), `test/indexes.integration.test.ts` (Index and series), `test/activity.integration.test.ts` (user, governance, keeper), all on rows written through Prisma with the functions of `test/helpers/rows.ts`; `test/helpers/app.ts` gives `useApp(db)` (the file's app and a `get` that checks the status) and `allPages` (follows `nextCursor` to the end). `test/routes.anvil.integration.test.ts` calls every route on an anvil scenario written by the real indexer: every response goes through `numberPaths` with the list of fields that may be numbers, and the figures the chain also has (supply, sum of holders, balance, allowance, owners and balance of the MultiSig) must match. A new route enters that test on its own, because the test walks `apiRoutes`; if it has a new path parameter, it must be added to its `sample`.
 
-**End-to-end su anvil** (`test/positions.anvil.integration.test.ts`): `evm_snapshot`, un mint vero con `prepareMint` di `@oam/test-utils`, poi l'indexer vero come processo figlio (`startServiceProcess`, cwd `apps/indexer`, `DATABASE_URL` di test, `RPC_URL` = `TEST_RPC_URL`, niente WebSocket, polling a 500 ms). Il test aspetta che `Checkpoint` superi il blocco del mint, ferma l'indexer (exit code 0) e chiede all'API. Il saldo deve essere `balanceOf` letto sulla chain al blocco indicizzato. Prima di avviare l'indexer la stessa richiesta risponde `indexedBlock: null` e nessuna posizione: è il segnale con cui il front-end capisce che l'indexer è indietro. Alla fine `evm_revert`. Senza anvil la suite si salta, con il motivo nel titolo: va controllato che non risulti `skipped`. Il test usa l'indexer e non lo importa: il flusso indexer → DB → API è quello vero, e l'API non dipende dal codice di un'altra app.
+**End to end on anvil** (`test/positions.anvil.integration.test.ts`): `evm_snapshot`, a real mint with `prepareMint` from `@oam/test-utils`, then the real indexer as a child process (`startServiceProcess`, cwd `apps/indexer`, test `DATABASE_URL`, `RPC_URL` = `TEST_RPC_URL`, no WebSocket, polling at 500 ms). The test waits for `Checkpoint` to pass the mint block, stops the indexer (exit code 0) and asks the API. The balance must be `balanceOf` read on chain at the indexed block. Before the indexer starts, the same request answers `indexedBlock: null` and no position: that's the signal the front-end uses to tell that the indexer is behind. At the end `evm_revert`. Without anvil the suite is skipped, with the reason in the title: check that it doesn't show up as `skipped`. The test uses the indexer without importing it: the indexer → DB → API flow is the real one, and the API doesn't depend on another app's code.
 
-## 6. Come si scrive un endpoint
+## 6. How to write an endpoint
 
-Dal passo 2 (2026-12-06) una rotta è un dato: si scrive con `resourceRoute` o `listRoute` di `src/http/route.ts` e si aggiunge ad `apiRoutes` in `src/routes/index.ts`. Il costruttore fa tutto il resto allo stesso modo per ogni rotta, quindi una rotta non può dimenticare un controllo. La stessa lista servirà al passo 4 per lo schema OpenAPI.
+Since step 2 (2026-12-06) a route is data: it's written with `resourceRoute` or `listRoute` from `src/http/route.ts` and added to `apiRoutes` in `src/routes/index.ts`. The builder does everything else the same way for every route, so a route can't forget a check. Step 4 will use the same list for the OpenAPI schema.
 
 ```ts
 export const getIndexRoute = resourceRoute({
-  operationId: "getIndex",                 // il nome della voce di apis.md
+  operationId: "getIndex",                 // the name of the entry in docs/apis.md
   summary: "One Index with weights, fees and reserves",
   method: "get",
-  path: "/indexes/:index",                 // relativo a /v1/{chainId}
-  scope: "chain",                          // "global" per le rotte di §7 senza chain
-  access: "public",                        // "session" dal passo 10, "signature" verifica la firma nell'handler
+  path: "/indexes/:index",                 // relative to /v1/{chainId}
+  scope: "chain",                          // "global" for the §7 routes without a chain
+  access: "public",                        // "session" since step 10, "signature" checks the signature in the handler
   params: { index: addressIn },
-  query: {},                               // ogni altro parametro risponde 400
-  response: IndexDetail,                   // schema di `data`, con gli scalari di http/schemas.ts
+  query: {},                               // any other parameter answers 400
+  response: IndexDetail,                   // schema of `data`, with the scalars of http/schemas.ts
   handler: ({ params }, ctx) => getIndex(ctx.prisma, ctx.chainId, params.index),
 });
 ```
 
-Cosa fa il costruttore:
+What the builder does:
 
-1. **Validazione.** `params`, `query` e `body` si danno come campi di un oggetto zod; il costruttore li chiude con `z.strictObject`, quindi un parametro sconosciuto risponde 400. I tre si validano insieme e un solo 400 `VALIDATION_FAILED` elenca tutti i campi sbagliati (`errors: [{ location, path, message }]`). Un parametro a valore singolo ripetuto (`?kind=A&kind=B`) arriva come array e viene rifiutato. Per i valori multipli si usa `queryList(item)`, che ne accetta al massimo 20 (`MAX_LIST_VALUES`).
-2. **Body.** Con `body` la richiesta deve essere `application/json` (415 altrimenti, così un form HTML non passa). JSON rotto 400, oltre 16 KB 413 `PAYLOAD_TOO_LARGE`.
-3. **Chain.** Su `/v1/:chainId` un valore non numerico risponde 404 `ROUTE_NOT_FOUND`, un numero senza deploy 404 `CHAIN_NOT_SUPPORTED`. L'handler riceve `ctx.chainId` già tipizzato come `SupportedChainId`.
-4. **Meta.** `meta.chainId` e `meta.indexedBlock` (da `Checkpoint`). `indexedBlock` si legge **prima** dei dati: così i dati contengono almeno tutti i blocchi fino a lì. Letto dopo, potrebbe nominare un blocco che i dati non contengono ancora, e il front-end smetterebbe di aspettare la sua tx.
-5. **Serializzazione.** Il servizio restituisce i tipi di Prisma (`bigint`, `Decimal`, `Date`) e lo schema di risposta li converte: `uintString(unità)` e `intString(unità)` per gli importi, `blockNumberString`, `isoDate`, `addressOut`, `txHashOut`. Ogni scalare finisce in una `pipe` verso il tipo JSON, che è quello che descriverà l'OpenAPI. `Decimal` si scrive con `toFixed()`: `toString()` passa alla notazione esponenziale da 1e21 e un milione di token in wei diventerebbe `"1e+24"`. Se un servizio restituisce qualcosa che lo schema non descrive (un `number` per un importo), la risposta è 500 e l'errore va nel log: è un bug della rotta, non un errore del client.
-6. **Errori.** Un handler o un servizio lancia `ApiError(code, detail)` per gli errori del client. Gli errori che Express o body-parser hanno già marcato come colpa del client (`status` 4xx secondo la convenzione di `http-errors`, per esempio un parametro del percorso con percent-encoding rotto, `/indexes/%E0`) rispondono 400 `BAD_REQUEST` e vanno nel log come `warn`, senza stack: un client che li manda in ciclo non deve sembrare un bug. Qualunque altra eccezione diventa 500 `INTERNAL_ERROR` senza dettagli, e nel log finiscono metodo, percorso (senza query string) e stack.
+1. **Validation.** `params`, `query` and `body` are given as fields of a zod object; the builder closes them with `z.strictObject`, so an unknown parameter answers 400. The three are validated together and a single 400 `VALIDATION_FAILED` lists all the wrong fields (`errors: [{ location, path, message }]`). A repeated single-value parameter (`?kind=A&kind=B`) arrives as an array and is rejected. For multiple values use `queryList(item)`, which accepts at most 20 (`MAX_LIST_VALUES`).
+2. **Body.** With `body` the request must be `application/json` (415 otherwise, so an HTML form doesn't get through). Broken JSON 400, over 16 KB 413 `PAYLOAD_TOO_LARGE`.
+3. **Chain.** On `/v1/:chainId` a non-numeric value answers 404 `ROUTE_NOT_FOUND`, a number without a deploy 404 `CHAIN_NOT_SUPPORTED`. The handler receives `ctx.chainId` already typed as `SupportedChainId`.
+4. **Meta.** `meta.chainId` and `meta.indexedBlock` (from `Checkpoint`). `indexedBlock` is read **before** the data: that way the data contains at least all blocks up to there. Read afterwards, it could name a block the data doesn't contain yet, and the front-end would stop waiting for its tx.
+5. **Serialization.** The service returns Prisma types (`bigint`, `Decimal`, `Date`) and the response schema converts them: `uintString(unit)` and `intString(unit)` for amounts, `blockNumberString`, `isoDate`, `addressOut`, `txHashOut`. Every scalar ends in a `pipe` to the JSON type, which is what the OpenAPI will describe. `Decimal` is written with `toFixed()`: `toString()` switches to exponential notation from 1e21 and a million tokens in wei would become `"1e+24"`. If a service returns something the schema doesn't describe (a `number` for an amount), the response is 500 and the error goes in the log: it's a bug in the route, and the client did nothing wrong.
+6. **Errors.** A handler or a service throws `ApiError(code, detail)` for client errors. Errors that Express or body-parser have already marked as the client's fault (`status` 4xx following the `http-errors` convention, for example a path parameter with broken percent-encoding, `/indexes/%E0`) answer 400 `BAD_REQUEST` and go in the log as `warn`, without stack: a client that sends them in a loop must not look like a bug. Any other exception becomes 500 `INTERNAL_ERROR` without details, and method, path (without query string) and stack go in the log.
 
-**Liste.** `listRoute` aggiunge da solo `limit` e `cursor` alla query. L'handler riceve `page: { take, after }`: legge al massimo `take` righe (la dimensione della pagina più una, per sapere se ce n'è un'altra) nell'ordine fisso della rotta, partendo dopo la chiave `after`. La rotta dichiara:
+**Lists.** `listRoute` adds `limit` and `cursor` to the query on its own. The handler receives `page: { take, after }`: it reads at most `take` rows (the page size plus one, to know whether there's another page) in the route's fixed order, starting after the `after` key. The route declares:
 
-- `cursorKey`: lo schema della chiave nel cursore, dalla forma JSON (stringhe e numeri) ai valori tipizzati;
-- `keyOf(row)`: la chiave di una riga in forma JSON. `keyOf` riceve la riga come la restituisce il servizio, che può avere campi in più dello schema (l'`id` stabile di `KeeperAttempt`): la risposta li toglie, il cursore li usa. TypeScript non deduce il tipo della riga quando `keyOf` e l'handler hanno parametri non annotati: in quel caso si annota `keyOf` con il tipo restituito dal servizio.
+- `cursorKey`: the schema of the key in the cursor, from JSON form (strings and numbers) to typed values;
+- `keyOf(row)`: the key of a row in JSON form. `keyOf` receives the row as the service returns it, which may have more fields than the schema (the stable `id` of `KeeperAttempt`): the response strips them, the cursor uses them. TypeScript doesn't infer the row type when `keyOf` and the handler have unannotated parameters: in that case annotate `keyOf` with the type returned by the service.
 
-Le liste di eventi usano i mattoni di `src/http/events.ts`: `eventCursorKey` e `eventKeyOf` per il cursore, `EVENT_ORDER` e `afterEvent(after)` per la query Prisma (la condizione "dopo il cursore" espansa, perché Prisma non confronta tuple), `eventFields` per blocco, tx, `logIndex` e ora di ogni riga, `timeRangeQuery`, `checkRange` e `timeWhere` per `from` e `to`. Una condizione `OR` del filtro va in `AND: [{ OR: … }, afterEvent(after)]`, altrimenti le due `OR` si sovrascrivono.
+Event lists use the building blocks of `src/http/events.ts`: `eventCursorKey` and `eventKeyOf` for the cursor, `EVENT_ORDER` and `afterEvent(after)` for the Prisma query (the "after the cursor" condition expanded, because Prisma doesn't compare tuples), `eventFields` for block, tx, `logIndex` and time of each row, `timeRangeQuery`, `checkRange` and `timeWhere` for `from` and `to`. An `OR` condition of the filter goes in `AND: [{ OR: … }, afterEvent(after)]`, otherwise the two `OR`s overwrite each other.
 
-Una lista può aggiungere a `meta` dati propri della lista, uguali su ogni pagina, con `extraMeta: { shape, load }` (oggi `getTimelockOperations`, che mette in `meta.timelock` l'indirizzo e il `minDelay` corrente).
+A list can add to `meta` data of its own, the same on every page, with `extraMeta: { shape, load }` (today `getTimelockOperations`, which puts the address and the current `minDelay` in `meta.timelock`).
 
-L'impronta del cursore copre percorso, parametri, filtri e chain: un cursore di un Index non vale su un altro, né su un'altra chain. Il cursore non è firmato: una chiave inventata sposta solo la pagina in un altro punto di dati pubblici, e viene validata come qualunque input.
+The cursor fingerprint covers path, parameters, filters and chain: a cursor of one Index isn't valid on another, nor on another chain. The cursor isn't signed: an invented key only moves the page to another point of public data, and it's validated like any input.
 
-**CORS.** Solo `FRONTEND_ORIGIN` riceve `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials: true` e `Access-Control-Expose-Headers: Retry-After` (dal 2026-12-10, rilievo 2.4 di `localHelpers/api-feedback.md`: senza, il front-end legge `null` da `Retry-After` di un 429). Il preflight permette `GET, POST, DELETE` e l'header `Content-Type`, con `Max-Age` di 10 minuti. Un'altra origine non riceve nessun header CORS: il suo browser non legge la risposta e, per una scrittura JSON, non manda la richiesta dopo il preflight. `Vary: Origin` su ogni risposta. Il controllo di `Origin` sulle scritture con il cookie è un'altra cosa e arriva al passo 10: un form HTML non fa preflight.
+**CORS.** Only `FRONTEND_ORIGIN` receives `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials: true` and `Access-Control-Expose-Headers: Retry-After` (since 2026-12-10, from a review of steps 5-10: without it, the front-end reads `null` from the `Retry-After` of a 429). The preflight allows `GET, POST, DELETE` and the `Content-Type` header, with a `Max-Age` of 10 minutes. Another origin receives no CORS header: its browser doesn't read the response and, for a JSON write, doesn't send the request after the preflight. `Vary: Origin` on every response. The `Origin` check on writes with the cookie is a separate thing and arrives at step 10: an HTML form does no preflight.
 
-**Test di una rotta.** Unit sul servizio con il DB dei test, e richieste HTTP vere sulla rotta. `numberPaths(json)` di `test/helpers/json.ts` elenca i percorsi di ogni numero JSON della risposta: il test lo confronta con i soli campi che possono essere numeri (`chainId`, `logIndex`, pesi). È il controllo che nessun importo in wei esca come numero. Ogni rotta dichiara il suo livello di accesso, e da quando ci sono i dati personali un test controlla che senza sessione `personal` sia `null`.
+**Testing a route.** Unit tests on the service with the test DB, and real HTTP requests on the route. `numberPaths(json)` from `test/helpers/json.ts` lists the paths of every JSON number in the response: the test compares it with only the fields that may be numbers (`chainId`, `logIndex`, weights). It's the check that no amount in wei comes out as a number. Every route declares its access level, and since personal data exists a test checks that without a session `personal` is `null`.
 
-## 7. Contratto dell'API (congelato il 2026-12-06)
+## 7. API contract (frozen on 2026-12-06)
 
-Deciso con l'utente prima del passo 2, per non cambiare dopo rotte già scritte e un client già generato. Una modifica a questa sezione si propone all'utente prima del codice, come una migrazione.
+Decided with the user before step 2, so as not to change routes already written and a client already generated later on. A change to this section is proposed to the user before the code, like a migration.
 
-### Forma delle risposte
+### Response shape
 
-- **Busta.** Una risorsa: `{ "data": …, "meta": … }`. Una lista: `{ "data": [ … ], "page": { "nextCursor": "…" | null }, "meta": … }`. `meta` ha sempre `chainId` e `indexedBlock`, il blocco di `Checkpoint` fino al quale arrivano i dati (stringa). Il front-end lo confronta con il blocco della sua ricevuta per sapere se l'indexer l'ha già vista. Le rotte fuori da una chain (sessione, collegamenti fra wallet) hanno `meta` senza quei due campi.
-- **Errori**: `application/problem+json` (RFC 9457) con `code` stabile, mai stack, SQL o URL dell'RPC. Il catalogo è sotto.
-- **Nessun totale** nelle liste: niente `COUNT(*)` a ogni pagina. I conteggi che servono stanno negli aggregati (`holderCount` di `getIndex`, `getIndexStats`).
-- **Campi personali con forma fissa.** Una risposta che contiene dati personali (oggi `getUserPositions`) ha sempre l'oggetto `personal`, che vale `null` senza accesso, e `meta.access` (`"public"` o `"owner"`). Lo schema non cambia con la sessione, il client generato ha un tipo solo, e il test sui campi personali controlla `personal === null`. Nel codice: una rotta con `personal: true` in `resourceRoute` riceve `meta.access` dal costruttore, che lo ricava dalla risposta (`"owner"` se l'handler ha riempito `personal`, `"public"` se è `null`), così i due non possono dire cose diverse. Forma di `personal` in §9.
-- **Numeri**: `bigint` e `Decimal` come stringhe decimali nelle unità di base (wei degli asset, 6 decimali per USDC, 18 per le shares, pesi in 1e6). **Tutti i valori in USD calcolati dall'API (TVL, valore di una posizione, costo, PnL) hanno 18 decimali**, come `NavSnapshot` e `PositionCost` (`packages/db/db.md`). `getIndex` restituisce anche i `decimals` dei due asset e delle shares. L'unità di ogni campo sta nella sua descrizione nello schema OpenAPI.
-- **Date** ISO 8601 in UTC, numeri di blocco come stringhe, indirizzi in minuscolo.
-- **Enum** con gli stessi valori del DB (stringhe maiuscole, `MINT`, `REBALANCE_EXECUTED`), ma definiti come enum zod nell'API: un valore nuovo nello schema Prisma non entra nell'OpenAPI finché non lo si aggiunge qui.
-- **Identificativi pubblici**: un evento si identifica con `txHash` + `logIndex`, una proposta del MultiSig con `txId`, un'operazione del Timelock con `operationId`, una notifica con `(type, dedupKey)`. Gli `id` autoincrement del DB non escono mai: cambiano a ogni rollback di un reorg e a ogni replay.
+- **Envelope.** A resource: `{ "data": …, "meta": … }`. A list: `{ "data": [ … ], "page": { "nextCursor": "…" | null }, "meta": … }`. `meta` always has `chainId` and `indexedBlock`, the `Checkpoint` block up to which the data goes (string). The front-end compares it with the block of its receipt to know whether the indexer has already seen it. Routes outside a chain (session, wallet links) have `meta` without those two fields.
+- **Errors**: `application/problem+json` (RFC 9457) with a stable `code`, never stack, SQL or RPC URL. The catalog is below.
+- **No totals** in lists: no `COUNT(*)` on every page. The counts that are needed live in the aggregates (`holderCount` of `getIndex`, `getIndexStats`).
+- **Personal fields with a fixed shape.** A response that contains personal data (today `getUserPositions`) always has the `personal` object, which is `null` without access, and `meta.access` (`"public"` or `"owner"`). The schema doesn't change with the session, the generated client has a single type, and the test on personal fields checks `personal === null`. In the code: a route with `personal: true` in `resourceRoute` receives `meta.access` from the builder, which derives it from the response (`"owner"` if the handler filled `personal`, `"public"` if it's `null`), so the two can't say different things. Shape of `personal` in §9.
+- **Numbers**: `bigint` and `Decimal` as decimal strings in base units (wei of the assets, 6 decimals for USDC, 18 for shares, weights in 1e6). **All USD values computed by the API (TVL, value of a position, cost, PnL) have 18 decimals**, like `NavSnapshot` and `PositionCost` (`packages/db/db.md`). `getIndex` also returns the `decimals` of the two assets and of the shares. The unit of each field is in its description in the OpenAPI schema.
+- **Dates** ISO 8601 in UTC, block numbers as strings, addresses in lowercase.
+- **Enums** with the same values as the DB (uppercase strings, `MINT`, `REBALANCE_EXECUTED`), but defined as zod enums in the API: a new value in the Prisma schema doesn't enter the OpenAPI until it's added here.
+- **Public identifiers**: an event is identified by `txHash` + `logIndex`, a MultiSig proposal by `txId`, a Timelock operation by `operationId`, a notification by `(type, dedupKey)`. The DB's autoincrement `id`s never come out: they change at every reorg rollback and every replay.
 
 ### Input
 
-- Indirizzi accettati in checksum o in minuscolo e normalizzati a minuscolo; uno non valido risponde 400.
-- Un utente senza dati risponde 200 con lista vuota. Un Index, un asset, una proposta o un'operazione che non esistono rispondono 404 con il loro `code`.
-- Un parametro di query sconosciuto risponde 400: un refuso del front-end non passa in silenzio.
-- Liste di valori come parametro ripetuto (`?asset=0x…&asset=0x…`), al massimo 20 valori. Express 5 usa il parser "simple", che non accetta oggetti annidati.
-- Scritture: solo `Content-Type: application/json` (415 altrimenti) e `Origin` uguale a `FRONTEND_ORIGIN` (403 altrimenti) su quelle con il cookie. **Il controllo di `Origin` dipende dal livello di accesso e dal metodo, non dalla presenza di un body**: si applica a ogni metodo diverso da `GET` su una rotta con sessione, anche senza body (`DELETE /v1/session`). Il 415 del costruttore scatta solo sulle rotte con `body`: senza il controllo di `Origin` una `POST` con il cookie e senza body partirebbe da un form HTML di un altro sito (INFORMATIVA-2 della revisione del 2026-12-06, fatto al passo 10). Le rotte con firma (`linkWallets`) non usano il cookie e non controllano `Origin`: una richiesta falsificata non ha le chiavi.
+- Addresses accepted in checksum or lowercase and normalized to lowercase; an invalid one answers 400.
+- A user with no data answers 200 with an empty list. An Index, an asset, a proposal or an operation that doesn't exist answers 404 with its `code`.
+- An unknown query parameter answers 400: a front-end typo doesn't slip through silently.
+- Lists of values as a repeated parameter (`?asset=0x…&asset=0x…`), at most 20 values. Express 5 uses the "simple" parser, which doesn't accept nested objects.
+- Writes: only `Content-Type: application/json` (415 otherwise) and `Origin` equal to `FRONTEND_ORIGIN` (403 otherwise) on those with the cookie. **The `Origin` check depends on the access level and the method, whether or not there is a body**: it applies to every method other than `GET` on a session route, even without a body (`DELETE /v1/session`). The builder's 415 fires only on routes with `body`: without the `Origin` check a `POST` with the cookie and no body could be sent from an HTML form on another site (INFORMATIVA-2 of the review of 2026-12-06, done at step 10). Signature routes (`linkWallets`) don't use the cookie and don't check `Origin`: a forged request doesn't have the keys.
 
-### Filtri
+### Filters
 
-- Solo su colonne con un indice, ognuno validato da zod. I filtri di ogni rotta sono nella tabella sotto; un filtro nuovo passa da qui.
-- Intervalli di tempo con `from` (incluso) e `to` (escluso) in ISO 8601. Al massimo 1 anno per richiesta, altrimenti 400 `RANGE_TOO_LARGE`.
+- Only on columns with an index, each validated by zod. The filters of each route are in the table below; a new filter goes through here.
+- Time ranges with `from` (inclusive) and `to` (exclusive) in ISO 8601. At most 1 year per request, otherwise 400 `RANGE_TOO_LARGE`.
 
-### Ordinamento
+### Ordering
 
-- **Fisso per rotta**, scritto nella tabella e nello schema OpenAPI. Il client non sceglie la colonna. Solo le serie storiche vanno dal più vecchio, tutte le liste di eventi dal più recente.
-- **Eventi** (trade, trasferimenti, rebalance, fee, azioni, storici): chiave `(timestamp, blockNumber, logIndex)` decrescente. `timestamp` usa gli indici esistenti `(chainId, <soggetto>, timestamp)`, e `blockNumber` con `logIndex` rendono l'ordine totale dentro lo stesso blocco. È l'ordine della chain e non cambia dopo un rollback o un replay. Prisma non fa il confronto fra tuple: la condizione del cursore si scrive espansa (`ts < x OR (ts = x AND (block < y OR (block = y AND logIndex < z)))`) o in SQL.
-- **Holder**: `balance` decrescente, poi `user` crescente (indice `(chainId, indexAddress, balance)`).
-- **Proposte del MultiSig**: `txId` decrescente. **Operazioni del Timelock**: blocco di schedulazione decrescente.
-- **Righe off-chain** (`KeeperAttempt`): `(createdAt, id)` decrescente. Lì l'`id` è stabile, perché un reorg non le tocca; nel cursore va bene, nella risposta no.
-- **Notifiche**: `blockNumber` decrescente; `createdAt` solo per quelle senza blocco (`PRICE_FEED_STALE`). `createdAt` è l'ora in cui l'indexer ha scritto la riga, non l'ora del blocco. Il raggruppamento per `(type, dedupKey)` si fa in SQL prima della pagina (deciso con l'utente il 2026-12-10, passo 11), con un gruppo per riga (`count` e l'ultima notifica): un gruppo non si spezza mai fra due pagine. Chiave del cursore: blocco (−1 senza blocco, quindi in fondo), `createdAt` dell'ultima riga, `type`, `dedupKey`, tutti decrescenti. Dettagli in §9.
-- **Liste piccole e limitate senza paginazione**: Index, ruoli attuali, feed, contratti, saldi e posizioni di un utente, allowance di un utente. Restituiscono tutto, e il front-end ordina come vuole (per esempio gli Index per TVL, che è un valore calcolato e non una colonna).
+- **Fixed per route**, written in the table and in the OpenAPI schema. The client doesn't choose the column. Only time series go from oldest, all event lists from most recent.
+- **Events** (trades, transfers, rebalances, fees, actions, history): key `(timestamp, blockNumber, logIndex)` descending. `timestamp` uses the existing `(chainId, <subject>, timestamp)` indexes, and `blockNumber` with `logIndex` make the order total within the same block. It's the chain's order and doesn't change after a rollback or a replay. Prisma doesn't compare tuples: the cursor condition is written expanded (`ts < x OR (ts = x AND (block < y OR (block = y AND logIndex < z)))`) or in SQL.
+- **Holders**: `balance` descending, then `user` ascending (index `(chainId, indexAddress, balance)`).
+- **MultiSig proposals**: `txId` descending. **Timelock operations**: scheduling block descending.
+- **Off-chain rows** (`KeeperAttempt`): `(createdAt, id)` descending. There the `id` is stable, because a reorg doesn't touch them; it's fine in the cursor, not in the response.
+- **Notifications**: `blockNumber` descending; `createdAt` only for those without a block (`PRICE_FEED_STALE`). `createdAt` is the time the indexer wrote the row, not the block time. Grouping by `(type, dedupKey)` is done in SQL before the page (decided with the user on 2026-12-10, step 11), with one group per row (`count` and the latest notification): a group is never split across two pages. Cursor key: block (−1 without a block, so at the bottom), `createdAt` of the latest row, `type`, `dedupKey`, all descending. Details in §9.
+- **Small, bounded lists without pagination**: Index, current roles, feeds, contracts, balances and positions of a user, allowances of a user. They return everything, and the front-end sorts as it likes (for example Index by TVL, which is a computed value and not a column).
 
-### Paginazione
+### Pagination
 
-- A cursore. `limit` di default 50, massimo 200.
-- Il cursore è base64url di `{ chiave d'ordine, impronta dei filtri }`. Un cursore usato con filtri diversi da quelli con cui è nato, o manomesso, risponde 400 `INVALID_CURSOR`, mai 500.
-- Con l'indexer che avanza, le righe nuove arrivano in cima e la pagina successiva continua dalla chiave senza duplicati. Se un reorg toglie la riga del cursore, la pagina successiva parte comunque dalla chiave.
+- Cursor-based. `limit` default 50, max 200.
+- The cursor is base64url of `{ sort key, filters fingerprint }`. A cursor used with filters different from the ones it was created with, or tampered with, answers 400 `INVALID_CURSOR`, never 500.
+- As the indexer moves forward, new rows arrive at the top and the next page continues from the key without duplicates. If a reorg removes the cursor's row, the next page still starts from the key.
 
-### Serie storiche
+### Time series
 
-`getIndexNavHistory` e `getAssetPriceHistory`: `from` e `to` obbligatori; `interval` facoltativo fra `1h`, `1d` e `1w`. Con `interval` si restituisce l'ultimo punto di ogni intervallo, aggregato in SQL; senza, ogni punto. Al massimo 1.000 punti per risposta, altrimenti 400 `TOO_MANY_POINTS`: il client allarga `interval` o stringe l'intervallo. Ordine crescente, nessuna paginazione. Niente candele (apertura, minimo, massimo): è il grafico di un NAV.
+`getIndexNavHistory` and `getAssetPriceHistory`: `from` and `to` required; `interval` optional among `1h`, `1d` and `1w`. With `interval` the last point of each interval is returned, aggregated in SQL; without it, every point. At most 1,000 points per response, otherwise 400 `TOO_MANY_POINTS`: the client widens `interval` or narrows the range. Ascending order, no pagination. No candles (open, low, high): it's a NAV chart.
 
-### Accesso
+### Access
 
-- **Pubblico**: tutti i dati della chain, comprese le sezioni admin e keeper (ruoli, MultiSig, Timelock, feed, tentativi del keeper, azioni fallite, stato dell'indexer). Il testo degli errori passa già dalla redazione dei segreti e non contiene niente che non si ricavi dalla chain.
-- **Sessione**: dati personali off-chain, solo per il wallet della sessione o un wallet del suo gruppo (`WalletLink`). Il parametro `address` non è una prova.
-- **Firma EIP-712**: conferme del MultiSig e collegamento di un secondo wallet. Non richiedono login.
-- **Rate limit**, tre livelli (rivisto dopo la revisione del 2026-12-06, MEDIA-1):
-  - **globale**: un contatore unico su tutto `/v1` di una chain, con una soglia tarata al passo 10 su quanto regge Postgres. Ferma una botnet che resta sotto il limite su ogni singolo IP, e si può abbassare a mano per frenare tutto mentre si cerca una causa;
-  - **per client**: 300 richieste al minuto. La chiave è `req.ip` (vedi `TRUST_PROXY`) per IPv4 e il **prefisso /64** per IPv6: un singolo cliente IPv6 ha di solito un /64 intero, e con la chiave sull'indirizzo intero cambierebbe indirizzo a ogni richiesta;
-  - **per rotta**: 10 al minuto per client su `GET /v1/siwe/nonce`, che scrive una riga a ogni chiamata; dal 2026-12-12 (revisione di sicurezza, MEDIA-1, decisione dell'utente) 20 al minuto per client e per wallet di sessione sulle scritture che prendono il lock dei costi (`linkWallets`, `unlinkWallet`, `declareTransferCost`). Dal 2026-12-12 (decisione dell'utente, prima del passo 13) anche 10 al minuto per client su `submitMultisigSignature`, che legge la chain via RPC. La forma delle risposte non cambia: oltre il limite è il 429 `RATE_LIMITED` di sempre.
+- **Public**: all chain data, admin and keeper sections included (roles, MultiSig, Timelock, feeds, keeper attempts, failed actions, indexer status). Error text already goes through secret redaction and contains nothing that can't be derived from the chain.
+- **Session**: off-chain personal data, only for the session wallet or a wallet in its group (`WalletLink`). The `address` parameter is no proof.
+- **EIP-712 signature**: MultiSig confirmations and linking a second wallet. No login required.
+- **Rate limit**, three levels (revised after the review of 2026-12-06, MEDIA-1):
+  - **global**: a single counter over all of `/v1` of a chain, with a threshold tuned at step 10 on how much Postgres can take. It stops a botnet that stays under the limit on every single IP, and it can be lowered by hand to slow everything down while looking for a cause;
+  - **per client**: 300 requests per minute. The key is `req.ip` (see `TRUST_PROXY`) for IPv4 and the **/64 prefix** for IPv6: a single IPv6 customer usually has a whole /64, and with the key on the full address it would change address on every request;
+  - **per route**: 10 per minute per client on `GET /v1/siwe/nonce`, which writes a row on every call; since 2026-12-12 (security review, MEDIA-1, user's decision) 20 per minute per client and per session wallet on the writes that take the cost lock (`linkWallets`, `unlinkWallet`, `declareTransferCost`). Since 2026-12-12 (user's decision, before step 13) also 10 per minute per client on `submitMultisigSignature`, which reads the chain over RPC. The response shape doesn't change: over the limit it's the usual 429 `RATE_LIMITED`.
 
-  Contatori in Postgres a finestra fissa (migrazione del passo 10). Oltre il limite 429 `RATE_LIMITED` con `Retry-After`. Le probe non stanno sotto `/v1`: si proteggono tenendole sulla rete interna (§4). Da misurare al passo 10: ogni richiesta aggiunge un upsert, quindi sotto attacco il limitatore stesso carica il DB; se la misura lo mostra, si valuta un primo filtro in memoria per istanza davanti al contatore condiviso, sapendo che conta per istanza.
+  Fixed-window counters in Postgres (step 10 migration). Over the limit 429 `RATE_LIMITED` with `Retry-After`. The probes aren't under `/v1`: they're protected by keeping them on the internal network (§4). To be measured at step 10: every request adds an upsert, so under attack the limiter itself loads the DB; if the measurement shows it, consider a first in-memory filter per instance in front of the shared counter, knowing it counts per instance.
 
-### Intestazioni
+### Headers
 
-Su ogni risposta: `X-Content-Type-Options: nosniff` e `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. Una risposta d'errore riporta input del client (il percorso di un 404, il nome di un parametro sconosciuto), e niente di quello che manda l'API va eseguito o mostrato come pagina (BASSA-2 della revisione del 2026-12-06).
+On every response: `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. An error response echoes client input (the path of a 404, the name of an unknown parameter), and nothing the API sends should be executed or rendered as a page (BASSA-2 of the review of 2026-12-06).
 
 ### Cache
 
-`Cache-Control: no-store` su ogni risposta: i dati cambiano a ogni blocco e un reorg può riportarli indietro. Da rivedere nella Fase 10 solo per le rotte pubbliche, con un `max-age` breve.
+`Cache-Control: no-store` on every response: data changes at every block and a reorg can take it back. To be revisited in Phase 10 only for public routes, with a short `max-age`.
 
-### Codici di errore
+### Error codes
 
 | Status | `code` |
 |---|---|
-| 400 | `BAD_REQUEST` (richiesta illeggibile, già scartata da Express: percent-encoding rotto, body interrotto), `VALIDATION_FAILED` (con l'elenco dei campi), `INVALID_CURSOR`, `RANGE_TOO_LARGE`, `TOO_MANY_POINTS`, `INVALID_SIGNATURE`, `SIWE_INVALID` |
+| 400 | `BAD_REQUEST` (unreadable request, already discarded by Express: broken percent-encoding, interrupted body), `VALIDATION_FAILED` (with the list of fields), `INVALID_CURSOR`, `RANGE_TOO_LARGE`, `TOO_MANY_POINTS`, `INVALID_SIGNATURE`, `SIWE_INVALID` |
 | 401 | `SESSION_REQUIRED` |
 | 403 | `ORIGIN_FORBIDDEN`, `NOT_IN_GROUP` |
 | 404 | `CHAIN_NOT_SUPPORTED`, `ROUTE_NOT_FOUND`, `INDEX_NOT_FOUND`, `ASSET_NOT_FOUND`, `MULTISIG_TX_NOT_FOUND`, `TRANSFER_NOT_FOUND` |
 | 409 | `NONCE_USED`, `MULTISIG_TX_EXECUTED`, `ALREADY_CONFIRMED` |
-| 413 | `PAYLOAD_TOO_LARGE` (body oltre 16 KB) |
+| 413 | `PAYLOAD_TOO_LARGE` (body over 16 KB) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | 429 | `RATE_LIMITED` |
-| 503 | `RPC_UNAVAILABLE`, `DB_UNAVAILABLE` (Postgres irraggiungibile, con `Retry-After: 5`) |
-| 500 | `INTERNAL_ERROR` (la causa va nel log con lo stack) |
+| 503 | `RPC_UNAVAILABLE`, `DB_UNAVAILABLE` (Postgres unreachable, with `Retry-After: 5`) |
+| 500 | `INTERNAL_ERROR` (the cause goes in the log with the stack) |
 
-Un codice nuovo si aggiunge qui nello stesso commit dell'endpoint che lo usa.
+A new code is added here in the same commit as the endpoint that uses it.
 
-`DB_UNAVAILABLE` (deciso con l'utente il 2026-12-10, rilievo 3.10 di `localHelpers/api-feedback.md`). Con Postgres giù fallisce già il rate limit, la prima query di ogni richiesta `/v1`, e prima tutte le risposte erano 500 `INTERNAL_ERROR` con uno stack nel log per ogni richiesta. `databaseUnavailableReason` (`src/http/errorHandler.ts`) riconosce gli errori di connessione di Prisma 7 con l'adapter `pg`: i `kind` `DatabaseNotReachable`, `ConnectionClosed`, `SocketTimeout` e `TooManyConnections` dell'adapter (in `meta.driverAdapterError.cause` di una query raw, codice `P2010`) e i codici Prisma `P1001`, `P1002`, `P1017` e `P2024`. La risposta è 503 con `Retry-After: 5`; nel log va al massimo un `warn` ogni 30 secondi, con il motivo e le richieste rifiutate nel frattempo, senza messaggio né stack. Quel contatore è stato del log, non di una risposta. Password sbagliata e database inesistente restano `INTERNAL_ERROR`: sono guasti di configurazione da correggere, non un'assenza momentanea.
+`DB_UNAVAILABLE` (decided with the user on 2026-12-10, from a review of steps 5-10). With Postgres down the rate limit already fails, being the first query of every `/v1` request, and before this all responses were 500 `INTERNAL_ERROR` with a stack in the log for every request. `databaseUnavailableReason` (`src/http/errorHandler.ts`) recognizes Prisma 7 connection errors with the `pg` adapter: the adapter's `DatabaseNotReachable`, `ConnectionClosed`, `SocketTimeout` and `TooManyConnections` `kind`s (in `meta.driverAdapterError.cause` of a raw query, code `P2010`) and the Prisma codes `P1001`, `P1002`, `P1017` and `P2024`. The response is 503 with `Retry-After: 5`; the log gets at most one `warn` every 30 seconds, with the reason and the requests rejected in the meantime, without message or stack. That counter is log state, not response state. Wrong password and nonexistent database stay `INTERNAL_ERROR`: they're configuration faults to fix, not a temporary outage.
 
-`detail` ed `errors[].path` possono contenere input del client (un percorso, il nome di un parametro). Il front-end li mostra come testo, mai come HTML (`innerHTML`, `dangerouslySetInnerHTML`): altrimenti un link costruito apposta diventa un XSS (INFORMATIVA-1 della revisione del 2026-12-06).
+`detail` and `errors[].path` can contain client input (a path, the name of a parameter). The front-end shows them as text, never as HTML (`innerHTML`, `dangerouslySetInnerHTML`): otherwise a crafted link becomes an XSS (INFORMATIVA-1 of the review of 2026-12-06).
 
-### Eventi SSE
+### SSE events
 
-`GET /v1/{chainId}/updates` (passo 15). Eventi: `block` (pubblico: un blocco elaborato), `index` (pubblico: un Index cambiato), `position` e `notification` (solo alla sessione del wallet o del suo gruppo). Il payload contiene solo identificativi e numero di blocco; il front-end rilegge i dati con le rotte normali. Forma dei payload, limiti e regole in §12.
+`GET /v1/{chainId}/updates` (step 15). Events: `block` (public: a processed block), `index` (public: a changed Index), `position` and `notification` (only to the session of the wallet or of its group). The payload contains only identifiers and the block number; the front-end reads the data again with the normal routes. Payload shape, limits and rules in §12.
 
-### Schema OpenAPI
+### OpenAPI schema
 
-Libreria scelta: `zod-openapi` 6 (2026-12-06, supporta zod 4). Usa il `.meta()` nativo di zod 4 senza modificare il prototipo, quindi gli schemi restano zod normali e la libreria si può cambiare senza riscriverli. Dal passo 2 ogni schema ha `.meta({ id, description })`.
+Chosen library: `zod-openapi` 6 (2026-12-06, supports zod 4). It uses zod 4's native `.meta()` without changing the prototype, so the schemas stay plain zod and the library can be swapped without rewriting them. Since step 2 every schema has `.meta({ id, description })`.
 
-Dal passo 4: `src/openapi.ts` costruisce il documento dalla lista `apiRoutes`, `npm run openapi --workspace @oam/api` lo scrive in `apps/api/openapi.json` (committato, come `generated.ts` di `@oam/abi`), `apps/api/check-openapi.sh` e il pre-commit falliscono se non è aggiornato, e l'API lo serve in `GET /v1/openapi.json`. Gli schemi riusati restano inline: diventano componenti solo quelli con `id`, così i nomi nel file non dipendono dall'ordine delle rotte. Dopo una modifica a rotte o schemi: `npm run openapi --workspace @oam/api` e `git add apps/api/openapi.json`. Escluse: `@asteasolutions/zod-to-openapi` (chiede `extendZodWithOpenApi`, cioè una patch di zod) e un generatore scritto a mano sopra `z.toJSONSchema`.
+Since step 4: `src/openapi.ts` builds the document from the `apiRoutes` list, `npm run openapi --workspace @oam/api` writes it to `apps/api/openapi.json` (committed, like `generated.ts` of `@oam/abi`), `apps/api/check-openapi.sh` and the pre-commit fail if it isn't up to date, and the API serves it at `GET /v1/openapi.json`. Reused schemas stay inline: only those with an `id` become components, so the names in the file don't depend on route order. After a change to routes or schemas: `npm run openapi --workspace @oam/api` and `git add apps/api/openapi.json`. Excluded: `@asteasolutions/zod-to-openapi` (it requires `extendZodWithOpenApi`, that is a patch of zod) and a hand-written generator on top of `z.toJSONSchema`.
 
-### Precisazioni della Parte B (2026-12-06)
+### Part B clarifications (2026-12-06)
 
-Scrivendo le 36 rotte pubbliche alcune regole sopra si sono dovute precisare. Nessuna cambia la forma di una risposta già scritta:
+Writing the 36 public routes, some rules above had to be made more precise. None changes the shape of a response already written:
 
-- **"Adesso"** per le regole a tempo (proposta pronta o scaduta, feed vecchio, periodo di default di `getIndexStats`) è l'ora dell'ultimo blocco indicizzato, mai l'orologio del server: i contratti confrontano con `block.timestamp`, e su anvil le due ore possono essere lontane. Senza blocchi si usa l'orologio del server.
-- **Fee raccolte in `getIndexStats`**: `feesCollectedUsdc` somma le `FeeCollection` dello stesso periodo dei trade (dal 2026-12-10, deciso con l'utente, rilievo 3.7: prima sommava tutta la storia, accanto a `feesUsdc` del periodo). Solo `accruedFeesUsdc` è uno stato e non un flusso del periodo; la storia intera delle raccolte è `GET /indexes/{index}/fees`.
-- **Periodo di default di `getIndexStats`**: finisce 1 ms dopo l'ora dell'ultimo blocco indicizzato, così i trade di quel blocco contano (con `to` escluso e `to` uguale all'ora del blocco restavano fuori finché non arrivava un altro blocco; dal 2026-12-10, rilievo 2.3). Un `to` esplicito resta escluso.
-- **Limite di un anno**: vale per le serie e per `getIndexStats`, che non sono paginate. Una lista paginata accetta anche un intervallo aperto o più lungo: il suo costo lo limita la pagina. `from` dopo `to` è sempre 400.
-- **Serie di prezzi**: `answer` è nei decimali del feed. `decimals` e `priceUsd` (USD a 18 decimali) valgono solo per i round del feed corrente dell'asset, perché il DB non conserva i decimali dei feed sostituiti; per gli altri sono `null`. Un asset senza `PriceFeed` risponde 404 `ASSET_NOT_FOUND`.
-- **Argomenti decodificati** (`decoded.args` delle proposte del MultiSig e delle chiamate del Timelock): ogni intero è una stringa decimale, anche i tipi piccoli (`uint8`, `uint24`, `int24`) che viem decodifica come `number`. Schema `JsonValue`, un'unione piatta: `z.json()` diventava un componente anonimo `__schemaN` nell'OpenAPI.
-- **MultiSig**: gli owner vengono dall'evento `MultiSigInitialized` in `RawEvent` (non cambiano mai). `getMultisigInfo` risponde 503 senza RPC, perché il saldo è un suo campo; le liste no: `fundable` vale `null` senza RPC, se l'RPC non risponde o se il saldo non arriva entro 1 secondo (`FUNDABLE_BALANCE_TIMEOUT_MS`, dal 2026-12-10: una lista pubblica non aspetta i 5 secondi e il retry del client RPC per un campo facoltativo).
-- **Trasferimenti di un utente**: senza mint (da `0x0`) e burn (verso `0x0`), che sono trade. Un trasferimento a se stessi compare una volta, con `direction: "self"`, ed entra sia in `direction=in` sia in `direction=out`.
-- **Azioni fallite** (`getFailedActions`): unione di `IndexActionLog` con `success = false` e dei `Rebalance` falliti dentro un'esecuzione di pesi (`source: "WEIGHTS_UPDATE_REBALANCE"`). Senza gli skip di `db.md` (`REBALANCE` con `Index__RebalanceNotNeeded`, `COLLECT_FEES` con `Index__NoFeesToCollect`), esclusi nella query sul selettore preso dall'ABI, così la pagina resta piena (dal 2026-12-10, rilievo 2.2). Le due tabelle si leggono con lo stesso cursore e lo stesso `take`, poi si fondono e si taglia la pagina: con il keyset su tutte e due la pagina è esatta.
-- **Upgrade**: `sameAsPrevious` segnala un re-upgrade alla stessa implementazione. Le righe sono poche (una per creazione e una per upgrade), quindi la lista si legge intera e la pagina si taglia in memoria.
-- **Holder**: solo saldi maggiori di zero, cursore `(balance, user)`.
-- **Stato dell'indexer**: `head` è `null` finché il reporter delle metriche non ha scritto `IndexerStatus`; `recentErrors` sono le ultime 20 righe.
+- **"Now"** for time-based rules (proposal ready or expired, stale feed, default period of `getIndexStats`) is the time of the last indexed block, never the server clock: the contracts compare against `block.timestamp`, and on anvil the two times can be far apart. Without blocks the server clock is used.
+- **Fees collected in `getIndexStats`**: `feesCollectedUsdc` sums the `FeeCollection`s of the same period as the trades (since 2026-12-10, decided with the user, finding 3.7: before, it summed the whole history, next to the period's `feesUsdc`). Only `accruedFeesUsdc` is a state and not a flow over the period; the full history of collections is `GET /indexes/{index}/fees`.
+- **Default period of `getIndexStats`**: it ends 1 ms after the time of the last indexed block, so the trades of that block count (with `to` exclusive and `to` equal to the block time they stayed out until another block arrived; since 2026-12-10, finding 2.3). An explicit `to` stays exclusive.
+- **One-year limit**: applies to the series and to `getIndexStats`, which aren't paginated. A paginated list also accepts an open or longer range: the page limits its cost. `from` after `to` is always 400.
+- **Price series**: `answer` is in the feed's decimals. `decimals` and `priceUsd` (USD with 18 decimals) are set only for the rounds of the asset's current feed, because the DB doesn't keep the decimals of replaced feeds; for the others they're `null`. An asset without a `PriceFeed` answers 404 `ASSET_NOT_FOUND`.
+- **Decoded arguments** (`decoded.args` of MultiSig proposals and Timelock calls): every integer is a decimal string, even the small types (`uint8`, `uint24`, `int24`) that viem decodes as `number`. Schema `JsonValue`, a flat union: `z.json()` became an anonymous `__schemaN` component in the OpenAPI.
+- **MultiSig**: the owners come from the `MultiSigInitialized` event in `RawEvent` (they never change). `getMultisigInfo` answers 503 without RPC, because the balance is one of its fields; the lists don't: `fundable` is `null` without RPC, if the RPC doesn't answer or if the balance doesn't arrive within 1 second (`FUNDABLE_BALANCE_TIMEOUT_MS`, since 2026-12-10: a public list doesn't wait the 5 seconds and the RPC client's retry for an optional field). Since 2026-12-12 the balance is read at the checkpoint block (`indexedBlock`) instead of at `latest`: it's consistent with the rest of the response and can be cached per block (§11).
+- **Transfers of a user**: without mints (from `0x0`) and burns (to `0x0`), which are trades. A transfer to oneself appears once, with `direction: "self"`, and falls into both `direction=in` and `direction=out`.
+- **Failed actions** (`getFailedActions`): union of `IndexActionLog` with `success = false` and the failed `Rebalance`s inside a weight execution (`source: "WEIGHTS_UPDATE_REBALANCE"`). Without the skips of `db.md` (`REBALANCE` with `Index__RebalanceNotNeeded`, `COLLECT_FEES` with `Index__NoFeesToCollect`), excluded in the query on the selector taken from the ABI, so the page stays full (since 2026-12-10, finding 2.2). The two tables are read with the same cursor and the same `take`, then merged and the page is cut: with keyset on both, the page is exact.
+- **Upgrades**: `sameAsPrevious` flags a re-upgrade to the same implementation. There are few rows (one per creation and one per upgrade), so the list is read whole and the page is cut in memory.
+- **Holders**: only balances greater than zero, cursor `(balance, user)`.
+- **Indexer status**: `head` is `null` until the metrics reporter has written `IndexerStatus`; `recentErrors` are the last 20 rows.
 
-### Rotte
+### Routes
 
-Prefisso `/v1/{chainId}` salvo dove indicato. Nomi al plurale e in kebab-case. `{index}`, `{address}`, `{asset}` e `{owner}` sono indirizzi. Legenda: P = pubblica, S = con sessione, F = con firma; "pag." = paginata a cursore.
+Prefix `/v1/{chainId}` except where noted. Plural, kebab-case names. `{index}`, `{address}`, `{asset}` and `{owner}` are addresses. Legend: P = public, S = with session, F = with signature; "paginated" = cursor-paginated.
 
 **Index**
 
-| Rotta | Voce di `apis.md` | Accesso | Filtri | Ordine |
+| Route | Entry of `docs/apis.md` | Access | Filters | Order |
 |---|---|---|---|---|
-| `GET /indexes` | `listIndexes` | P | `asset` (ripetibile), `status` (`CREATED`, `INITIALIZED`) | tutti, per blocco di creazione |
+| `GET /indexes` | `listIndexes` | P | `asset` (repeatable), `status` (`CREATED`, `INITIALIZED`) | all, by creation block |
 | `GET /indexes/{index}` | `getIndex` | P | | |
 | `GET /indexes/{index}/composition` | `getIndexComposition` | P | | |
-| `GET /indexes/{index}/stats` | `getIndexStats` | P | `from`, `to` (default gli ultimi 30 giorni) per il volume | |
-| `GET /indexes/{index}/holders` | `getIndexHolders` | P | | pag., saldo decrescente |
-| `GET /indexes/{index}/weight-proposals/pending` | `getPendingWeightProposal` | P | | `data` è `null` senza proposta |
-| `GET /indexes/{index}/weight-proposals` | `getIndexWeightsHistory` | P | `status` | pag., eventi |
-| `GET /indexes/{index}/nav` | `getIndexNavHistory` | P | `from`, `to`, `interval` | serie crescente |
-| `GET /indexes/{index}/rebalances` | `getIndexRebalances` | P | `outcome`, `from`, `to` | pag., eventi |
-| `GET /indexes/{index}/trades` | `getIndexTrades` | P | `kind`, `from`, `to` | pag., eventi |
-| `GET /indexes/{index}/fees` | `getIndexFeesHistory` | P | `from`, `to` | pag., eventi (raccolte); le fee di ogni trade stanno nei trade |
-| `GET /assets/{asset}/prices` | `getAssetPriceHistory` | P | `from`, `to`, `interval` | serie crescente |
+| `GET /indexes/{index}/stats` | `getIndexStats` | P | `from`, `to` (default the last 30 days) for the volume | |
+| `GET /indexes/{index}/holders` | `getIndexHolders` | P | | paginated, balance descending |
+| `GET /indexes/{index}/weight-proposals/pending` | `getPendingWeightProposal` | P | | `data` is `null` without a proposal |
+| `GET /indexes/{index}/weight-proposals` | `getIndexWeightsHistory` | P | `status` | paginated, events |
+| `GET /indexes/{index}/nav` | `getIndexNavHistory` | P | `from`, `to`, `interval` | ascending series |
+| `GET /indexes/{index}/rebalances` | `getIndexRebalances` | P | `outcome`, `from`, `to` | paginated, events |
+| `GET /indexes/{index}/trades` | `getIndexTrades` | P | `kind`, `from`, `to` | paginated, events |
+| `GET /indexes/{index}/fees` | `getIndexFeesHistory` | P | `from`, `to` | paginated, events (collections); the fees of each trade are in the trades |
+| `GET /assets/{asset}/prices` | `getAssetPriceHistory` | P | `from`, `to`, `interval` | ascending series |
 
-**Utente**
+**User**
 
-| Rotta | Voce di `apis.md` | Accesso | Filtri | Ordine |
+| Route | Entry of `docs/apis.md` | Access | Filters | Order |
 |---|---|---|---|---|
-| `GET /users/{address}/balances` | `getUserBalances` | P | | tutti |
-| `GET /users/{address}/positions` | `getUserPositions` | P, `personal` con S | | tutti, una riga per wallet e il totale del gruppo |
-| `GET /users/{address}/trades` | `getUserTrades` | P | `index`, `kind`, `from`, `to` | pag., eventi |
-| `GET /users/{address}/transfers` | `getUserTransfers` | P | `direction` (`in`, `out`, `all`), `index` | pag., eventi |
-| `GET /users/{address}/allowances` | `getUserAllowances` | P | | tutte |
-| `GET /me/notifications` | `getUserNotifications` | S | `unread` | pag., notifiche |
-| `POST /me/notifications/read` | `markNotificationsRead` | S | body: coppie `(type, dedupKey)` | |
-| `POST /me/transfer-costs` | `declareTransferCost` | S, 20 al minuto per client e per wallet | body | |
-| `GET /me/transfer-costs/pending` | `getPendingTransferCosts` | S | | tutti |
-| `GET /updates` | `subscribeUpdates` | P, eventi personali con S | | SSE |
+| `GET /users/{address}/balances` | `getUserBalances` | P | | all |
+| `GET /users/{address}/positions` | `getUserPositions` | P, `personal` with S | | all, one row per wallet and the group total |
+| `GET /users/{address}/trades` | `getUserTrades` | P | `index`, `kind`, `from`, `to` | paginated, events |
+| `GET /users/{address}/transfers` | `getUserTransfers` | P | `direction` (`in`, `out`, `all`), `index` | paginated, events |
+| `GET /users/{address}/allowances` | `getUserAllowances` | P | | all |
+| `GET /me/notifications` | `getUserNotifications` | S | `unread` | paginated, notifications |
+| `POST /me/notifications/read` | `markNotificationsRead` | S | body: `(type, dedupKey)` pairs | |
+| `POST /me/transfer-costs` | `declareTransferCost` | S, 20 per minute per client and per wallet | body | |
+| `GET /me/transfer-costs/pending` | `getPendingTransferCosts` | S | | all |
+| `GET /updates` | `subscribeUpdates` | P, personal events with S | | SSE |
 
-**Sessione e wallet collegati** (senza chain: valgono su tutte)
+**Session and linked wallets** (no chain: they apply to all chains)
 
-| Rotta | Voce di `apis.md` | Accesso |
+| Route | Entry of `docs/apis.md` | Access |
 |---|---|---|
-| `GET /v1/siwe/nonce` | `getSiweNonce` | P, 10 al minuto per IP |
-| `POST /v1/siwe/verify` | `verifySiwe` | P, apre la sessione |
-| `GET /v1/session` | `getSession` | P (`data` è `null` senza sessione) |
+| `GET /v1/siwe/nonce` | `getSiweNonce` | P, 10 per minute per IP |
+| `POST /v1/siwe/verify` | `verifySiwe` | P, opens the session |
+| `GET /v1/session` | `getSession` | P (`data` is `null` without a session) |
 | `DELETE /v1/session` | `logout` | S |
 | `DELETE /v1/sessions` | `logoutAll` | S |
-| `POST /v1/wallet-links` | `linkWallets` | F (due firme), 20 al minuto per client |
+| `POST /v1/wallet-links` | `linkWallets` | F (two signatures), 20 per minute per client |
 | `GET /v1/me/wallets` | `getLinkedWallets` | S |
-| `DELETE /v1/me/wallets/{address}` | `unlinkWallet` | S, 20 al minuto per client e per wallet |
+| `DELETE /v1/me/wallets/{address}` | `unlinkWallet` | S, 20 per minute per client and per wallet |
 
-**Admin e governance**
+**Admin and governance**
 
-| Rotta | Voce di `apis.md` | Accesso | Filtri | Ordine |
+| Route | Entry of `docs/apis.md` | Access | Filters | Order |
 |---|---|---|---|---|
-| `GET /roles` | `getRoles` | P | | tutti |
-| `GET /roles/history` | `getRoleHistory` | P | `role`, `account` | pag., eventi (da `RawEvent`, poche decine di righe) |
-| `GET /multisig` | `getMultisigInfo` | P | | saldo ETH via RPC, 503 senza |
-| `GET /multisig/transactions` | `getMultisigTransactions` | P | `status` (`pending`, `ready`, `executed`) | pag., `txId` decrescente |
+| `GET /roles` | `getRoles` | P | | all |
+| `GET /roles/history` | `getRoleHistory` | P | `role`, `account` | paginated, events (from `RawEvent`, a few dozen rows) |
+| `GET /multisig` | `getMultisigInfo` | P | | ETH balance via RPC, 503 without it |
+| `GET /multisig/transactions` | `getMultisigTransactions` | P | `status` (`pending`, `ready`, `executed`) | paginated, `txId` descending |
 | `GET /multisig/transactions/{txId}` | `getMultisigTransaction` | P | | |
-| `GET /multisig/transactions/{txId}/signatures` | `getMultisigSignatures` | P | | tutte |
-| `POST /multisig/transactions/{txId}/signatures` | `submitMultisigSignature` | F, 10 al minuto per client | body: `signer`, `signature` | |
-| `GET /multisig/owners/{owner}/pending` | `getPendingMultisigSignatures` | P | | tutte |
-| `GET /timelock/operations` | `getTimelockOperations` | P | `status` | pag., schedulazione decrescente |
-| `GET /upgrades` | `getUpgradeHistory` | P | `proxy` | pag., eventi |
-| `GET /price-feeds` | `getPriceFeeds` | P | | tutti |
-| `GET /price-feeds/proposals` | `getPriceFeedProposals` | P | `status` (`PENDING`, `EXPIRED`) | tutte |
-| `GET /price-feeds/history` | `getPriceFeedHistory` | P | `asset` | pag., eventi |
-| `GET /index-actions` | `getIndexActionsLog` | P | `index`, `caller`, `action`, `success` | pag., eventi |
-| `GET /contracts` | `getProtocolContracts` | P | | tutti |
+| `GET /multisig/transactions/{txId}/signatures` | `getMultisigSignatures` | P | | all |
+| `POST /multisig/transactions/{txId}/signatures` | `submitMultisigSignature` | F, 10 per minute per client | body: `signer`, `signature` | |
+| `GET /multisig/owners/{owner}/pending` | `getPendingMultisigSignatures` | P | | all |
+| `GET /timelock/operations` | `getTimelockOperations` | P | `status` | paginated, scheduling descending |
+| `GET /upgrades` | `getUpgradeHistory` | P | `proxy` | paginated, events |
+| `GET /price-feeds` | `getPriceFeeds` | P | | all |
+| `GET /price-feeds/proposals` | `getPriceFeedProposals` | P | `status` (`PENDING`, `EXPIRED`) | all |
+| `GET /price-feeds/history` | `getPriceFeedHistory` | P | `asset` | paginated, events |
+| `GET /index-actions` | `getIndexActionsLog` | P | `index`, `caller`, `action`, `success` | paginated, events |
+| `GET /contracts` | `getProtocolContracts` | P | | all |
 
-**Keeper e operativo**
+**Keeper and operations**
 
-| Rotta | Voce di `apis.md` | Accesso | Filtri | Ordine |
+| Route | Entry of `docs/apis.md` | Access | Filters | Order |
 |---|---|---|---|---|
-| `GET /keeper/rebalance-candidates` | `getIndexesToRebalance` | P | | tutti |
-| `GET /keeper/executable-weight-updates` | `getExecutableWeightUpdates` | P | | tutte |
-| `GET /keeper/collectable-fees` | `getCollectableFees` | P | | tutti |
-| `GET /keeper/failed-actions` | `getFailedActions` | P | `action`, `index` | pag., eventi |
-| `GET /keeper/stale-price-feeds` | `getStalePriceFeeds` | P | | tutti |
-| `GET /keeper/attempts` | `getKeeperAttempts` | P | `job`, `status` | pag., `(createdAt, id)` decrescente |
+| `GET /keeper/rebalance-candidates` | `getIndexesToRebalance` | P | | all |
+| `GET /keeper/executable-weight-updates` | `getExecutableWeightUpdates` | P | | all |
+| `GET /keeper/collectable-fees` | `getCollectableFees` | P | | all |
+| `GET /keeper/failed-actions` | `getFailedActions` | P | `action`, `index` | paginated, events |
+| `GET /keeper/stale-price-feeds` | `getStalePriceFeeds` | P | | all |
+| `GET /keeper/attempts` | `getKeeperAttempts` | P | `job`, `status` | paginated, `(createdAt, id)` descending |
 | `GET /indexer/status` | `getIndexerStatus` | P | | |
 
-Indici del DB per questi ordinamenti: quelli dell'init più `20261206172105_api_list_indexes` (holder per saldo, trasferimenti di un utente per tempo, registro delle azioni per caller e per chain). Le liste per Index senza un indice sul tempo (`WeightProposal`, `TimelockOperation`) hanno poche righe per chiave: si ordinano in memoria dopo il filtro sull'indice.
+DB indexes for these orderings: those of the init plus `20261206172105_api_list_indexes` (holders by balance, transfers of a user by time, action log by caller and by chain). Per-Index lists without an index on time (`WeightProposal`, `TimelockOperation`) have few rows per key: they're sorted in memory after the filter on the index.
 
-## 8. Sessioni, Origin e rate limit (passo 10)
+## 8. Sessions, Origin and rate limit (step 10)
 
-**SIWE.** `GET /v1/siwe/nonce` crea un nonce di 10 minuti (`SiweNonce`). Il front-end scrive il messaggio EIP-4361 con quel nonce, `domain` uguale all'host di `FRONTEND_ORIGIN` e `uri` sulla stessa origine, e il wallet lo firma. `POST /v1/siwe/verify` (`src/services/siwe.ts`) controlla prima tutto quello che non scrive: parsing, dominio, `uri`, versione 1, chain in `supportedChainIds`, `expirationTime` e `notBefore`. Poi legge il nonce, che deve esistere e non essere scaduto: altrimenti 409 senza toccare l'RPC. Poi controlla la firma con `verifySiweMessage` di viem, che passa dall'RPC della chain e copre EOA, ERC-1271 ed ERC-6492. La lettura del nonce prima della firma viene dal riesame del 2026-12-06 (MEDIA-1): prima un messaggio con un nonce inventato costava una `eth_call`. Infine, in una transazione, cancella il nonce (`DELETE … WHERE expiresAt > now`), revoca la sessione già sul cookie e crea la nuova. Un nonce già usato o scaduto risponde 409 `NONCE_USED`: due verifiche in parallelo dello stesso messaggio aprono una sola sessione. Senza RPC per la chain risponde 503.
+**SIWE.** `GET /v1/siwe/nonce` creates a 10-minute nonce (`SiweNonce`). The body of `verifySiwe` has `message` up to 4,096 characters and `signature` up to 12,000 (since 2026-12-12; before, 20,000, over the 16 KiB body limit, so a long signature answered 413 before validation): with an ASCII message of maximum length the body stays under `MAX_BODY_BYTES` (a `statement` with many non-ASCII characters can exceed it and answers 413), and it's the largest write of the API. The front-end writes the EIP-4361 message with that nonce, `domain` equal to the host of `FRONTEND_ORIGIN` and `uri` on the same origin, and the wallet signs it. `POST /v1/siwe/verify` (`src/services/siwe.ts`) first checks everything that doesn't write: parsing, domain, `uri`, version 1, chain in `supportedChainIds`, `expirationTime` and `notBefore`. Then it reads the nonce, which must exist and not be expired: otherwise 409 without touching the RPC. Then it checks the signature with viem's `verifySiweMessage`, which goes through the chain's RPC and covers EOA, ERC-1271 and ERC-6492. Reading the nonce before the signature comes from the re-review of 2026-12-06 (MEDIA-1): before, a message with an invented nonce cost an `eth_call`. Finally, in one transaction, it deletes the nonce (`DELETE … WHERE expiresAt > now`), revokes the session already on the cookie and creates the new one. A nonce already used or expired answers 409 `NONCE_USED`: two parallel verifications of the same message open only one session. Without an RPC for the chain it answers 503.
 
-**Sessione.** Il cookie `__Host-oam_session` contiene 32 byte casuali in base64url (`HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`); il DB tiene solo lo SHA-256 (`Session.tokenHash`). `sessionLoader` (`src/http/session.ts`) cerca a ogni richiesta `/v1` la sessione non revocata e non scaduta del cookie e la mette in `res.locals.session`; un cookie mancante, malformato o sconosciuto vuol dire nessuna sessione. Un cookie di sessione che non apre niente (malformato, sconosciuto, revocato, scaduto) viene cancellato nella stessa risposta (`Max-Age=0`, dal 2026-12-10): un logout con un cookie già morto risponde 401 ma lascia il browser pulito. `getSession` restituisce solo indirizzo e date, mai l'hash del token, anche se lo schema non lo togliesse. `lastSeenAt` si scrive solo se ha più di 5 minuti. `DELETE /v1/session` revoca la sessione e cancella il cookie (`Max-Age=0`); `DELETE /v1/sessions` revoca tutte quelle valide dello stesso indirizzo.
+**Session.** The `__Host-oam_session` cookie holds 32 random bytes in base64url (`HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`); the DB keeps only the SHA-256 (`Session.tokenHash`). On every `/v1` request `sessionLoader` (`src/http/session.ts`) looks up the cookie's session that isn't revoked or expired and puts it in `res.locals.session`; a missing, malformed or unknown cookie means no session. A session cookie that opens nothing (malformed, unknown, revoked, expired) is deleted in the same response (`Max-Age=0`, since 2026-12-10): a logout with an already dead cookie answers 401 but leaves the browser clean. `getSession` returns only address and dates, never the token hash, even if the schema didn't strip it. `lastSeenAt` is written only if it's more than 5 minutes old. `DELETE /v1/session` revokes the session and deletes the cookie (`Max-Age=0`); `DELETE /v1/sessions` revokes all valid sessions of the same address.
 
-**Nel costruttore.** Una rotta `access: "session"` senza sessione risponde 401 `SESSION_REQUIRED` prima dell'handler. Il controllo di `Origin` (403 `ORIGIN_FORBIDDEN`) scatta su ogni metodo diverso da `GET` di una rotta con sessione e sulle rotte con `checkOrigin: true` (`verifySiwe`, contro il login CSRF), anche senza body; un `Origin` mancante è rifiutato. L'`Origin` si controlla per primo, poi la sessione, poi l'input. L'handler legge `ctx.session` e imposta il cookie con `ctx.cookies`, senza tipi di Express.
+**In the builder.** An `access: "session"` route without a session answers 401 `SESSION_REQUIRED` before the handler. The `Origin` check (403 `ORIGIN_FORBIDDEN`) fires on every method other than `GET` of a session route and on routes with `checkOrigin: true` (`verifySiwe`, against login CSRF), even without a body; a missing `Origin` is rejected. `Origin` is checked first, then the session, then the input. The handler reads `ctx.session` and sets the cookie with `ctx.cookies`, without Express types.
 
-**Rate limit** (`src/http/rateLimit.ts`, tabella `RateLimitCounter`). Prima di ogni rotta `/v1` un solo statement SQL incrementa il contatore `global`, quello del client (`client:<IPv4>` o `client:<prefisso IPv6 /64>`, `src/http/clientKey.ts`) e, per IPv6, quello della rete (`net48:<prefisso /48>`); `GET /v1/siwe/nonce` anche `nonce:<client>`, `POST /v1/siwe/verify` anche `verify:<client>`. Il globale sta vicino alla capacità misurata, non al traffico atteso: si ferma tutto solo quando il DB è davvero sotto pressione, e pochi client non possono bloccare gli altri. Il contatore per /48 tiene uno solo il cliente che ha un /48 intero, cioè 65.536 /64 (riesame del 2026-12-06, MEDIA-2). Finestre fisse di un minuto, condivise da tutte le istanze. Oltre un limite: 429 `RATE_LIMITED` con `Retry-After` (secondi alla fine della finestra). Una richiesta rifiutata conta lo stesso. L'IP viene da `req.ip`, quindi da `X-Forwarded-For` solo con `TRUST_PROXY`. Le probe non sono sotto `/v1` e non contano. Le scritture che prendono il lock dei costi personali (§10: `linkWallets`, `unlinkWallet`, `declareTransferCost`) dichiarano `rateLimit: "costWrite"` nella definizione della rotta, e il builder (`routeLimiter` di `src/http/rateLimit.ts`) incrementa `costWrite:<client>` e, con una sessione, `costWrite:wallet:<indirizzo>` dopo i controlli di `Origin` e di sessione e prima del handler: una richiesta rifiutata per `Origin` non consuma la quota del wallet, e chi non ha la sessione non può consumarla. `submitMultisigSignature` dichiara `rateLimit: "multisigSignature"` (§11), solo per client: non ha sessione. `linkWallets`, senza sessione, conta solo per client: contare gli indirizzi del body prima di verificare le firme permetterebbe a chiunque di esaurire la quota di un wallet altrui. Il contatore per wallet ferma chi distribuisce le scritture di una stessa sessione su più IP (revisione del 2026-12-12, MEDIA-1). I router delle rotte sono case-sensitive e strict (dal 2026-12-10, rilievo 2.1): il limitatore riconosce `getSiweNonce` e `verifySiwe` confrontando `req.path`, e con il routing di default di Express `/v1/SIWE/Nonce` o `/v1/siwe/nonce/` arrivavano alla rotta senza toccare il loro contatore. Ora ogni altra grafia è un 404, che conta solo sui limiti globale e per client. Costo misurato: una richiesta che fa solo il limitatore sta intorno ai 26 ms di mediana con 20 richieste concorrenti, e il contatore globale, una riga aggiornata da tutti, limita un'istanza a circa 620 richieste al secondo (roadmap, passo 10).
+**Rate limit** (`src/http/rateLimit.ts`, table `RateLimitCounter`). Before every `/v1` route a single SQL statement increments the `global` counter, the client's (`client:<IPv4>` or `client:<IPv6 /64 prefix>`, `src/http/clientKey.ts`) and, for IPv6, the network's (`net48:<IPv6 /48 prefix>`); `GET /v1/siwe/nonce` also `nonce:<client>`, `POST /v1/siwe/verify` also `verify:<client>`. The global one sits close to the measured capacity, not to expected traffic: everything stops only when the DB is really under pressure, and a few clients can't block the others. The /48 counter holds back on its own the customer who has a whole /48, that is 65,536 /64s (re-review of 2026-12-06, MEDIA-2). Fixed one-minute windows, shared by all instances. Over a limit: 429 `RATE_LIMITED` with `Retry-After` (seconds to the end of the window). A rejected request counts anyway. The IP comes from `req.ip`, so from `X-Forwarded-For` only with `TRUST_PROXY`. The probes aren't under `/v1` and don't count. The writes that take the personal cost lock (§10: `linkWallets`, `unlinkWallet`, `declareTransferCost`) declare `rateLimit: "costWrite"` in the route definition, and the builder (`routeLimiter` of `src/http/rateLimit.ts`) increments `costWrite:<client>` and, with a session, `costWrite:wallet:<address>` after the `Origin` and session checks and before the handler: a request rejected for `Origin` doesn't use up the wallet's quota, and someone without the session can't use it up. `submitMultisigSignature` declares `rateLimit: "multisigSignature"` (§11), per client only: it has no session. `linkWallets`, without a session, counts per client only: counting the body's addresses before checking the signatures would let anyone exhaust someone else's wallet quota. The per-wallet counter stops whoever spreads the writes of one session over several IPs (review of 2026-12-12, MEDIA-1). Every per-route counter (`nonce`, `verify`, `costWrite`, `multisigSignature`) also has, for an IPv6 client, a counter for its /48 network (`<name>:net48:<prefix>`) with a limit 5 times the per-client one (`NETWORK_ROUTE_FACTOR`, the same ratio as between `RATE_LIMIT_NETWORK` and `RATE_LIMIT_CLIENT`), in the same SQL statement (fourth review of 2026-12-12, MEDIA-1: before, someone with a /48 changed /64 at every request and climbed up to the generic limit of 1,500 per minute on every route). The route routers are case-sensitive and strict (since 2026-12-10, finding 2.1): the limiter recognizes `getSiweNonce` and `verifySiwe` by comparing `req.path`, and with Express's default routing `/v1/SIWE/Nonce` or `/v1/siwe/nonce/` reached the route without touching their counter. Now every other spelling is a 404, which counts only against the global and per-client limits. Measured cost: a request that only goes through the limiter takes around 26 ms median with 20 concurrent requests, and the global counter, a single row updated by everyone, limits one instance to about 620 requests per second (roadmap, step 10).
 
-**Pulizia** (`src/services/cleanup.ts`, passo 14 anticipato dal riesame del 2026-12-06, BASSA-2). Ogni `CLEANUP_INTERVAL_MS` (5 minuti) cancella i nonce scaduti, le sessioni scadute e le finestre del rate limit finite da più di un'ora. Una sessione revocata ma non scaduta resta, come storico degli accessi. Con più istanze gira su ognuna: un `DELETE … WHERE … < now()` ripetuto non trova niente da cancellare.
+**Cleanup** (`src/services/cleanup.ts`, step 14 brought forward by the re-review of 2026-12-06, BASSA-2). Every `CLEANUP_INTERVAL_MS` (5 minutes) it deletes expired nonces, expired sessions and rate limit windows that ended more than an hour ago. A session that is revoked but not expired stays, as an access history. With several instances it runs on each one: a repeated `DELETE … WHERE … < now()` finds nothing to delete.
 
-**Cookie e host** (riesame del 2026-12-06, BASSA-1). I browser non separano i cookie per porta: con front-end e API sullo stesso host, ogni altro servizio web di quell'host riceve `__Host-oam_session` e può impostarne uno con lo stesso nome. In sviluppo (`localhost:5173` e `localhost:3001`) è accettato. In produzione l'API va su un host suo, per esempio `api.example.com`: un cookie `__Host-` è legato all'host esatto, e così resta isolato.
+**Cookie and host** (re-review of 2026-12-06, BASSA-1). Browsers don't separate cookies by port: with front-end and API on the same host, every other web service on that host receives `__Host-oam_session` and can set one with the same name. In development (`localhost:5173` and `localhost:3001`) that's accepted. In production the API goes on its own host, for example `api.example.com`: a `__Host-` cookie is bound to the exact host, and so it stays isolated.
 
-## 9. Dati personali (passo 11)
+## 9. Personal data (step 11)
 
-Deciso con l'utente il 2026-12-10. Le rotte sono quelle di §7; qui la forma delle risposte e le regole.
+Decided with the user on 2026-12-10. The routes are those of §7; here are the response shapes and the rules.
 
-**Accesso di gruppo** (`src/services/access.ts`). Il gruppo si legge a ogni richiesta con `walletGroupOf` di `@oam/db`, la funzione che usa anche l'indexer per i costi; la sessione non lo conserva, quindi scollegare un wallet gli toglie l'accesso subito. Le rotte `/me` usano il gruppo del wallet della sessione (`sessionGroup`). `getUserPositions` riempie `personal` solo se il wallet della sessione è nel gruppo di `{address}` (`groupVisibleTo`); per una sessione fuori dal gruppo la risposta è identica a quella senza sessione, e non dice se l'indirizzo ha collegamenti.
+**Group access** (`src/services/access.ts`). The group is read on every request with `walletGroupOf` from `@oam/db`, the function the indexer also uses for costs; the session doesn't keep it, so unlinking a wallet takes its access away at once. The `/me` routes use the group of the session wallet (`sessionGroup`). `getUserPositions` fills `personal` only if the session wallet is in the group of `{address}` (`groupVisibleTo`); for a session outside the group the response is identical to the one without a session, and doesn't say whether the address has links.
 
-**`getUserPositions`, `personal`.** `wallets`: il gruppo, ordinato (l'indirizzo da solo senza collegamenti). `positions`: una riga per wallet e Index, comprese le posizioni chiuse (tengono il PnL realizzato), per creazione dell'Index e poi wallet, con `balance`, `costBasisUsd`, `unknownCostShares`, `realizedPnlUsd` (con segno), `valueUsd`, `unrealizedPnlUsd` (con segno), `pnlUsd` (con segno) e `partial`. `totals`: una riga per Index con le somme delle righe dei wallet, nello stesso ordine. Formule di `db.md` ("Costo delle posizioni"), prezzo dall'ultima `NavSnapshot`: `valueUsd = balance × sharePriceUsd / 10¹⁸`, `unrealizedPnlUsd = (balance − unknownCostShares) × sharePriceUsd / 10¹⁸ − costBasisUsd`, `pnlUsd = realizedPnlUsd + unrealizedPnlUsd`; senza `NavSnapshot` i tre valori sono `null`. `partial` è `unknownCostShares > 0`. Una `Position` senza la sua `PositionCost` conta come costo zero (l'indexer le scrive insieme, il caso esiste solo in un DB scritto a mano). `positions` fuori da `personal` resta dell'indirizzo del percorso.
+**`getUserPositions`, `personal`.** `wallets`: the group, sorted (the address alone without links). `positions`: one row per wallet and Index, closed positions included (they keep the realized PnL), by Index creation and then wallet, with `balance`, `costBasisUsd`, `unknownCostShares`, `realizedPnlUsd` (signed), `valueUsd`, `unrealizedPnlUsd` (signed), `pnlUsd` (signed) and `partial`. `totals`: one row per Index with the sums of the wallet rows, in the same order. Formulas from `db.md` ("Position cost"), price from the latest `NavSnapshot`: `valueUsd = balance × sharePriceUsd / 10¹⁸`, `unrealizedPnlUsd = (balance − unknownCostShares) × sharePriceUsd / 10¹⁸ − costBasisUsd`, `pnlUsd = realizedPnlUsd + unrealizedPnlUsd`; without a `NavSnapshot` the three values are `null`. `partial` is `unknownCostShares > 0`. A `Position` without its `PositionCost` counts as zero cost (the indexer writes them together, the case exists only in a hand-written DB). `positions` outside `personal` stays that of the address in the path.
 
-**`getUserNotifications`.** Righe della chain del percorso con destinatario nel gruppo, senza le `SHARES_RECEIVED` il cui `payload.from` è nel gruppo (`db.md`, "Notifiche"). Un `GROUP BY (type, dedupKey)` in SQL dà un gruppo per riga: `type`, `dedupKey`, `index`, `payload`, `txHash` dell'ultima riga del gruppo (le righe vengono dallo stesso log; per `MULTISIG_*` cambia solo il conteggio delle conferme), `read` (tutte le righe lette), `count`, `recipients` (ordinati), `blockNumber` e `createdAt` massimi. `unread=true` tiene i gruppi con almeno una riga non letta. Il payload ha uno schema zod per tipo (`src/schemas/notifications.ts`, unione discriminata su `type`); due controlli di tipo non compilano se `NotificationType` di Prisma ha un valore senza schema o se uno schema non è assegnabile a `NotificationPayloadOf` di `@oam/db`. Nessun indice nuovo: il `GROUP BY` legge le righe di pochi destinatari con l'indice `(chainId, recipient, read, createdAt)`; costa quanto le notifiche del gruppo, a ogni pagina.
+**`getUserNotifications`.** Rows of the path's chain with a recipient in the group, without the `SHARES_RECEIVED` whose `payload.from` is in the group (`db.md`, "Notifications"). A `GROUP BY (type, dedupKey)` in SQL gives one group per row: `type`, `dedupKey`, `index`, `payload`, `txHash` of the latest row of the group (the rows come from the same log; for `MULTISIG_*` only the confirmation count changes), `read` (all rows read), `count`, `recipients` (sorted), maximum `blockNumber` and `createdAt`. `unread=true` keeps the groups with at least one unread row. The payload has one zod schema per type (`src/schemas/notifications.ts`, discriminated union on `type`); two type checks fail to compile if Prisma's `NotificationType` has a value without a schema or if a schema isn't assignable to `NotificationPayloadOf` from `@oam/db`. No new index: the `GROUP BY` reads the rows of a few recipients with the `(chainId, recipient, read, createdAt)` index; it costs as much as the group's notifications, on every page.
 
-**`markNotificationsRead`.** Body `{ items: [{ type, dedupKey }] }`, da 1 a 100 coppie. Mette `read = true` e `readAt = now` sulle righe non lette del gruppo con quelle coppie, sulla chain del percorso, e risponde `{ updated }` con le righe cambiate: una coppia inesistente o già letta conta 0 e non è un errore. `readAt` serve: il rollback di un reorg riapre solo le chiusure dell'indexer (`readAt` null), mai una lettura di una persona.
+**`markNotificationsRead`.** Body `{ items: [{ type, dedupKey }] }`, from 1 to 100 pairs. It sets `read = true` and `readAt = now` on the group's unread rows with those pairs, on the path's chain, and answers `{ updated }` with the rows changed: a nonexistent or already read pair counts 0 and isn't an error. `readAt` is needed: a reorg rollback reopens only the indexer's closures (`readAt` null), never a read made by a person.
 
-**`getPendingTransferCosts`.** Le `ShareTransfer` verso un wallet del gruppo con `TransferCost.selfTransfer = false` e `costBasisUsd` nullo, dalla più recente: `index`, `from`, `to`, `value`, `blockNumber`, `txHash`, `logIndex`, `timestamp`. Non paginata. `TransferCost` la scrive il gruppo del destinatario, quindi `selfTransfer` è già relativo al gruppo della sessione.
+**`getPendingTransferCosts`.** The `ShareTransfer`s to a wallet of the group with `TransferCost.selfTransfer = false` and null `costBasisUsd`, most recent first: `index`, `from`, `to`, `value`, `blockNumber`, `txHash`, `logIndex`, `timestamp`. Not paginated. `TransferCost` is written by the recipient's group, so `selfTransfer` is already relative to the session's group.
 
-**`getLinkedWallets`** (`/v1/me/wallets`, senza chain). `{ wallets: [{ address, linkedAt }] }` ordinati per indirizzo; un wallet senza collegamenti risponde con sé stesso e `linkedAt: null` ("un wallet senza collegamenti è un gruppo da solo", `db.md`).
+**`getLinkedWallets`** (`/v1/me/wallets`, no chain). `{ wallets: [{ address, linkedAt }] }` sorted by address; a wallet without links answers with itself and `linkedAt: null` ("a wallet without links is a group on its own", `db.md`).
 
-**Test.** `test/me.integration.test.ts` su righe scritte via Prisma: `personal` nullo senza sessione e per un wallet estraneo, accesso da un altro wallet del gruppo con i numeri attesi wallet per wallet e in totale, accesso perso dopo uno scollegamento, raggruppamento, filtro delle `SHARES_RECEIVED` interne, nessun gruppo spezzato con `limit=1`, `unread`, cursore di un altro filtro, `markNotificationsRead` con `readAt` e i suoi 401, 403 e 400, trasferimenti in attesa, wallet collegati. `test/routes.anvil.integration.test.ts` chiama le rotte con sessione con la sessione del destinatario di un trasferimento dello scenario e controlla, su dati scritti dall'indexer vero, il trasferimento in attesa, la notifica `SHARES_RECEIVED` e le shares a costo sconosciuto.
+**Tests.** `test/me.integration.test.ts` on rows written through Prisma: `personal` null without a session and for an unrelated wallet, access from another wallet of the group with the expected numbers wallet by wallet and in total, access lost after an unlink, grouping, filter of internal `SHARES_RECEIVED`, no group split with `limit=1`, `unread`, cursor from another filter, `markNotificationsRead` with `readAt` and its 401, 403 and 400, pending transfers, linked wallets. `test/routes.anvil.integration.test.ts` calls the session routes with the session of the recipient of a transfer in the scenario and checks, on data written by the real indexer, the pending transfer, the `SHARES_RECEIVED` notification and the shares with unknown cost.
 
-## 10. Collegamenti e prezzi dichiarati (passo 12)
+## 10. Links and declared prices (step 12)
 
-Forme decise con l'utente il 2026-12-10, prima del codice. Le rotte sono quelle di §7; qui typed data, body, risposte e regole.
+Shapes decided with the user on 2026-12-10, before the code. The routes are those of §7; here are typed data, bodies, responses and rules.
 
-**Typed data** (`packages/sdk/src/encoders/userData.ts`). Dominio `{ name: "OnChain Asset Manager", version: "1" }`, senza `verifyingContract`: nessun contratto li verifica. `LinkWallets { address walletA; address walletB; uint256 deadline }` ha il dominio **senza `chainId`** (un collegamento vale su tutte le chain); `buildLinkWalletsTypedData` ordina la coppia per indirizzo minuscolo, quindi i due wallet firmano lo stesso messaggio e il body può darli in qualunque ordine. `DeclareTransferCost { address index; bytes32 txHash; address recipient; uint256 pricePerShareUsd }` ha il dominio con `chainId`.
+**Typed data** (`packages/sdk/src/encoders/userData.ts`). Domain `{ name: "OnChain Asset Manager", version: "1" }`, without `verifyingContract`: no contract verifies them. `LinkWallets { address walletA; address walletB; uint256 deadline }` has the domain **without `chainId`** (a link applies on all chains); `buildLinkWalletsTypedData` sorts the pair by lowercase address, so the two wallets sign the same message and the body can give them in any order. `DeclareTransferCost { address index; bytes32 txHash; address recipient; uint256 pricePerShareUsd }` has the domain with `chainId`.
 
-**Solo EOA** (deciso con l'utente il 2026-12-10). Le firme di questi typed data si verificano con `verifyTypedData` di viem, l'utility: recupero ECDSA, senza RPC. Un collegamento vale su tutte le chain, mentre una firma ERC-1271 si verifica su una chain sola, e uno smart wallet allo stesso indirizzo può avere owner diversi su chain diverse: la regola di `db.md` "una chiave controlla lo stesso indirizzo su ogni chain" vale solo per gli EOA. Lo schema `eoaSignatureIn` accetta solo 65 byte, quindi una firma ERC-1271 o ERC-6492 risponde 400 `VALIDATION_FAILED`. Uno smart wallet oggi non si può collegare. (Le sessioni SIWE accettano gli smart wallet e valgono su tutte le chain pur essendo verificate su una: è lo stesso limite, accettato per il login.)
+**EOA only** (decided with the user on 2026-12-10). The signatures of these typed data are verified with viem's `verifyTypedData`, the utility: ECDSA recovery, without RPC. A link applies on all chains, while an ERC-1271 signature is verified on a single chain, and a smart wallet at the same address can have different owners on different chains: the `db.md` rule "one key controls the same address on every chain" holds only for EOAs. The `eoaSignatureIn` schema accepts only 65 bytes, so an ERC-1271 or ERC-6492 signature answers 400 `VALIDATION_FAILED`. A smart wallet can't be linked today. (SIWE sessions accept smart wallets and apply on all chains even though they're verified on one: it's the same limitation, accepted for login.)
 
-**`linkWallets`** (`POST /v1/wallet-links`, accesso F, globale). Body `{ wallets: [{ address, signature }, { address, signature }], deadline }`, con `deadline` in secondi unix come stringa. Nessuna sessione e nessun controllo di `Origin`: le due firme sono la prova. `deadline` deve essere nel futuro e al massimo un'ora avanti rispetto all'orologio del server (`MAX_LINK_DEADLINE_SECONDS`), altrimenti 400 `INVALID_SIGNATURE`: il collegamento non è di una chain, quindi l'ora è quella del server. Il limite di un'ora restringe il caso noto: dopo uno scollegamento, la stessa coppia di firme ricollega i due wallet fino alla sua scadenza. Due wallet senza gruppo ne creano uno; uno già in un gruppo vi porta l'altro; due gruppi diversi si fondono nel più vecchio (id più basso), che tiene il `linkedAt` di ognuno; due wallet già insieme aggiornano solo la firma, senza lock né ricalcolo (dal 2026-12-12, revisione di sicurezza MEDIA-1: lo stesso body si può rispedire fino a `deadline`, e ogni copia prendeva il lock di tutte le chain e ricalcolava il gruppo mentre l'indexer aspettava). Il controllo legge i due `WalletLink` fuori dalla transazione; se uno scollegamento in parallelo li separa (la scrittura della firma condizionata al `groupId` non trova la riga, o il gruppo riletto alla fine non li contiene più), la richiesta passa dal percorso con il lock, che li ricollega. Indirizzo uguale o zero: 400 `VALIDATION_FAILED`. Risposta: `LinkedWallets` del gruppo risultante.
+**`linkWallets`** (`POST /v1/wallet-links`, access F, global). Body `{ wallets: [{ address, signature }, { address, signature }], deadline }`, with `deadline` in unix seconds as a string. No session and no `Origin` check: the two signatures are the proof. `deadline` must be in the future and at most one hour ahead of the server clock (`MAX_LINK_DEADLINE_SECONDS`), otherwise 400 `INVALID_SIGNATURE`: the link doesn't belong to a chain, so the time is the server's. The one-hour limit narrows the known case: after an unlink, the same pair of signatures relinks the two wallets until it expires. Two wallets without a group create one; one already in a group brings the other into it; two different groups merge into the older one (lowest id), which keeps each wallet's `linkedAt`; two wallets already together only update the signature, without lock or recomputation (since 2026-12-12, security review MEDIA-1: the same body can be resent until `deadline`, and every copy took the lock of all chains and recomputed the group while the indexer waited). The check reads the two `WalletLink`s outside the transaction; if a parallel unlink separates them (the signature write conditioned on `groupId` doesn't find the row, or the group read again at the end no longer contains them), the request goes down the path with the lock, which links them again. Same or zero address: 400 `VALIDATION_FAILED`. Response: `LinkedWallets` of the resulting group.
 
-**`unlinkWallet`** (`DELETE /v1/me/wallets/{address}`, S, globale). `address` è il wallet della sessione o un altro del suo gruppo, altrimenti 403 `NOT_IN_GROUP`. Un gruppo che resta con un solo wallet si cancella: un wallet da solo è un gruppo suo (`db.md`), e una riga `WalletLink` con un `linkedAt` direbbe il contrario. Un wallet senza collegamenti non cambia niente e risponde 200. Risposta: `LinkedWallets` della sessione dopo la modifica.
+**`unlinkWallet`** (`DELETE /v1/me/wallets/{address}`, S, global). `address` is the session wallet or another one in its group, otherwise 403 `NOT_IN_GROUP`. A group left with a single wallet is deleted: a wallet on its own is its own group (`db.md`), and a `WalletLink` row with a `linkedAt` would say the opposite. A wallet without links changes nothing and answers 200. Response: the session's `LinkedWallets` after the change.
 
-**`declareTransferCost`** (`POST /v1/{chainId}/me/transfer-costs`, S). Body `{ index, txHash, recipient, pricePerShareUsd, signature? }`, con `pricePerShareUsd` in USD a 18 decimali per share intera, stringa, 0 per un regalo, al massimo uint256. `recipient` deve essere nel gruppo della sessione (403 `NOT_IN_GROUP`). Il trasferimento deve essere da un'altra persona: una `ShareTransfer` della tx, dell'Index e verso `recipient`, non da `0x0`, non a se stesso, con `TransferCost.selfTransfer = false`; altrimenti 404 `TRANSFER_NOT_FOUND`, anche per un self-transfer (deciso con l'utente, il catalogo di §7 resta com'è). Upsert su `(chainId, txHash, index, recipient)`: una nuova dichiarazione sostituisce la vecchia, firma compresa, perché una firma del prezzo vecchio non corrisponde al nuovo. Una `signature` presente deve essere di `recipient` sul typed data con il `chainId` del percorso (400 `INVALID_SIGNATURE`). Risposta `DeclaredTransferCost`: `index`, `txHash`, `recipient`, `pricePerShareUsd`, `signed`, `declaredAt` (prima dichiarazione), `updatedAt`.
+**`declareTransferCost`** (`POST /v1/{chainId}/me/transfer-costs`, S). Body `{ index, txHash, recipient, pricePerShareUsd, signature? }`, with `pricePerShareUsd` in USD with 18 decimals per whole share, string, 0 for a gift, at most uint256. `recipient` must be in the session's group (403 `NOT_IN_GROUP`). The transfer must come from another person: a `ShareTransfer` of the tx, of the Index and to `recipient`, not from `0x0`, not to oneself, with `TransferCost.selfTransfer = false`; otherwise 404 `TRANSFER_NOT_FOUND`, even for a self-transfer (decided with the user, the §7 catalog stays as it is). Upsert on `(chainId, txHash, index, recipient)`: a new declaration replaces the old one, signature included, because a signature of the old price doesn't match the new one. A `signature`, when present, must be by `recipient` on the typed data with the path's `chainId` (400 `INVALID_SIGNATURE`). Response `DeclaredTransferCost`: `index`, `txHash`, `recipient`, `pricePerShareUsd`, `signed`, `declaredAt` (first declaration), `updatedAt`.
 
-**Ricalcolo e lock.** Ogni scrittura è una transazione: lock, modifica, `recomputeCostsOfUsers` di `@oam/db` (la funzione dell'indexer). Un collegamento o uno scollegamento ricalcolano i gruppi prima e dopo la modifica in ogni (chain, Index) in cui uno dei loro wallet ha una `Position`; una dichiarazione solo il gruppo del destinatario in quell'Index. Le metriche dell'Index non cambiano. Il lock è `lockPersonalCosts` di `@oam/db` (`db.md`, "Costo delle posizioni", "Concorrenza"): un advisory lock di transazione per chain. L'indexer lo prende come prima istruzione della transazione di ogni blocco e di ogni rollback; l'API prende quello della chain del percorso per una dichiarazione, quelli di tutte le `supportedChainIds` in ordine crescente per un collegamento. Senza, l'indexer poteva leggere i gruppi, aspettare una riga che l'API stava scrivendo e poi sovrascrivere il risultato dell'API con i costi calcolati sui gruppi vecchi. Una scrittura aspetta al più la fine della transazione del blocco in corso; il limite della transazione dell'API è di 30 s (`WRITE_TX_TIMEOUT_MS`) per collegamenti e scollegamenti, che possono ricalcolare molti Index. Le firme si controllano prima di aprire la transazione: una richiesta rifiutata non tiene lock.
+**Recomputation and lock.** Every write is a transaction: lock, change, `recomputeCostsOfUsers` from `@oam/db` (the indexer's function). A link or an unlink recomputes the groups before and after the change in every (chain, Index) where one of their wallets has a `Position`; a declaration only the recipient's group in that Index. The Index metrics don't change. The lock is `lockPersonalCosts` from `@oam/db` (`db.md`, "Position cost", "Concurrency"): a transaction advisory lock per chain. The indexer takes it as the first statement of the transaction of every block and every rollback; the API takes the one of the path's chain for a declaration, those of all `supportedChainIds` in ascending order for a link. Without it, the indexer could read the groups, wait for a row the API was writing and then overwrite the API's result with costs computed on the old groups. A write waits at most until the end of the current block's transaction; the API's transaction limit is 30 s (`WRITE_TX_TIMEOUT_MS`) for links and unlinks, which can recompute many Indexes. Signatures are checked before opening the transaction: a rejected request holds no lock.
 
-**Test.** `test/walletLinks.integration.test.ts` su righe scritte via Prisma, con firme vere di account locali: collegamento in tutti e due gli ordini e costo che passa col trasferimento, fusione di due gruppi, firme sbagliate, scadute, troppo lontane, dello stesso wallet o di uno smart wallet (nulla scritto), scollegamento con cancellazione del gruppo e costo sconosciuto restituito, gruppo di tre, `NOT_IN_GROUP`, 401 e `Origin`, dichiarazione con ricalcolo del solo destinatario, sostituzione e firma tolta, firma di un altro, di un altro prezzo o di un'altra chain, dichiarazione da un altro wallet del gruppo, self-transfer e trasferimento inesistente 404, e una scrittura che aspetta il lock tenuto da un'altra transazione. `test/routes.anvil.integration.test.ts` fa, sui dati dell'indexer vero, dichiarazione, collegamento firmato con le chiavi dei due compratori (`signTypedData` di `prepareMint`) e scollegamento, controllando costo, trasferimenti in attesa e visibilità di gruppo.
+**Tests.** `test/walletLinks.integration.test.ts` on rows written through Prisma, with real signatures from local accounts: link in both orders and cost that moves with the transfer, merge of two groups, signatures that are wrong, expired, too far ahead, from the same wallet or from a smart wallet (nothing written), unlink with deletion of the group and unknown cost given back, group of three, `NOT_IN_GROUP`, 401 and `Origin`, declaration with recomputation of the recipient only, replacement and signature removed, signature by someone else, for another price or another chain, declaration from another wallet of the group, self-transfer and nonexistent transfer 404, and a write that waits for the lock held by another transaction. `test/routes.anvil.integration.test.ts` runs, on the real indexer's data, a declaration, a link signed with the keys of the two buyers (`signTypedData` from `prepareMint`) and an unlink, checking cost, pending transfers and group visibility.
 
-## 11. Firme del MultiSig (passo 13)
+## 11. MultiSig signatures (step 13)
 
-Regole decise con l'utente il 2026-12-12, prima del codice. Le rotte sono quelle di §7.
+Rules decided with the user on 2026-12-12, before the code. The routes are those of §7.
 
-**Chi può chiamarle.** Chiunque: nessuna sessione, nessun filtro sull'IP, nessun controllo di `Origin` (senza cookie non c'è CSRF, come per `linkWallets`). Le letture sono pubbliche come il resto della chain: una firma di conferma non è segreta, serve proprio a essere raccolta da chiunque e mandata a `confirmTransactionWithSig`, e il contratto la riverifica. Il filtro della scrittura è la firma: senza la chiave di un owner non se ne produce una che passi. Gli owner sono solo EOA (deciso con l'utente il 2026-12-12), quindi la firma si verifica con il recupero ECDSA, senza ERC-1271.
+**Who can call them.** Anyone: no session, no IP filter, no `Origin` check (without a cookie there's no CSRF, as for `linkWallets`). The reads are public like the rest of the chain: a confirmation signature isn't secret, its whole purpose is to be collected by anyone and sent to `confirmTransactionWithSig`, and the contract verifies it again. The write's filter is the signature: without an owner's key nobody can produce one that passes. Owners are EOAs only (decided with the user on 2026-12-12), so the signature is verified with ECDSA recovery, without ERC-1271.
 
-**`submitMultisigSignature`** (`POST /v1/{chainId}/multisig/transactions/{txId}/signatures`, F). Body `{ signer, signature }`. Controlli in quest'ordine, prima quelli che non costano niente e la chain per ultima:
-1. schema: `signer` indirizzo, `signature` di 65 byte (`eoaSignatureIn`);
-2. forma della firma: `normalizeConfirmSignature` dell'SDK riporta `v` 0/1 a 27/28 e rifiuta una `s` alta, come `ECDSA.recover` del contratto (400 `INVALID_SIGNATURE`); si salva la firma normalizzata, pronta per il contratto;
-3. sul DB: la proposta esiste (404 `MULTISIG_TX_NOT_FOUND`) e non è eseguita (409 `MULTISIG_TX_EXECUTED`), `signer` è un owner (400 `INVALID_SIGNATURE`: il catalogo non ha un codice per "non owner" e una firma di un non owner non è valida per il contratto), `signer` non ha una conferma attiva (409 `ALREADY_CONFIRMED`);
-4. sulla chain, solo a questo punto: `getConfirmNonce(txId, signer)` e `getConfirmDigest(txId, signer)` via RPC (503 `RPC_UNAVAILABLE` senza RPC o se non risponde), e la firma deve recuperare `signer` su quel digest (400 `INVALID_SIGNATURE`). Il digest è quello del contratto, quindi dominio, contenuto della proposta e nonce non si ricostruiscono a mano.
+**`submitMultisigSignature`** (`POST /v1/{chainId}/multisig/transactions/{txId}/signatures`, F). Body `{ signer, signature }`. Checks in this order, the ones that cost nothing first and the chain last:
+1. schema: `signer` an address, `signature` of 65 bytes (`eoaSignatureIn`);
+2. signature form: the SDK's `normalizeConfirmSignature` maps `v` 0/1 to 27/28 and rejects a high `s`, like the contract's `ECDSA.recover` (400 `INVALID_SIGNATURE`); the normalized signature is stored, ready for the contract;
+3. on the DB: the proposal exists (404 `MULTISIG_TX_NOT_FOUND`) and isn't executed (409 `MULTISIG_TX_EXECUTED`), `signer` is an owner (400 `INVALID_SIGNATURE`: the catalog has no code for "not an owner" and a non-owner's signature isn't valid for the contract), `signer` has no active confirmation (409 `ALREADY_CONFIRMED`);
+4. on chain, only at this point: `getConfirmNonce(txId, signer)` and `getConfirmDigest(txId, signer)` over RPC (503 `RPC_UNAVAILABLE` without RPC or if it doesn't answer), and the signature must recover `signer` on that digest (400 `INVALID_SIGNATURE`). The digest is the contract's, so domain, proposal content and nonce aren't rebuilt by hand.
 
-**Blocco delle letture.** Le due letture si fanno al blocco `indexedBlock` (checkpoint dell'indexer), non a `latest`: così nonce, conferme ed esecuzione sono quelli che il DB ha già visto, e lo stato della firma resta coerente con l'indexer. Con una lettura a `latest`, un owner che revoca la conferma e firma subito dopo, prima che l'indexer veda la revoca, avrebbe la firma salvata come `VALID` e poi messa a `INVALIDATED` dal `ConfirmationRevoked` arrivato dopo (l'indexer invalida le firme `VALID` dell'owner senza guardare il nonce, `db.md`). Il prezzo: in quei pochi blocchi la firma col nonce nuovo risponde 400 `INVALID_SIGNATURE`, con un `detail` che dice di riprovare quando l'indexer ha visto la revoca.
+**Block of the reads.** The two reads are done at block `indexedBlock` (the indexer's checkpoint), not at `latest`: that way nonce, confirmations and execution are the ones the DB has already seen, and the signature state stays consistent with the indexer. With a read at `latest`, an owner who revokes the confirmation and signs right after, before the indexer sees the revocation, would have the signature stored as `VALID` and then set to `INVALIDATED` by the `ConfirmationRevoked` that arrives later (the indexer invalidates the owner's `VALID` signatures without looking at the nonce, `db.md`). The cost: in those few blocks the signature with the new nonce answers 400 `INVALID_SIGNATURE`, with a `detail` that says to retry once the indexer has seen the revocation.
 
-**Scrittura e lock.** La scrittura è una transazione che prende il lock della chain condiviso con l'indexer (`lockPersonalCosts` di `@oam/db`, preso dall'indexer come prima istruzione del blocco): l'indexer non può scrivere un blocco a metà. Sotto il lock si rilegge il checkpoint. Se è avanzato dal blocco letto, si guardano gli eventi della proposta arrivati nel frattempo in `RawEvent`: un `TransactionExecuted` risponde 409 `MULTISIG_TX_EXECUTED`; una conferma ora attiva di `signer` 409 `ALREADY_CONFIRMED`; una revoca di `signer` 400 `INVALID_SIGNATURE` (il nonce è cambiato: va firmato di nuovo). Se è tornato indietro (un reorg sotto il blocco letto), 503 `RPC_UNAVAILABLE`, da riprovare. Poi un upsert su `(chainId, wallet, txId, signer)`: una firma nuova sostituisce la vecchia, con `nonce`, `digest`, `status = VALID` e `usedTxHash` null. Nella stessa transazione la `MULTISIG_TO_SIGN` di `signer` per quella proposta passa a `read = true` con `readAt` (`db.md`, "Chiusura delle notifiche del MultiSig"). Le chiamate RPC stanno fuori dalla transazione: l'indexer non aspetta mai l'RPC dell'API.
+**Write and lock.** The write is a transaction that takes the chain lock shared with the indexer (`lockPersonalCosts` from `@oam/db`, taken by the indexer as the first statement of the block): the indexer can't write half a block. Under the lock the checkpoint is read again. If it has moved forward from the block read, the proposal's events that arrived in the meantime are checked in `RawEvent`: a `TransactionExecuted` answers 409 `MULTISIG_TX_EXECUTED`; a now active confirmation by `signer` 409 `ALREADY_CONFIRMED`; a revocation by `signer` 400 `INVALID_SIGNATURE` (the nonce changed: it has to be signed again). If it went back (a reorg below the block read), 503 `RPC_UNAVAILABLE`, to be retried. Then an upsert on `(chainId, wallet, txId, signer)`: a new signature replaces the old one, with `nonce`, `digest`, `status = VALID` and `usedTxHash` null. In the same transaction the `MULTISIG_TO_SIGN` of `signer` for that proposal goes to `read = true` with `readAt` (`db.md`, "Closing the MultiSig notifications"). The RPC calls stay outside the transaction: the indexer never waits for the API's RPC.
 
-**Rate limit.** `rateLimit: "multisigSignature"`, 10 al minuto per client (`RATE_LIMIT_MULTISIG_SIGNATURE`), contato dal builder prima del handler (§8). Una richiesta con un owner vero e una firma falsa passa i controlli del DB e costa le letture RPC: il limite le tiene sotto controllo.
+**RPC reads per block** (2026-12-12, fourth security review, point 3). `getConfirmNonce`/`getConfirmDigest` of `submitMultisigSignature` and the MultiSig balance of the reads (`getMultisigInfo`, `fundable` of the lists) go through an in-memory cache (`src/services/blockReadCache.ts`) keyed by chain, number and hash of the checkpoint block, plus the read's key. When the checkpoint changes, the chain's cache is emptied; at most 1,000 reads per block. A request with a real owner and a fake signature costs two RPC reads only the first time per block, and a hundred GETs of `/multisig` on the same block cost one. Only successful reads are kept. A contract revert on one of these reads (the DB's proposal doesn't exist on chain at that block) isn't an RPC outage: it answers 500 `INTERNAL_ERROR` with the cause in the log, because it means DB and chain disagree; a transport error, or an RPC that no longer has the state of that block, stays 503 `RPC_UNAVAILABLE`.
 
-**Risposta** di `submitMultisigSignature`: la firma salvata, `{ signer, signature, nonce, digest, submittedAt, updatedAt }` (schema `MultisigSignature`). **`getMultisigSignatures`**: le firme `VALID` della proposta, ordinate per `signer`, stesso schema; 404 `MULTISIG_TX_NOT_FOUND` per una proposta che non esiste. Chi le usa le riverifica (digest e nonce) prima di mandarle. **`getPendingMultisigSignatures`** (`GET /v1/{chainId}/multisig/owners/{owner}/pending`): le proposte non eseguite che `owner` non ha confermato (conferma attiva) né firmato (firma `VALID`), `txId` decrescente, con lo schema di `getMultisigTransactions` (calldata decodificata da mostrare prima della firma); un indirizzo che non è owner riceve una lista vuota.
+**Rate limit.** `rateLimit: "multisigSignature"`, 10 per minute per client (`RATE_LIMIT_MULTISIG_SIGNATURE`), counted by the builder before the handler (§8). A request with a real owner and a fake signature passes the DB checks and costs the RPC reads: the limit keeps them in check.
 
-**Test.** `test/multisigSignatures.anvil.integration.test.ts`, contro anvil con gli owner veri del deploy (`multiSigDriver` di `@oam/test-utils`, firme costruite con l'SDK) e le righe dell'indexer scritte via Prisma, con il checkpoint messo dove serve a ogni caso: firma valida salvata, elencata, tolta dalle proposte in attesa del firmatario, notifica chiusa con `readAt`, e accettata dal contratto con `confirmTransactionWithSig`; `v` 0/1 salvata come 27/28 e `s` alta rifiutata; proposta inesistente o eseguita, non owner e owner già confermato rifiutati da un'app senza RPC (quindi prima della chain), un owner valido senza RPC 503; firma di un altro owner e firma fatta prima di una revoca rifiutate, quella nuova accettata; owner che l'indexer vede ancora confermato rifiutato finché non vede la revoca; firma col nonce di una revoca oltre il checkpoint rifiutata con l'invito a riprovare; sostituzione di una firma non più `VALID`. `test/rateLimit.integration.test.ts` copre il limite per client su un percorso di chain. Non coperto da un test: il ricontrollo sotto il lock degli eventi indicizzati fra la lettura RPC e la scrittura (`checkIndexedMeanwhile`), che richiederebbe di far avanzare l'indexer fra due istruzioni della stessa richiesta.
+**Response** of `submitMultisigSignature`: the stored signature, `{ signer, signature, nonce, digest, submittedAt, updatedAt }` (schema `MultisigSignature`). **`getMultisigSignatures`**: the proposal's `VALID` signatures, sorted by `signer`, same schema; 404 `MULTISIG_TX_NOT_FOUND` for a proposal that doesn't exist. Whoever uses them verifies them again (digest and nonce) before sending them. **`getPendingMultisigSignatures`** (`GET /v1/{chainId}/multisig/owners/{owner}/pending`): the unexecuted proposals that `owner` has neither confirmed (active confirmation) nor signed (`VALID` signature), `txId` descending, with the schema of `getMultisigTransactions` (decoded calldata to show before signing); an address that isn't an owner gets an empty list.
 
-## 12. Aggiornamenti in tempo reale (passo 15)
+**Tests.** `test/multisigSignatures.anvil.integration.test.ts`, against anvil with the real owners of the deploy (`multiSigDriver` from `@oam/test-utils`, signatures built with the SDK) and the indexer's rows written through Prisma, with the checkpoint set where each case needs it: valid signature stored, listed, removed from the signer's pending proposals, notification closed with `readAt`, and accepted by the contract with `confirmTransactionWithSig`; `v` 0/1 stored as 27/28 and high `s` rejected; nonexistent or executed proposal, non-owner and already confirmed owner rejected by an app without RPC (so before the chain), a valid owner without RPC 503; signature by another owner and signature made before a revocation rejected, the new one accepted; owner the indexer still sees as confirmed rejected until it sees the revocation; signature with the nonce of a revocation past the checkpoint rejected with the invitation to retry; replacement of a signature no longer `VALID`; since 2026-12-12 nonce, digest and balance read once per checkpoint block (RPC client that counts the reads) and a contract revert that answers 500. `test/rateLimit.integration.test.ts` covers the per-client limit on a chain path, and the /48 counters of the per-route limits. Not covered by a test: the recheck under the lock of the events indexed between the RPC read and the write (`checkIndexedMeanwhile`), which would require making the indexer advance between two statements of the same request.
 
-Regole decise con l'utente il 2026-12-12, prima del codice. La rotta e i quattro eventi sono quelli di §7 ("Eventi SSE"); nessun evento nuovo.
+## 12. Real-time updates (step 15)
 
-**Dall'indexer all'API.** L'indexer esegue `pg_notify('oam_block', …)` come ultima istruzione della transazione di ogni blocco, con `{"chainId":31337,"blockNumber":"123"}` (`notifyBlockIndexed` di `@oam/db`, `db.md` "Avviso dei blocchi"). Postgres consegna l'avviso solo al commit e lo scarta in un rollback: un blocco annullato non avvisa nessuno. Il rollback di un reorg non manda avvisi; dopo, i blocchi rielaborati mandano i loro `block`, e il front-end rilegge (nessun evento `reorg`: deciso con l'utente, il contratto resta com'è).
+Rules decided with the user on 2026-12-12, before the code. The route and the four events are those of §7 ("SSE events"); no new event.
 
-**Una connessione `LISTEN` per istanza** (`src/updates/listener.ts`), con il client `pg` fuori dal pool di Prisma, che non sa fare `LISTEN`. Se cade (Postgres riavviato, rete), l'API chiude tutti gli stream aperti, così i browser si ricollegano e rileggono lo stato, e riapre il `LISTEN` con una pausa da 1 s che raddoppia fino a 30 s. Finché non è aperto, una nuova richiesta di stream risponde 503 `DB_UNAVAILABLE`.
+**From the indexer to the API.** The indexer runs `pg_notify('oam_block', …)` as the last statement of every block's transaction, with `{"chainId":31337,"blockNumber":"123"}` (`notifyBlockIndexed` from `@oam/db`, `db.md` "Block notice"). Postgres delivers the notice only at commit and discards it on a rollback: a cancelled block notifies nobody. A reorg rollback sends no notices; afterwards, the reprocessed blocks send their `block`, and the front-end reads again (no `reorg` event: decided with the user, the contract stays as it is).
 
-**Cosa cambia in un blocco** (`src/updates/hub.ts`). Gli avvisi di una chain si elaborano uno alla volta; quelli arrivati mentre uno è in corso si uniscono in un intervallo di blocchi (in un backfill l'indexer ne scrive migliaia al secondo). Per un intervallo `(da, a]` si fa una lettura sola:
-- `block`: `{ chainId, blockNumber }` con `a`, a ogni stream della chain;
-- `index`: `{ chainId, index, blockNumber }` per ogni Index con `Index.updatedBlock` o una riga di `NavSnapshot` (un prezzo mosso cambia il NAV senza eventi dell'Index) nell'intervallo, a ogni stream;
-- `position`: `{ chainId, index, address, blockNumber }` per ogni `Position` con `updatedBlock` nell'intervallo, solo agli stream con una sessione del cui gruppo `address` fa parte;
-- `notification`: `{ chainId, type, dedupKey, recipient, blockNumber }` per ogni `Notification` con `blockNumber` nell'intervallo, con la stessa regola sul destinatario.
+**One `LISTEN` connection per instance** (`src/updates/listener.ts`), with the `pg` client outside Prisma's pool, which can't do `LISTEN`. If it drops (Postgres restarted, network), the API closes all open streams, so the browsers reconnect and read the state again, and it reopens the `LISTEN` with a pause of 1 s that doubles up to 30 s. Until it's open, a new stream request answers 503 `DB_UNAVAILABLE`.
 
-Senza stream aperti l'intervallo si scarta senza leggere niente. Un avviso con un blocco non oltre l'ultimo elaborato (i blocchi rielaborati dopo un reorg) si elabora da solo.
+**What changes in a block** (`src/updates/hub.ts`). A chain's notices are processed one at a time; those that arrive while one is in progress merge into a block range (in a backfill the indexer writes thousands per second). For a range `(from, to]` there's a single read:
+- `block`: `{ chainId, blockNumber }` with `a`, to every stream of the chain;
+- `index`: `{ chainId, index, blockNumber }` for every Index with `Index.updatedBlock` or a `NavSnapshot` row (a price move changes the NAV without Index events) in the range, to every stream;
+- `position`: `{ chainId, index, address, blockNumber }` for every `Position` with `updatedBlock` in the range, only to streams with a session whose group `address` belongs to;
+- `notification`: `{ chainId, type, dedupKey, recipient, blockNumber }` for every `Notification` with `blockNumber` in the range, with the same rule on the recipient.
 
-**Sessione riletta a ogni blocco.** Per gli eventi personali, a ogni intervallo si rileggono in una query le sessioni degli stream (valide, non revocate, non scadute) e i gruppi dei loro wallet, come fanno le rotte personali a ogni richiesta (§9). Dopo un logout, uno scollegamento o la scadenza, gli eventi personali smettono dal blocco dopo; lo stream resta aperto con quelli pubblici.
+The `position` and `notification` reads filter in SQL on the wallets of the open sessions' groups, read beforehand: without valid sessions they aren't read (since 2026-12-12, point 6 of the fourth review; before, all the chain's rows in the range were read and filtered afterwards).
 
-**Limiti.** Il rate limit di §8 conta l'apertura come una richiesta. In più ogni istanza tiene in memoria gli stream aperti: al massimo `SSE_MAX_PER_CLIENT` per client (5, con la chiave di `clientKey`) e `SSE_MAX_CONNECTIONS` in tutto (1000); oltre, 429 `RATE_LIMITED` con `Retry-After: 30`. Il conteggio è per istanza: dietro il load balancer della Fase 10 un client può averne fino a 5 per istanza.
+Without open streams the range is discarded without reading anything. A notice with a block not past the last processed one (blocks reprocessed after a reorg) is processed on its own.
 
-**Forma dello stream.** `Content-Type: text/event-stream`, `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`. Apre con `retry: 5000` (pausa suggerita al browser prima di ricollegarsi) e un commento. Ogni evento ha `event:` e `data:` JSON; nessun `id:`, perché gli eventi persi non si rimandano: alla riconnessione il front-end rilegge lo stato con le rotte normali. Ogni 20 s (`HEARTBEAT_MS`) un commento `: ping`, contro i proxy che chiudono le connessioni ferme. CORS come il resto (solo `FRONTEND_ORIGIN`, il front-end apre `EventSource` con `withCredentials` per il cookie). Nessun controllo di `Origin`: è una GET che non cambia niente. Fuori dallo schema OpenAPI, come le probe: non è JSON.
+**Session read again at every block.** For personal events, at every range the streams' sessions (valid, not revoked, not expired) and their wallets' groups are read again in one query, as the personal routes do on every request (§9). After a logout, an unlink or expiry, personal events stop from the next block; the stream stays open with the public ones.
 
-**Codice.** `src/updates/hub.ts` (`UpdatesHub`: stream aperti, limiti, intervalli di blocchi, lettura delle modifiche e delle sessioni), `src/updates/listener.ts` (`startBlockListener`: client `pg`, `LISTEN`, riconnessione), `src/updates/route.ts` (`updatesRouter`, montato in `createApp` sotto `/v1/:chainId` prima delle rotte JSON della chain, con `checkChainId` del builder). `index.ts` crea l'hub e il listener; allo stop chiude il listener e gli stream prima di `server.close()`. `createApp` riceve l'hub in `deps.updates`; senza, la rotta risponde 503.
+**Limits.** The rate limit of §8 counts the opening as a request. On top of that each instance keeps the open streams in memory: at most `SSE_MAX_PER_CLIENT` per client (5, with the `clientKey` key), 5 times as many for an IPv6 /48 network (25, `NETWORK_ROUTE_FACTOR`) and `SSE_MAX_CONNECTIONS` in total (1000); over that, 429 `RATE_LIMITED` with `Retry-After: 30`. The count is per instance: behind the Phase 10 load balancer a client can have up to 5 per instance. Since 2026-12-12 (fourth review, points 1 and 2):
+- **maximum duration** of a stream, one hour (`STREAM_MAX_AGE_MS`): then the API closes it and the browser reconnects on its own after `retry`, going through the rate limit again. Holding an instance's slots is no longer free;
+- **client that doesn't read**: after every write, if the response has more than 64 KiB waiting to go out (`res.writableLength`, `MAX_PENDING_BYTES`) the stream is closed. A browser that reads never gets there; one that doesn't read no longer grows the instance's memory.
 
-**Test.** `test/updates.integration.test.ts` sul DB di test con il `LISTEN` vero e gli avvisi mandati con `notifyBlockIndexed`: intestazioni, CORS, `retry` e heartbeat; `block` e `index` (anche da un `NavSnapshot` di prezzo); `position` e `notification` solo alla sessione del gruppo, e non più dopo un logout o uno scollegamento; avvisi ravvicinati uniti e blocco riscritto dopo un reorg; limiti per client e per istanza (429), chain senza deploy (404); `LISTEN` perso che chiude gli stream e rifiuta i nuovi con 503. `test/updates.anvil.integration.test.ts`: mint vero, indexer vero come processo figlio, e un client con la sessione del compratore che riceve il blocco del mint, l'Index e la posizione, mentre uno senza sessione non riceve la posizione. Il client di test è `test/helpers/sse.ts`.
+**Stream shape.** `Content-Type: text/event-stream`, `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`. It opens with `retry: 5000` (pause suggested to the browser before reconnecting) and a comment. Every event has `event:` and JSON `data:`; no `id:`, because lost events aren't resent: on reconnection the front-end reads the state again with the normal routes. Every 20 s (`HEARTBEAT_MS`) a `: ping` comment, against proxies that close idle connections. CORS like the rest (only `FRONTEND_ORIGIN`, the front-end opens `EventSource` with `withCredentials` for the cookie). No `Origin` check: it's a GET that changes nothing. Outside the OpenAPI schema, like the probes: it isn't JSON.
+
+**Code.** `src/updates/hub.ts` (`UpdatesHub`: open streams, limits, block ranges, reading of changes and sessions), `src/updates/listener.ts` (`startBlockListener`: `pg` client, `LISTEN`, reconnection), `src/updates/route.ts` (`updatesRouter`, mounted in `createApp` under `/v1/:chainId` before the chain's JSON routes, with the builder's `checkChainId`). `index.ts` creates the hub and the listener; on stop it closes the listener and the streams before `server.close()`. `createApp` receives the hub in `deps.updates`; without it, the route answers 503.
+
+**Tests.** `test/updates.integration.test.ts` on the test DB with the real `LISTEN` and notices sent with `notifyBlockIndexed`: headers, CORS, `retry` and heartbeat; `block` and `index` (also from a price `NavSnapshot`); `position` and `notification` only to the group's session, and no longer after a logout or an unlink; close notices merged and block rewritten after a reorg; per-client and per-instance limits (429), chain without deploy (404); lost `LISTEN` that closes the streams and rejects new ones with 503; since 2026-12-12 the /48 cap, maximum duration and cutting off an HTTP client that never reads the socket. `test/updates.anvil.integration.test.ts`: real mint, real indexer as a child process, and a client with the buyer's session that receives the mint block, the Index and the position, while one without a session doesn't receive the position. The test client is `test/helpers/sse.ts`.
 

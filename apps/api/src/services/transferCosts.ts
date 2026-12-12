@@ -1,4 +1,4 @@
-// declareTransferCost (api.md §10; db.md, "Costo delle posizioni"): the purchase price of shares received from another
+// declareTransferCost (api.md §10; db.md, "Position cost"): the purchase price of shares received from another
 // person, declared with the session of the recipient or of its group. It changes only the PositionCost of the
 // recipient's group: the metrics of the Index never read it.
 import { lockPersonalCosts, recomputeCostsOfUsers, walletGroupOf, type PrismaClient } from "@oam/db";

@@ -18,7 +18,7 @@ import type { Metrics } from "./metrics.js";
 
 /**
  * Timeout of the block transaction. Prisma's default (5 s) is meant for database work only; the RPC reads
- * that handlers still make inside it (name(), symbol(), decimals) need room (indexer.md §4, "RPC e transazione").
+ * that handlers still make inside it (name(), symbol(), decimals) need room (indexer.md §4, "RPC and transaction").
  */
 export const BLOCK_TX_TIMEOUT_MS = 30_000;
 /** How long to wait for a pooled connection before the block transaction gives up. */
@@ -111,7 +111,7 @@ function where(log: LogLocation): string {
 
 /**
  * Adds to `logs` (one getLogs of the known contracts over a range ending at `to`) the logs of every Index created in them
- * (indexer.md §4, "Index creati a metà range"). An IndexCreated from an INDEX_MANAGER names an address that
+ * (indexer.md §4, "Index created mid-range"). An IndexCreated from an INDEX_MANAGER names an address that
  * the getLogs filter did not have yet: its logs from the creation block to `to` are requested in one more
  * getLogs, and in the creation block only those after the IndexCreated (higher logIndex) are kept.
  * Done before any block of the range is processed, so every RPC call stays outside the block transactions.
@@ -219,7 +219,7 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
     throw error;
   }
 
-  // The read of every feed at this block, before the transaction: it runs at every block (indexer.md §4, "RPC e transazione").
+  // The read of every feed at this block, before the transaction: it runs at every block (indexer.md §4, "RPC and transaction").
   const endOfBlock = await prepareEndOfBlock(prisma, deps.client, chainId, blockNumber, blockLogs);
 
   const decoded = blockLogs.filter((log): log is DecodedLog => log.kind === "decoded");
@@ -230,7 +230,7 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
   const result = await prisma.$transaction(
     async (tx) => {
       // First statement: the personal costs of this chain are recomputed at the end of the block, and an API write
-      // (link, unlink, price declaration) must not interleave with it (db.md, "Costo delle posizioni", "Concorrenza").
+      // (link, unlink, price declaration) must not interleave with it (db.md, "Position cost", "Concurrency").
       await lockPersonalCosts(tx, [chainId]);
       const blockInserted = await insertBlock(tx, chainId, block);
       const rawEventsInserted = await insertRawEvents(tx, chainId, block.timestamp, decoded);
@@ -303,7 +303,7 @@ export type RangeDeps = Omit<PipelineDeps, "contractKinds"> & {
   /** Blocks per eth_getLogs call (BATCH_SIZE). */
   batchSize: number;
   /**
-   * Asks the range to stop (SIGINT / SIGTERM, indexer.md §4 "Chiusura"). Checked only between two blocks and
+   * Asks the range to stop (SIGINT / SIGTERM, indexer.md §4 "Shutdown"). Checked only between two blocks and
    * before the getLogs of a chunk, never inside a block: the block being written always ends, committed or failed.
    */
   signal?: AbortSignal;

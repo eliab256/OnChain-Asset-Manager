@@ -1,4 +1,4 @@
-// Step 10 of localHelpers/indexer-roadmap.md: the IndexManager's actions (IndexActionLog), the caller matched by position
+// Indexer step 10: the IndexManager's actions (IndexActionLog), the caller matched by position
 // (db.md, "Abbinamento del `caller`"), IndexRebalanced (Rebalance SUCCESS, reserves) and IndexActionFailed with REBALANCE
 // (SKIPPED on Index__RebalanceNotNeeded). Real rebalances sent by the rebalancer keeper after moving a mock price, and a
 // batch that names the same Index twice. Needs anvil with the deployment of deployments/31337.json (make dev, or

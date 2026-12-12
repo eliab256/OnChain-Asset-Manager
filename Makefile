@@ -114,7 +114,7 @@ deploy-anvil: deploy-periphery deploy-index fund
 deploy-fork: fund deploy-periphery deploy-index
 
 # ─── Snapshot and dev environment ────────────────────────────────────────────
-# Anvil only: on the fork the Chainlink feeds go stale anyway (localHelpers/roadmap.md §6).
+# Anvil only: on the fork the Chainlink feeds go stale anyway.
 
 # Fresh anvil + deploy + fund, state saved to $(STATE_DIR)/31337.json. Port 8545 must be free.
 snapshot:

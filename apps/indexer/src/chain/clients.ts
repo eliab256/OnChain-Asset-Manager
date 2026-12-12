@@ -1,5 +1,5 @@
 // viem clients of the indexer. Every read goes through the HTTP client, which tries RPC_URL first and the
-// backup providers after it (indexer.md §2, "RPC di riserva"); the WebSocket client only announces new blocks
+// backup providers after it (indexer.md §2, "Backup RPCs"); the WebSocket client only announces new blocks
 // (indexer.md §4, "Live"). Nothing here touches the network: the startup checks are in providers.ts.
 import {
   createPublicClient,

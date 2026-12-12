@@ -26,7 +26,7 @@ const at = (block: { number: bigint; timestamp: Date }, txHash: string) => ({ bl
 
 /**
  * UPGRADE_SCHEDULED to the holders of every Index when the scheduled call is upgradeToAndCall on one of the three
- * proxies (db.md, "Notifiche"): an upgrade changes the code behind every Index, and the delay is the time to leave.
+ * proxies (db.md, "Notifications"): an upgrade changes the code behind every Index, and the delay is the time to leave.
  * Calldata that does not decode (an upgradeToAndCall with a broken payload) gives no notification: the call would revert.
  */
 async function notifyUpgradeScheduled(context: HandlerContext<"CallScheduled">): Promise<void> {

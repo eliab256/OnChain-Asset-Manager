@@ -1,5 +1,5 @@
 // Notification: one row per recipient wallet, written by the handler of the event that causes it, in the transaction
-// of the block (db.md, "Notifiche"). Unique on (chainId, recipient, type, dedupKey): a block processed again writes
+// of the block (db.md, "Notifications"). Unique on (chainId, recipient, type, dedupKey): a block processed again writes
 // nothing new, so the handlers call insertNotifications without checking whether their event row was new.
 import type { NotificationPayload, NotificationType } from "@oam/db";
 import type { Db } from "./db.js";
@@ -47,7 +47,7 @@ export async function insertNotifications(db: Db, input: NotificationInput): Pro
 
 /**
  * The holders of the given Indexes, or of every Index of the chain with "all": the wallets with Position.balance > 0
- * now, in the transaction of the block, so at the point of the log being applied (db.md, "Notifiche", "Holder").
+ * now, in the transaction of the block, so at the point of the log being applied (db.md, "Notifications", "Holders").
  * @returns Distinct wallets, lowercase, sorted.
  */
 export async function holdersOf(db: Db, chainId: number, indexes: readonly string[] | "all"): Promise<string[]> {
@@ -68,7 +68,7 @@ export async function holdersOf(db: Db, chainId: number, indexes: readonly strin
 /**
  * The holders touched by a price feed of `asset` (PRICE_FEED_PROPOSED, PRICE_FEED_STALE): those of the Indexes with the
  * asset as asset0 or asset1, or of every Index when the asset is USDC, whose price every mint and redeem reads but which
- * is never asset0 or asset1 (db.md, "Notifiche", "Feed di USDC").
+ * is never asset0 or asset1 (db.md, "Notifications", "USDC feed").
  * @param usdc USDC of the deployment (config.usdc of deployments/<chainId>.json), null on a chain without one.
  */
 export async function holdersOfAsset(db: Db, chainId: number, asset: string, usdc: string | null): Promise<string[]> {
@@ -87,8 +87,8 @@ const ofProposal = (chainId: number, wallet: string, txId: bigint) => ({
 });
 
 /**
- * Closes (read = true) the MultiSig notifications that the state of the proposal makes useless (db.md, "Notifiche",
- * "Chiusura delle notifiche del MultiSig"): once executed, every MULTISIG_TO_SIGN and MULTISIG_READY of it; before,
+ * Closes (read = true) the MultiSig notifications that the state of the proposal makes useless (db.md, "Notifications",
+ * "Closing the MultiSig notifications"): once executed, every MULTISIG_TO_SIGN and MULTISIG_READY of it; before,
  * the MULTISIG_TO_SIGN of the owners with an active confirmation. readAt stays null: it is the time a person read the
  * notification (the API sets it), and null with read = true marks a row closed by the indexer, which a rollback may
  * open again (reopenMultisigNotifications). Only rows still unread are touched.

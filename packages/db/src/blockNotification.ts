@@ -1,4 +1,4 @@
-// The notice of a block written by the indexer (db.md, "Avviso dei blocchi"): pg_notify on one channel, sent inside
+// The notice of a block written by the indexer (db.md, "Block notice"): pg_notify on one channel, sent inside
 // the block's transaction, so Postgres delivers it only at the commit and drops it on a rollback. The API listens to it
 // for its SSE streams (apps/api/api.md §12) and reads the data from the DB: the notice carries only the block.
 import type { Prisma } from "./generated/prisma/client.js";

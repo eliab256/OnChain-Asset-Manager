@@ -1,4 +1,4 @@
-// The rate limit on Postgres (api.md §7, "Accesso"; roadmap step 10): the three windows, the client key behind a proxy
+// The rate limit on Postgres (api.md §7, "Access"; roadmap step 10): the three windows, the client key behind a proxy
 // and for IPv6, the reset after a minute, and counters shared by two API instances on the same database.
 import type { PrismaClient } from "@oam/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -144,6 +144,36 @@ describe("rate limit", () => {
     clock = Date.UTC(2026, 11, 6, 16, 0, 0);
 
     expect(await statuses("/healthz", "192.0.2.10", 6)).toEqual([200, 200, 200, 200, 200, 200]);
+  });
+});
+
+describe("per-route limits of an IPv6 /48", () => {
+  // Generous generic limits, so only the per-route counters (2 per client, 2 × NETWORK_ROUTE_FACTOR per /48) answer.
+  const wide = { global: 1000, client: 100, network: 1000, nonce: 2, verify: 2, costWrite: 2, multisigSignature: 2 };
+  const db = useTestDatabase();
+  const { request } = useApp(db, { rateLimits: wide, now, trustProxy: 1 });
+  const from = (prefix: string, i: number) => ({ "x-forwarded-for": `${prefix}:${i.toString(16)}::1` });
+
+  it("counts the nonces of every /64 of a /48 together, at five times the per-client limit", async () => {
+    clock = Date.UTC(2026, 11, 6, 18, 0, 0);
+    const seen = [];
+    // Eleven different /64 of 2001:db8:a::/48, one nonce each: under the per-client limit, over the /48 one at the 11th.
+    for (let i = 0; i < 11; i += 1) seen.push((await request("/v1/siwe/nonce", { headers: from("2001:db8:a", i) })).status);
+
+    expect(seen).toEqual([...Array<number>(10).fill(200), 429]);
+    expect((await request("/v1/siwe/nonce", { headers: from("2001:db8:b", 0) })).status).toBe(200);
+  });
+
+  it("counts the writes that take the cost lock per /48 too", async () => {
+    clock = Date.UTC(2026, 11, 6, 18, 30, 0);
+    const seen = [];
+    for (let i = 0; i < 11; i += 1) {
+      const res = await request("/v1/wallet-links", { method: "POST", headers: { "content-type": "application/json", ...from("2001:db8:c", i) }, body: JSON.stringify({}) });
+      seen.push(res.status);
+    }
+
+    // Refused by the route (no wallets) ten times, then by the /48 counter.
+    expect(seen).toEqual([...Array<number>(10).fill(400), 429]);
   });
 });
 

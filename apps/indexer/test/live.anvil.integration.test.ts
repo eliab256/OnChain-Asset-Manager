@@ -1,4 +1,4 @@
-// Part 6 of step 5 of localHelpers/indexer-roadmap.md: the whole indexer, as `npm start` runs it, against anvil. The
+// Part 6 of indexer step 5: the whole indexer, as `npm start` runs it, against anvil. The
 // indexer is a child process (src/index.ts), so the live loop, SIGINT and the exit code are the real ones. A mint
 // made with the SDK while it runs must reach RawEvent at once via WebSocket and, without RPC_WS_URL, within
 // POLL_INTERVAL_MS; Ctrl-C and a restart must resume from the checkpoint with no gap and no duplicate.

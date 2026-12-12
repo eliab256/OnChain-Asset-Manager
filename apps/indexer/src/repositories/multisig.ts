@@ -1,4 +1,4 @@
-// The MultiSig tables (db.md, "Evento → tabella", "Firme del MultiSig", "Reorg" points 2 and 4; roadmap step 15):
+// The MultiSig tables (db.md, "Event → table", "MultiSig signatures", "Reorg" points 2 and 4; roadmap step 15):
 // MultisigWallet (one row per wallet, from MultiSigInitialized), MultisigTransaction (one per proposal), the current
 // state MultisigConfirmation (one per owner and proposal), and the status of MultisigSignature, whose rows the API
 // writes (off-chain signatures) and the indexer only moves between VALID, USED, INVALIDATED and ARCHIVED.

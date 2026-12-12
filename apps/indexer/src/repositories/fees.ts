@@ -1,4 +1,4 @@
-// FeeCollection: one row per FeesCollected (db.md, "Evento → tabella", "Controllo sulle fee"; roadmap step 11).
+// FeeCollection: one row per FeesCollected (db.md, "Event → table", "Fee check"; roadmap step 11).
 import type { Db } from "./db.js";
 import type { EventLocation } from "./events.js";
 

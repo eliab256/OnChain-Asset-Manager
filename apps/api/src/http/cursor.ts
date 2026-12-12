@@ -1,4 +1,4 @@
-// Cursors of the paginated lists (api.md §7, "Paginazione"). A cursor is base64url of JSON { k, f }: `k` is the sort
+// Cursors of the paginated lists (api.md §7, "Pagination"). A cursor is base64url of JSON { k, f }: `k` is the sort
 // key of the last row returned, `f` a fingerprint of the filters of the request that made it. The cursor is opaque but
 // not signed: a forged key only moves the page to another point of public data, and it is validated like any input.
 // A cursor reused with other filters, or not decodable, answers 400 INVALID_CURSOR, never 500.

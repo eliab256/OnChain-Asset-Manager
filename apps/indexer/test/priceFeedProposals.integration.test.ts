@@ -1,4 +1,4 @@
-// Step 12 of localHelpers/indexer-roadmap.md with a fake node: the life of a PriceFeedProposal (overwrite, explicit
+// Indexer step 12 with a fake node: the life of a PriceFeedProposal (overwrite, explicit
 // cancel, expiry, reopening on a reorg), with block timestamps chosen by the test. No PriceFeed row exists, so the
 // read at the end of each block makes no call (the fake node serves no eth_call); a PriceFeedUpdated for that asset
 // shows the IndexerError of an unknown feed.

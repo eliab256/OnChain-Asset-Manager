@@ -43,7 +43,7 @@ type NotifyContext = {
 };
 
 /**
- * Writes a notification caused by the handler's log, keyed by it (db.md, "Notifiche"), to `recipients`. Only on a
+ * Writes a notification caused by the handler's log, keyed by it (db.md, "Notifications"), to `recipients`. Only on a
  * block written for the first time: processed again, the holders read now would be those at the end of the block, and
  * a holder who joined after this log would get a row with a key the first pass never wrote.
  */

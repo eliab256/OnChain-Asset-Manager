@@ -7,6 +7,7 @@ import { keccak256, toHex, zeroHash, type Address, type Hex } from "viem";
 import type { ChainClient } from "../chain.js";
 import { afterEvent, EVENT_ORDER, type EventKey } from "../http/events.js";
 import { ApiError } from "../http/problem.js";
+import { blockReadCache, checkpointOf } from "./blockReadCache.js";
 import { getChainNow } from "./chainTime.js";
 import { decodeReason } from "./history.js";
 
@@ -118,11 +119,21 @@ export async function multisigOf(prisma: PrismaClient, chainId: SupportedChainId
   return { address, requiredConfirmations: wallet?.requiredConfirmations ?? null, owners };
 }
 
+/**
+ * ETH balance of the MultiSig at the indexer's checkpoint (latest before the first block), cached per block
+ * (api.md §11, "RPC reads per block"): a hundred requests on one block cost one RPC read.
+ */
+async function readBalance(prisma: PrismaClient, client: ChainClient, chainId: SupportedChainId, address: string): Promise<bigint> {
+  const checkpoint = await checkpointOf(prisma, chainId);
+  if (checkpoint === null) return client.getBalance({ address: address as Address });
+  return blockReadCache.get(chainId, checkpoint, `balance:${address}`, () => client.getBalance({ address: address as Address, blockNumber: checkpoint.number }));
+}
+
 /** ETH balance of the MultiSig over RPC; 503 RPC_UNAVAILABLE without a client or when the RPC fails. */
-async function multisigBalance(client: ChainClient | undefined, address: string): Promise<bigint> {
+async function multisigBalance(prisma: PrismaClient, client: ChainClient | undefined, chainId: SupportedChainId, address: string): Promise<bigint> {
   if (client === undefined) throw new ApiError("RPC_UNAVAILABLE", "No RPC configured for this chain");
   try {
-    return await client.getBalance({ address: address as Address });
+    return await readBalance(prisma, client, chainId, address);
   } catch {
     throw new ApiError("RPC_UNAVAILABLE", "The RPC did not answer");
   }
@@ -133,7 +144,7 @@ export async function getMultisigInfo(prisma: PrismaClient, client: ChainClient 
   const [transactionCount, pendingCount, balanceWei] = await Promise.all([
     prisma.multisigTransaction.count({ where: { chainId, wallet: multisig.address } }),
     prisma.multisigTransaction.count({ where: { chainId, wallet: multisig.address, executed: false } }),
-    multisigBalance(client, multisig.address),
+    multisigBalance(prisma, client, chainId, multisig.address),
   ]);
   return { address: multisig.address, owners: multisig.owners, requiredConfirmations: multisig.requiredConfirmations ?? 0, transactionCount, pendingCount, balanceWei };
 }
@@ -147,7 +158,7 @@ type TxRow = Prisma.MultisigTransactionGetPayload<object>;
 export const FUNDABLE_BALANCE_TIMEOUT_MS = 1_000;
 
 /** The ETH balance of `wallet`, or null without an RPC, on an RPC error, or after FUNDABLE_BALANCE_TIMEOUT_MS. */
-async function balanceForFlag(client: ChainClient | undefined, wallet: string): Promise<bigint | null> {
+async function balanceForFlag(prisma: PrismaClient, client: ChainClient | undefined, chainId: SupportedChainId, wallet: string): Promise<bigint | null> {
   if (client === undefined) return null;
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => {
@@ -155,7 +166,7 @@ async function balanceForFlag(client: ChainClient | undefined, wallet: string): 
   });
   try {
     // The request left behind on a timeout ends on its own within the client's RPC_TIMEOUT_MS.
-    return await Promise.race([client.getBalance({ address: wallet as Address }).catch(() => null), timeout]);
+    return await Promise.race([readBalance(prisma, client, chainId, wallet).catch(() => null), timeout]);
   } finally {
     clearTimeout(timer);
   }
@@ -164,7 +175,7 @@ async function balanceForFlag(client: ChainClient | undefined, wallet: string): 
 export async function describeTransactions(prisma: PrismaClient, client: ChainClient | undefined, chainId: SupportedChainId, rows: TxRow[], required: number, wallet: string) {
   // The balance is only for the `fundable` flag: without an RPC, if it fails or if it is slow, the list still answers, with null.
   const [balance, signatures] = await Promise.all([
-    balanceForFlag(client, wallet),
+    balanceForFlag(prisma, client, chainId, wallet),
     prisma.multisigSignature.groupBy({
       by: ["txId"],
       where: { chainId, wallet, status: "VALID", txId: { in: rows.map((row) => row.txId) } },

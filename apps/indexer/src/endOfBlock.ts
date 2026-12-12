@@ -1,6 +1,6 @@
 // The steps at the end of every block (indexer.md §4, "processBlock"; roadmap steps 11 and 12), split in two:
 // - prepareEndOfBlock, before the block's transaction: the RPC read of every feed (one multicall), because it runs at
-//   every block and must not hold a DB connection while it waits on the node (indexer.md §4, "RPC e transazione");
+//   every block and must not hold a DB connection while it waits on the node (indexer.md §4, "RPC and transaction");
 // - runEndOfBlock, inside the transaction after every handler: expired proposals, the new rounds (PricePoint and
 //   PriceFeed.last*), the NavSnapshot of every Index whose reserves, supply or prices changed in the block, and the
 //   personal cost (PositionCost, TransferCost) of every wallet group the block touched (roadmap step 13), and the
@@ -104,7 +104,7 @@ export async function runEndOfBlock(db: Db, chainId: number, block: BlockHeader,
 }
 
 /**
- * PRICE_FEED_STALE (db.md, "Notifiche"): a feed is stale when timestamp of the block − lastUpdatedAt > maxDelay, with
+ * PRICE_FEED_STALE (db.md, "Notifications"): a feed is stale when timestamp of the block − lastUpdatedAt > maxDelay, with
  * the block's time, never the server's, so a block processed again gives the same key. After the new rounds, so a round
  * read in this block counts. dedupKey "stale:<feed>:<lastUpdatedAt in seconds>": one notification per stale round, at
  * the first block that sees it stale, to the holders of that block; a new round that goes stale again is a new key.

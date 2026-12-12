@@ -57,7 +57,7 @@ export async function getPublicPositions(prisma: PrismaClient, chainId: number, 
           ? null
           : {
               sharePriceUsd: snapshot.sharePriceUsd,
-              // The formula of db.md, "PnL di un wallet": shares (18 decimals) × USD per share (18) / 10^18, rounded down.
+              // The formula of db.md, "PnL of a wallet": shares (18 decimals) × USD per share (18) / 10^18, rounded down.
               valueUsd: valueAt(big(row.balance), snapshot.sharePriceUsd),
               block: snapshot.blockNumber,
               timestamp: snapshot.timestamp,
@@ -68,7 +68,7 @@ export async function getPublicPositions(prisma: PrismaClient, chainId: number, 
 
 const big = (value: Prisma.Decimal): bigint => BigInt(value.toFixed());
 
-/** The formula of db.md, "PnL di un wallet": shares (18 decimals) × USD per share (18) / 10^18, rounded down. */
+/** The formula of db.md, "PnL of a wallet": shares (18 decimals) × USD per share (18) / 10^18, rounded down. */
 function valueAt(shares: bigint, sharePriceUsd: Prisma.Decimal): bigint {
   return (shares * big(sharePriceUsd)) / SCALE_18;
 }

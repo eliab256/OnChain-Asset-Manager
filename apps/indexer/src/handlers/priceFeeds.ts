@@ -1,4 +1,4 @@
-// Handlers of the PriceFeedManager events (roadmap step 12; db.md, "Evento → tabella", "Proposte scadute", "Proposte
+// Handlers of the PriceFeedManager events (roadmap step 12; db.md, "Event → table", "Expired proposals", "Proposte
 // sovrascritte"). PriceFeed holds the feed of each asset; a feed change goes through a PriceFeedProposal with the same
 // life as a WeightProposal (2 days of delay, 3 of execution, overwritten when a new proposal follows in the tx). The
 // prices themselves come from the read at every block (endOfBlock.ts), not from these events.
@@ -14,7 +14,7 @@ import { notifyFromLog, usdcOf } from "./common.js";
 import type { Handler, HandlerContext } from "./types.js";
 
 /**
- * decimals() of the feed at the block. A secondary read (indexer.md §5, "Errori"): if it fails the row keeps decimals
+ * decimals() of the feed at the block. A secondary read (indexer.md §5, "Errors"): if it fails the row keeps decimals
  * null, an IndexerError row says so, and the block goes on; the NAV of that asset is then skipped with its own error.
  */
 async function decimalsOf(context: HandlerContext<"PriceFeedRegistered"> | HandlerContext<"PriceFeedUpdated">, feed: string): Promise<number | null> {

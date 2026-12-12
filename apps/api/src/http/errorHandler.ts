@@ -75,7 +75,7 @@ export const DB_RETRY_AFTER_S = 5;
 /** At most one log line per this many ms while the database is down: every request fails, the log must not. */
 const DB_WARN_INTERVAL_MS = 30_000;
 /**
- * State of the log only, never of an answer (api.md §1, "Nessuno stato nel processo"): when the last warn was written
+ * State of the log only, never of an answer (api.md §1, "No state in the process"): when the last warn was written
  * and how many requests were refused since.
  */
 const dbWarn = { lastAt: Number.NEGATIVE_INFINITY, suppressed: 0 };

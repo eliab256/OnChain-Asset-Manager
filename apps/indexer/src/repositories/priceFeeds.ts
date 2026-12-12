@@ -1,5 +1,5 @@
 // PriceFeed (one row per asset: the Chainlink proxy registered in the PriceFeedManager and the last round seen) and
-// PricePoint (one row per round seen), roadmap step 12; db.md "Prezzi". The rounds come from the read at every block.
+// PricePoint (one row per round seen), roadmap step 12; db.md "Prices". The rounds come from the read at every block.
 import type { Db } from "./db.js";
 
 export type PriceFeedRow = {

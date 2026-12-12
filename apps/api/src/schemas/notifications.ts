@@ -1,6 +1,6 @@
-// Schemas of the notifications (api.md §7, table "Utente"; db.md, "Notifiche"; roadmap step 11). The payload is the
+// Schemas of the notifications (api.md §7, table "User"; db.md, "Notifications"; roadmap step 11). The payload is the
 // Json written by the indexer, typed in @oam/db as NotificationPayload: here it gets one zod schema per type, so that
-// the OpenAPI document describes every shape. The enum is the API's own (api.md §7, "Enum"); the checks at the bottom
+// the OpenAPI document describes every shape. The enum is the API's own (api.md §7, "Enums"); the checks at the bottom
 // fail to compile when a NotificationType of Prisma has no schema here or a schema drifts from @oam/db's type.
 import type { NotificationPayloadOf, NotificationType } from "@oam/db";
 import { z } from "zod";

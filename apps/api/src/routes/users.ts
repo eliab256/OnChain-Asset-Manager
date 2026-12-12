@@ -1,4 +1,4 @@
-// Routes of an address (api.md §7, table "Utente").
+// Routes of an address (api.md §7, table "User").
 import { z } from "zod";
 import { checkRange, eventCursorKey, eventKeyOf, timeRangeQuery } from "../http/events.js";
 import { listRoute, resourceRoute } from "../http/route.js";

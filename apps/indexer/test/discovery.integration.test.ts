@@ -1,4 +1,4 @@
-// Index discovered during a range (indexer-roadmap.md step 4, indexer.md §4 "Index creati a metà range"):
+// Index discovered during a range (indexer step 4, indexer.md §4 "Index created mid-range"):
 // the IndexCreated handler registers the Index and processRange requests its logs of the same chunk,
 // before processing it. Fake node and test database, no anvil.
 import { ContractKind } from "@oam/db";

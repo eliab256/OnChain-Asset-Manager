@@ -1,7 +1,7 @@
 // Reorg (db.md, "Reorg"; indexer.md §6): walk back to the last block that the DB and the node agree on, then roll
 // back everything after it in one database transaction. Called by processRange when processBlock finds a parentHash
 // or a stored hash that does not match (ParentHashMismatchError, StoredBlockMismatchError).
-// Every RPC read happens in the walk, before the transaction opens (indexer.md §4, "RPC e transazione").
+// Every RPC read happens in the walk, before the transaction opens (indexer.md §4, "RPC and transaction").
 import type { PrismaClient } from "@oam/db";
 import { multiSigWalletAbi } from "@oam/abi";
 import { erc20Abi, type Address, type PublicClient } from "viem";
@@ -24,7 +24,7 @@ export const ROLLBACK_TX_MAX_WAIT_MS = 10_000;
 
 /**
  * Blocks below the head taken as final when the node does not answer the "finalized" tag: two epochs of Ethereum,
- * what a healthy mainnet finalizes. Used only with the finality limit on (indexer.md §6, "Limite di finalità").
+ * what a healthy mainnet finalizes. Used only with the finality limit on (indexer.md §6, "Finality limit").
  */
 export const FALLBACK_FINALITY_DEPTH = 64n;
 
@@ -60,7 +60,7 @@ export class NoCommonAncestorError extends Error {
 }
 
 /**
- * Thrown when the common block would be below the chain's finalized block (indexer.md §6, "Limite di finalità").
+ * Thrown when the common block would be below the chain's finalized block (indexer.md §6, "Finality limit").
  * Finalized blocks do not change without a consensus failure, so the likely cause is the provider: a node on a wrong
  * branch, out of sync, or another network behind the same URL. Rolling back would delete correct rows to follow it,
  * so nothing is deleted and the indexer stops for a person to look (change provider, or reindex from scratch).
@@ -237,7 +237,7 @@ export async function rollbackReorg(deps: ReorgDeps, detectedAt: bigint): Promis
 }
 
 /**
- * Checks a head below the checkpoint (indexer.md §6, "Chain più corta del checkpoint"). Equal hashes at `head` mean a
+ * Checks a head below the checkpoint (indexer.md §6, "Chain shorter than the checkpoint"). Equal hashes at `head` mean a
  * provider behind on the same chain: nothing to do. Different hashes mean the chain was rewound under the checkpoint
  * (a node rewound with evm_revert, or a backup provider on another branch): no block after the checkpoint would ever
  * show the reorg until the chain grows past it, so the rollback starts here, as if block head + 1 had failed its check.

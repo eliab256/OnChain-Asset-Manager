@@ -1,4 +1,4 @@
-// The parts of the runner that read the DB and the head (indexer-roadmap.md step 5, part 4): one catch-up round
+// The parts of the runner that read the DB and the head (indexer step 5, part 4): one catch-up round
 // (catchUpRound) and the tolerance of backfill for a head a few blocks below the checkpoint. Fake node and test DB.
 // The rules of createCatchUp itself (one round at a time, retries, stop) are unit-tested in src/runner.test.ts.
 import type { Address } from "viem";

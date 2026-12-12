@@ -15,7 +15,7 @@ import type { RouteLimit, RouteLimiter } from "./rateLimit.js";
 import { blockNumberString, paginationQuery } from "./schemas.js";
 import { clearSessionCookie, setSessionCookie, type SessionInfo } from "./session.js";
 
-/** Who may call a route (api.md §7, "Accesso"). `signature` routes check the signature in their handler. */
+/** Who may call a route (api.md §7, "Access"). `signature` routes check the signature in their handler. */
 export type Access = "public" | "session" | "signature";
 export type Method = "get" | "post" | "delete";
 /** `chain`: under /v1/{chainId}, with chainId and indexedBlock in meta. `global`: under /v1, valid on every chain. */
@@ -43,7 +43,7 @@ type Parsed<T extends Shape> = z.output<z.ZodObject<T>>;
 type Input<P extends Shape, Q extends Shape, B extends Shape> = { params: Parsed<P>; query: Parsed<Q>; body: Parsed<B> };
 
 type BaseSpec<S extends Scope, P extends Shape, Q extends Shape, B extends Shape> = {
-  /** The name of the entry in localHelpers/apis.md (getIndex, listIndexes…): operationId of the OpenAPI document. */
+  /** The name of the entry in docs/apis.md (getIndex, listIndexes…): operationId of the OpenAPI document. */
   operationId: string;
   summary: string;
   method: Method;
@@ -129,7 +129,7 @@ export type RouteDefinition = {
   handle: (req: Request, ctx: RouteContext<Scope> & { chainId?: SupportedChainId }) => Promise<unknown>;
 };
 
-/** meta of a chain route: the chain and the block the data reach (api.md §7, "Busta"). */
+/** meta of a chain route: the chain and the block the data reach (api.md §7, "Envelope"). */
 const ChainMeta = z.object({
   chainId: z.number().int().meta({ description: "Chain id of the path" }),
   indexedBlock: blockNumberString.nullable().meta({

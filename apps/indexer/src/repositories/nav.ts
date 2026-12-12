@@ -1,5 +1,5 @@
 // NavSnapshot: one row per Index and per block in which its reserves, its supply or one of its prices changed (db.md,
-// "Prezzi" and the paragraph after "Controllo sulle fee"; roadmap step 12). Written at the end of the block.
+// "Prices" and the paragraph after "Fee check"; roadmap step 12). Written at the end of the block.
 import type { NavTrigger } from "@oam/db";
 import type { Db } from "./db.js";
 

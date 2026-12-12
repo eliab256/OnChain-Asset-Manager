@@ -1,4 +1,4 @@
-// Output schemas of admin and governance (api.md §7, table "Admin e governance"; roadmap step 8).
+// Output schemas of admin and governance (api.md §7, table "Admin and governance"; roadmap step 8).
 import { z } from "zod";
 import { eventFields } from "../http/events.js";
 import { addressOut, blockNumberString, IndexActionName, intString, isoDate, txHashOut, uintString } from "../http/schemas.js";

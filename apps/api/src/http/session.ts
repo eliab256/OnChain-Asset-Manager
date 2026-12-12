@@ -1,4 +1,4 @@
-// The session cookie (api.md §7 and localHelpers/apis.md, "Nota sull'autenticazione"). The cookie carries a random
+// The session cookie (api.md §7 and docs/apis.md, "Note on authentication"). The cookie carries a random
 // token; the DB keeps only its SHA-256 (Session.tokenHash), so a copy of the DB opens no session. The cookie is
 // __Host-oam_session: the prefix forces Secure, Path=/ and no Domain, so a subdomain cannot overwrite it. Browsers treat
 // http://localhost as a secure context, so the Secure cookie works in development too.

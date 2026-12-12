@@ -1,5 +1,5 @@
 // The Json of Notification.payload, typed: written by the indexer, read by the API and the front-end (db.md,
-// "Notifiche"). One shape per NotificationType, with the type repeated inside so that a payload read on its own
+// "Notifications"). One shape per NotificationType, with the type repeated inside so that a payload read on its own
 // can be narrowed. The mapped type fails to compile when a NotificationType has no payload.
 //
 // Units: uint256 amounts as decimal strings (Json has no bigint), timestamps as Unix seconds, addresses in lowercase,

@@ -1,5 +1,5 @@
 // Handlers of the events of an Index (indexer.md §5): the buy flow of step 6 and the seed, redeem and allowances of
-// step 9 of localHelpers/indexer-roadmap.md. In a seed or a mint the Index emits Transfer(0, user) first and
+// indexer step 9. In a seed or a mint the Index emits Transfer(0, user) first and
 // IndexInitialized / SharesMinted after it; in a redeem Transfer(user, 0) and then SharesBurned, in the same
 // transaction. Transfer moves the shares (Position.balance, totalSupply, holderCount); the other event records the
 // trade, what the user paid or received, and the reserves.
@@ -26,7 +26,7 @@ export function holderCountChange({ before, after }: BalanceChange): number {
 }
 
 /**
- * TRADE_CONFIRMED for the user of a SharesMinted or SharesBurned (db.md, "Notifiche"), keyed by the log.
+ * TRADE_CONFIRMED for the user of a SharesMinted or SharesBurned (db.md, "Notifications"), keyed by the log.
  */
 async function notifyTradeConfirmed(
   context: HandlerContext<"SharesMinted"> | HandlerContext<"SharesBurned">,

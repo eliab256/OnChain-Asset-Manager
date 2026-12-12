@@ -1,4 +1,4 @@
-// CORS for the front-end only (api.md §7, "Accesso"): the browser may read an answer, with the session cookie, only
+// CORS for the front-end only (api.md §7, "Access"): the browser may read an answer, with the session cookie, only
 // from FRONTEND_ORIGIN. Any other origin gets no CORS header, so its browser blocks the answer and, for a request that
 // needs a preflight (a JSON POST), never sends it. The CSRF check of the writes (Origin on every write with the
 // cookie) is a separate middleware, because a plain HTML form is not subject to CORS.

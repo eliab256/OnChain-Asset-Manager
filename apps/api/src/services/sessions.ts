@@ -1,4 +1,4 @@
-// SIWE nonces and sessions (roadmap step 10, db.md "Sessioni (SIWE)"). Sessions are off-chain: their clock is the
+// SIWE nonces and sessions (roadmap step 10, db.md "Sessions (SIWE)"). Sessions are off-chain: their clock is the
 // server's, unlike the chain rules of chainTime.ts.
 import { randomBytes } from "node:crypto";
 import type { PrismaClient } from "@oam/db";

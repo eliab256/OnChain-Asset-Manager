@@ -1,4 +1,4 @@
-// Step 14 of localHelpers/indexer-roadmap.md: RoleMember from RoleGranted / RoleRevoked of the IndexManager and of the
+// Indexer step 14: RoleMember from RoleGranted / RoleRevoked of the IndexManager and of the
 // TimelockController, against anvil: the roles of the deploy, a grant and a revoke sent by the MultiSig (impersonated,
 // it holds DEFAULT_ADMIN_ROLE), and a reorg that cancels a revoke. Needs anvil with the deployment of
 // deployments/31337.json (make dev, or anvil --load-state .anvil/31337.json); the transactions are reverted at the end.

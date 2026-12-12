@@ -1,7 +1,7 @@
 // IndexerError: the log of problems the indexer met and went past (or stopped on).
 // Rows are never deleted, not even by a reorg (db.md, "Reorg", point 6).
 //
-// Every row has the same three parts (indexer.md §5, "Errori"): the block (blockNumber), the kind (one of
+// Every row has the same three parts (indexer.md §5, "Errors"): the block (blockNumber), the kind (one of
 // INDEXER_ERROR_KINDS, what the metrics count) and the context (where: logContext for an error caused by a log, the
 // subject alone otherwise), plus a free message for a person.
 import type { Db } from "./db.js";

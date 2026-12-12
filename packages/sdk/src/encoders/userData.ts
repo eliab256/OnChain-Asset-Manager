@@ -1,4 +1,4 @@
-// EIP-712 typed data of the personal data the backend keeps off-chain (apis.md: linkWallets, declareTransferCost;
+// EIP-712 typed data of the personal data the backend keeps off-chain (docs/apis.md: linkWallets, declareTransferCost;
 // apps/api/api.md §10). No contract verifies them: the domain has no verifyingContract, and the API checks the
 // signatures by ECDSA recovery. Built here so that the front-end that asks for the signature and the API that checks it
 // hash the same struct.

@@ -1,4 +1,4 @@
-// Data of the envelope's meta (api.md §7, "Busta").
+// Data of the envelope's meta (api.md §7, "Envelope").
 import type { PrismaClient } from "@oam/db";
 
 /**

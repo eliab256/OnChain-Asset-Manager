@@ -6,7 +6,7 @@ import { afterEvent, EVENT_ORDER, timeWhere, type EventKey } from "../http/event
 import { ApiError } from "../http/problem.js";
 import { requireIndex } from "./indexes.js";
 
-/** api.md §7, "Serie storiche": past this the client widens the interval or narrows the range. */
+/** api.md §7, "Time series": past this the client widens the interval or narrows the range. */
 export const MAX_SERIES_POINTS = 1000;
 export const SERIES_INTERVALS = ["1h", "1d", "1w"] as const;
 export type SeriesInterval = (typeof SERIES_INTERVALS)[number];

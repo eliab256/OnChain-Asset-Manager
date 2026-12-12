@@ -1,4 +1,4 @@
-// Step 16 of localHelpers/indexer-roadmap.md with a fake node: an Upgraded after the creation with no CallExecuted of
+// Indexer step 16 with a fake node: an Upgraded after the creation with no CallExecuted of
 // the Timelock (an IndexerError, and getUpgrader() cannot be read: the fake node serves no eth_call), and a reorg that
 // cancels the second schedule of a cancelled id, which must bring the row back to its first cycle. The real handlers run.
 import { swapManagerAbi, timelockControllerAbi } from "@oam/abi";

@@ -1,4 +1,4 @@
-// Step 8 of localHelpers/indexer-roadmap.md, the replay as a general check: backfill, dump, empty the database, backfill
+// Indexer step 8, the replay as a general check: backfill, dump, empty the database, backfill
 // again and compare. The dump (helpers/dump.ts) reads every chain-state table of the schema, so each later step is
 // covered as soon as its handlers write rows; what a step adds here is chain activity in the scenario below (a redeem,
 // a rebalance, a fee collection...). Needs anvil with the deployment of deployments/31337.json (make dev, or

@@ -1,4 +1,4 @@
-// Event tables of the IndexManager's actions (db.md, "Evento → tabella"; roadmap step 10): IndexActionLog, one row per
+// Event tables of the IndexManager's actions (db.md, "Event → table"; roadmap step 10): IndexActionLog, one row per
 // IndexActionTriggered / IndexActionFailed, and Rebalance, one row per rebalance attempt (IndexRebalanced, and
 // IndexActionFailed with REBALANCE). Unique on (chainId, txHash, logIndex); the insert says whether the row is new.
 import type { IndexAction, RebalanceOrigin, RebalanceOutcome } from "@oam/db";

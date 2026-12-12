@@ -1,4 +1,4 @@
-// Contract: the addresses the indexer listens to, with their kind (indexer.md §3, "Dispatch degli handler").
+// Contract: the addresses the indexer listens to, with their kind (indexer.md §3, "Handler dispatch").
 import { ContractKind } from "@oam/db";
 import type { Db } from "./db.js";
 

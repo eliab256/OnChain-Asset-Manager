@@ -1,4 +1,4 @@
-// Routes of admin and governance (api.md §7, table "Admin e governance"; roadmap step 8). Public: they show chain data.
+// Routes of admin and governance (api.md §7, table "Admin and governance"; roadmap step 8). Public: they show chain data.
 import { z } from "zod";
 import { eventCursorKey, eventKeyOf } from "../http/events.js";
 import { listRoute, resourceRoute } from "../http/route.js";

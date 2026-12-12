@@ -833,7 +833,7 @@ model ProxyUpgrade {
 
 // ─── Sessions (SIWE) ─────────────────────────────────────────────────────────
 // Off-chain, written by the API, never touched by a reorg. Chain data stays public; personal off-chain data
-// (linked wallets, declared prices, PositionCost, notifications) needs a session. See localHelpers/apis.md.
+// (linked wallets, declared prices, PositionCost, notifications) needs a session. See docs/apis.md.
 
 /// SIWE (EIP-4361) nonces issued by getSiweNonce. Single use: verifySiwe deletes the row.
 model SiweNonce {
@@ -844,7 +844,7 @@ model SiweNonce {
   @@index([expiresAt])
 }
 
-/// Fixed-window request counters of the API rate limit (apps/api/api.md §7, "Accesso"), shared by every API instance.
+/// Fixed-window request counters of the API rate limit (apps/api/api.md §7, "Access"), shared by every API instance.
 /// One row per key and minute, incremented by one atomic INSERT … ON CONFLICT … DO UPDATE per request.
 model RateLimitCounter {
   /// "global", "client:<IPv4 or IPv6 /64 prefix>", "net48:<IPv6 /48 prefix>", "nonce:<client>" and "verify:<client>"
