@@ -7,7 +7,7 @@ Helper dei test d'integrazione condivisi da indexer, API e, dalla Fase 7, keeper
 | `database.ts` | `testDatabaseUrl(envFile, label)` (con `assertTestDatabaseUrl` di `@oam/node-utils`: nome che finisce in `_test`, diverso da `DATABASE_URL`), `migrateTestDatabase(url)` per il setup globale, `resetDatabase(prisma)` |
 | `hooks.ts` | `useTestDatabase(url)`: client per file, tabelle svuotate prima di ogni test, chiusura alla fine. Sottopercorso `@oam/test-utils/hooks` |
 | `anvil.ts` | `ANVIL_CHAIN_ID`, `testRpcUrl(envFile)`, `probeAnvil(url)` per saltare le suite senza anvil |
-| `mint.ts` | `prepareMint(rpcUrl)`: mint, redeem, trasferimenti, movimenti di prezzo e chiamate dei keeper su anvil puro, con i mock rinfrescati |
+| `mint.ts` | `prepareMint(rpcUrl)`: mint, redeem, trasferimenti, movimenti di prezzo e chiamate dei keeper su anvil puro, con i mock rinfrescati; `signTypedData(who, typedData)` firma typed data EIP-712 con la chiave di un compratore, senza transazioni (dal 2026-12-10, per `LinkWallets` nei test dell'API) |
 | `multisig.ts` | `multiSigDriver(rpcUrl)`: il MultiSig di anvil guidato dai suoi owner, con le firme EIP-712 di conferma |
 
 Regole:

@@ -16,7 +16,7 @@ import { reopenPriceFeedProposalsAfter, reopenWeightProposalsAfter } from "./pro
 import type { StoredBlock } from "./blocks.js";
 import { setCheckpoint } from "./checkpoint.js";
 import type { Db } from "./db.js";
-import { recomputeCostsOfUsers } from "@oam/db";
+import { lockPersonalCosts, recomputeCostsOfUsers } from "@oam/db";
 import { recomputeIndexState } from "./state.js";
 import { reopenMultisigNotifications } from "./notifications.js";
 
@@ -114,6 +114,9 @@ export async function rollbackAfter(
   feedsAtCommon: readonly FeedConfig[] = [],
   signatures: { toCheck: readonly SignatureToCheck[]; nonces: ReadonlyMap<bigint, bigint> } = { toCheck: [], nonces: new Map() },
 ): Promise<RollbackSummary> {
+  // First statement: the deletes below lock TransferCost rows, and the recompute takes this lock at the end. Taken late,
+  // an API write holding it and waiting on one of those rows would deadlock with us (db.md, "Costo delle posizioni").
+  await lockPersonalCosts(db, [chainId]);
   const after = { chainId, blockNumber: { gt: common.number } };
   const touched = await touchedAfter(db, chainId, common.number);
   // Read now: the ids come from the Timelock events after the common block, which the cut of RawEvent removes.

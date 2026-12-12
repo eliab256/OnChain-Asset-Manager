@@ -144,12 +144,12 @@ L'esito per Index di un batch non si salva qui: si legge da `IndexActionLog` con
 Lo schema ha tre livelli:
 
 - **dati della chain**: tutte le tabelle derivate dagli eventi, `Position` compresa (saldo e totali di USDC, shares e fee). Sono l'unica fonte delle metriche dell'index;
-- **input degli utenti**, off-chain, scritti dall'API dopo aver verificato una firma EIP-712: `WalletGroup` e `WalletLink` (wallet della stessa persona), `TransferCostDeclaration` (prezzo di acquisto dichiarato da chi riceve shares da un'altra persona);
+- **input degli utenti**, off-chain, scritti dall'API: `WalletGroup` e `WalletLink` (wallet della stessa persona, dopo la verifica delle firme EIP-712 `LinkWallets` dei due wallet, solo EOA dal 2026-12-10), `TransferCostDeclaration` (prezzo di acquisto dichiarato da chi riceve shares da un'altra persona, con la sessione del destinatario o del suo gruppo; la firma `DeclareTransferCost` è facoltativa e, se c'è, verificata; fino al 2026-12-10 qui si diceva che serviva una firma per tutte e due);
 - **metriche personali derivate**: `TransferCost` (per ogni trasferimento fra utenti: self-transfer sì/no e costo che porta con sé) e `PositionCost` (costo medio, shares a costo sconosciuto, PnL realizzato).
 
 Regola: le API dell'index (`listIndexes`, `getIndex`, `getIndexComposition`, `getIndexNavHistory`, `getIndexStats`, `getIndexHolders`, `getIndexTrades`, `getIndexFeesHistory`) leggono solo le tabelle della chain. Le tabelle degli altri due livelli le leggono solo le API dell'utente. Un prezzo dichiarato cambia il PnL di chi lo dichiara e nient'altro. Le metriche dell'index contano i wallet, non le persone: due wallet collegati restano due holder.
 
-`WalletGroup` e `WalletLink` non hanno `chainId`: una chiave privata controlla lo stesso indirizzo su ogni chain, quindi il collegamento vale per tutte (deroga alla convenzione delle chiavi naturali).
+`WalletGroup` e `WalletLink` non hanno `chainId`: una chiave privata controlla lo stesso indirizzo su ogni chain, quindi il collegamento vale per tutte (deroga alla convenzione delle chiavi naturali). Vale solo per gli EOA: per questo l'API accetta solo firme EOA in `linkWallets` (2026-12-10, `apps/api/api.md` §10). Un gruppo non ha mai un solo wallet: `unlinkWallet` cancella il gruppo che resterebbe con uno, e due gruppi collegati si fondono nel più vecchio.
 
 ## Sessioni (SIWE)
 
@@ -173,6 +173,8 @@ Metodo del costo medio, per wallet, in `PositionCost`. Gli eventi di una posizio
 - **PnL di un wallet**: `realizedPnlUsd + (known × sharePrice / 10¹⁸ − costBasisUsd)`, con `sharePrice` da `NavSnapshot`. È parziale se `unknownCostShares > 0`. Il totale del gruppo è la somma sui wallet collegati e lo calcola l'API.
 
 Ricalcolo da zero, per (index, gruppo di wallet), sulle righe di `Trade` e `ShareTransfer`: dopo un reorg, quando un collegamento si crea o si toglie, quando una dichiarazione si crea o cambia. Un wallet senza collegamenti è un gruppo da solo. La funzione è una sola, condivisa da indexer e API: `recomputeCostsOfUsers` di `src/positionCost.ts` in questo pacchetto (2026-11-28), con la parte pura in `computeGroupCosts`. L'indexer la chiama anche a fine di ogni blocco per i gruppi toccati, invece di un'applicazione incrementale a parte (`apps/indexer/indexer.md` §5, "Scelte del passo 13"). Regole precisate scrivendola: ogni wallet del gruppo con una `Position` ha la sua `PositionCost`, a zero se nessun evento ne ha toccato il costo; la riga `TransferCost` di un trasferimento la scrive il gruppo del destinatario (l'uscita del mittente non dipende da lei); un trasferimento a se stessi non sposta niente ed è `selfTransfer`; le shares di seed e mint entrano dai `Trade`, non dai `Transfer` dall'indirizzo zero.
+
+**Concorrenza** (2026-12-10). Chi ricalcola `PositionCost` o `TransferCost`, o cambia `WalletLink` o `TransferCostDeclaration`, tiene prima `lockPersonalCosts` di `src/positionCost.ts`: `pg_advisory_xact_lock(0x6f616d, chainId)`, uno per chain, preso in ordine crescente e rilasciato a fine transazione. L'indexer lo prende per la sua chain come prima istruzione della transazione del blocco e del rollback; l'API prende quello della chain di una dichiarazione, o quelli di tutte le chain supportate per un collegamento, che vale su tutte. `recomputeCostsOfUsers` lo riprende comunque (gratis se già tenuto) per ogni altro chiamante. Senza, una transazione del blocco leggeva i gruppi, aspettava il lock della riga `PositionCost` che l'API stava scrivendo e la sovrascriveva con i costi dei gruppi vecchi. L'ordine fisso evita il deadlock: l'indexer tiene un lock solo, l'API li prende tutti prima di leggere o scrivere.
 
 ## Reorg
 

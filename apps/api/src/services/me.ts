@@ -1,6 +1,6 @@
 // Personal data of the session that are not positions or notifications (roadmap step 11): the wallet group and the
 // transfers still waiting for a declared price. Every function takes the session's group, already resolved.
-import type { PrismaClient } from "@oam/db";
+import type { Prisma, PrismaClient } from "@oam/db";
 import { EVENT_ORDER } from "../http/events.js";
 
 /**
@@ -8,7 +8,7 @@ import { EVENT_ORDER } from "../http/events.js";
  * (db.md, "Costo medio e PnL personali"): it comes back alone, with linkedAt null.
  * @param address The session's wallet, lowercase.
  */
-export async function getLinkedWallets(prisma: PrismaClient, address: string): Promise<{ wallets: { address: string; linkedAt: Date | null }[] }> {
+export async function getLinkedWallets(prisma: Prisma.TransactionClient, address: string): Promise<{ wallets: { address: string; linkedAt: Date | null }[] }> {
   const link = await prisma.walletLink.findUnique({ where: { address }, select: { groupId: true } });
   if (link === null) return { wallets: [{ address, linkedAt: null }] };
   const wallets = await prisma.walletLink.findMany({ where: { groupId: link.groupId }, select: { address: true, linkedAt: true }, orderBy: { address: "asc" } });

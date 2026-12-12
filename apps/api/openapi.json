@@ -45,6 +45,57 @@
         }
       }
     },
+    "/v1/me/wallets/{address}": {
+      "delete": {
+        "operationId": "unlinkWallet",
+        "summary": "Takes a wallet out of the session's group (the session's own or another of the group); answers the group after",
+        "description": "Needs the session cookie (__Host-oam_session) of the address or of its wallet group.",
+        "tags": [
+          "me"
+        ],
+        "x-access": "session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "schema": {
+              "description": "Address, lowercase or EIP-55 checksum",
+              "example": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+              "type": "string"
+            },
+            "required": true,
+            "description": "Address, lowercase or EIP-55 checksum"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/unlinkWalletResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/session": {
       "delete": {
         "operationId": "logout",
@@ -235,6 +286,89 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/verifySiweResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/wallet-links": {
+      "post": {
+        "operationId": "linkWallets",
+        "summary": "Links two wallets of the same person with an EIP-712 LinkWallets signature of each; groups already formed merge",
+        "description": "Public, authenticated by the EIP-712 signature in the body.",
+        "tags": [
+          "wallet-links"
+        ],
+        "x-access": "signature",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "wallets": {
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "address": {
+                          "description": "Address, lowercase or EIP-55 checksum",
+                          "example": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+                          "type": "string"
+                        },
+                        "signature": {
+                          "description": "This wallet's EIP-712 signature of LinkWallets (buildLinkWalletsTypedData of @oam/sdk)",
+                          "type": "string",
+                          "pattern": "^0x[0-9a-fA-F]{130}$"
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "signature"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "The two wallets to link, in any order: both sign the same message, with the pair sorted"
+                  },
+                  "deadline": {
+                    "description": "Unix time in seconds of the message: after it, and if more than one hour ahead of the server's clock, the signatures are refused",
+                    "example": "1000000000000000000",
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d{0,77})$"
+                  }
+                },
+                "required": [
+                  "wallets",
+                  "deadline"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/linkWalletsResponse"
                 }
               }
             }
@@ -2073,6 +2207,105 @@
         }
       }
     },
+    "/v1/{chainId}/me/transfer-costs": {
+      "post": {
+        "operationId": "declareTransferCost",
+        "summary": "Declares the purchase price of shares received from another person; a new declaration replaces the old one",
+        "description": "Needs the session cookie (__Host-oam_session) of the address or of its wallet group.",
+        "tags": [
+          "me"
+        ],
+        "x-access": "session",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chainId",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "31337",
+                "31338"
+              ],
+              "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+            },
+            "required": true,
+            "description": "Chain id: one with a deployments/<chainId>.json (31337 anvil, 31338 mainnet fork)"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "description": "The Index whose shares were received",
+                    "example": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+                    "type": "string"
+                  },
+                  "txHash": {
+                    "description": "Transaction of the Transfer",
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{64}$"
+                  },
+                  "recipient": {
+                    "description": "Wallet of the session's group that received the shares",
+                    "example": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+                    "type": "string"
+                  },
+                  "pricePerShareUsd": {
+                    "description": "Purchase price, USD with 18 decimals per whole share; 0 for a gift",
+                    "example": "1000000000000000000",
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d{0,77})$"
+                  },
+                  "signature": {
+                    "description": "Optional EIP-712 signature of DeclareTransferCost by the recipient (buildDeclareTransferCostTypedData of @oam/sdk); checked and kept",
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{130}$"
+                  }
+                },
+                "required": [
+                  "index",
+                  "txHash",
+                  "recipient",
+                  "pricePerShareUsd"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/declareTransferCostResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error, as RFC 9457 problem details with a stable code (api.md §7, \"Codici di errore\")",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/{chainId}/me/transfer-costs/pending": {
       "get": {
         "operationId": "getPendingTransferCosts",
@@ -3407,6 +3640,24 @@
         "additionalProperties": false,
         "description": "RFC 9457 problem details with a stable code"
       },
+      "unlinkWalletResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LinkedWallets"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
       "logoutResponse": {
         "type": "object",
         "properties": {
@@ -3558,6 +3809,24 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/Session"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "linkWalletsResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LinkedWallets"
           },
           "meta": {
             "type": "object",
@@ -7452,6 +7721,105 @@
         },
         "required": [
           "updated"
+        ],
+        "additionalProperties": false
+      },
+      "declareTransferCostResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DeclaredTransferCost"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "chainId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Chain id of the path"
+              },
+              "indexedBlock": {
+                "anyOf": [
+                  {
+                    "description": "Block number",
+                    "example": "26178000",
+                    "type": "string",
+                    "pattern": "^\\d+$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Last block written by the indexer (Checkpoint): the data include at least every block up to this one. Null before the first block"
+              }
+            },
+            "required": [
+              "chainId",
+              "indexedBlock"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "additionalProperties": false
+      },
+      "DeclaredTransferCost": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Address, lowercase",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "txHash": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "description": "Transaction hash, lowercase"
+          },
+          "recipient": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{40}$",
+            "description": "Address, lowercase",
+            "example": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "pricePerShareUsd": {
+            "description": "USD, 18 decimals, per whole share",
+            "example": "1000000000000000000",
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
+          "signed": {
+            "type": "boolean",
+            "description": "Whether the declaration carries the recipient's signature"
+          },
+          "declaredAt": {
+            "description": "First declaration for this transfer",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "updatedAt": {
+            "description": "Last change of the price",
+            "example": "2026-12-06T12:00:00.000Z",
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "index",
+          "txHash",
+          "recipient",
+          "pricePerShareUsd",
+          "signed",
+          "declaredAt",
+          "updatedAt"
         ],
         "additionalProperties": false
       },

@@ -16,9 +16,11 @@ import {
   InvalidSignatureError,
   InvalidSwapRouteError,
   InvalidToleranceError,
+  InvalidTxHashError,
   InvalidWeightError,
   MultiSigNotExecutableError,
   RequestFailedError,
+  SameWalletError,
   SdkError,
   UnknownIndexActionError,
   UnknownProposalError,
@@ -58,6 +60,8 @@ const cases = [
   [InvalidMaxDelayError, () => new InvalidMaxDelayError(0, 172_800)],
   [MultiSigNotExecutableError, () => new MultiSigNotExecutableError(3n, "it was already executed")],
   [UnknownProposalError, () => new UnknownProposalError(TOKEN, "unknown selector")],
+  [SameWalletError, () => new SameWalletError(TOKEN)],
+  [InvalidTxHashError, () => new InvalidTxHashError("0x1234")],
 ] as const;
 
 describe("error classes", () => {
@@ -101,6 +105,8 @@ describe("error classes", () => {
     expect(new InvalidMaxDelayError(7, 8)).toMatchObject({ maxDelay: 7, maxAllowed: 8 });
     expect(new MultiSigNotExecutableError(3n, "r")).toMatchObject({ txId: 3n, reason: "r" });
     expect(new UnknownProposalError(TOKEN, "r")).toMatchObject({ target: TOKEN, reason: "r" });
+    expect(new SameWalletError(TOKEN)).toMatchObject({ wallet: TOKEN });
+    expect(new InvalidTxHashError("0xabcd")).toMatchObject({ txHash: "0xabcd" });
   });
 });
 

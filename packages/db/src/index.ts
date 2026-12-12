@@ -13,6 +13,6 @@ export function createPrismaClient(databaseUrl: string): PrismaClient {
   return new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
 }
 
-export { computeGroupCosts, recomputeCostsOfUsers, recomputeGroupCosts, walletGroupOf } from "./positionCost.js";
+export { computeGroupCosts, lockPersonalCosts, recomputeCostsOfUsers, recomputeGroupCosts, walletGroupOf } from "./positionCost.js";
 export type { CostEvent, GroupCosts, TransferCostRow, WalletCost } from "./positionCost.js";
 export type { NotificationPayload, NotificationPayloadOf } from "./notifications.js";

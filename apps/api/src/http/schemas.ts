@@ -75,6 +75,40 @@ export const addressIn = z
   .transform((value) => value.toLowerCase() as `0x${string}`)
   .meta({ description: "Address, lowercase or EIP-55 checksum", example: "0x5FbDB2315678afecb367f032d93F642f64180aa3" });
 
+/** Largest uint256: an input integer that a typed data field has to hold. */
+const MAX_UINT256 = 2n ** 256n - 1n;
+
+/**
+ * An unsigned integer in the input, as a decimal string (JSON numbers lose precision above 2^53), up to uint256.
+ * Leading zeros are refused: one value, one spelling.
+ * @param description Unit of the field, for the OpenAPI document.
+ */
+export function uintIn(description: string) {
+  return z
+    .string()
+    .regex(/^(0|[1-9]\d{0,77})$/, "Expected an unsigned integer as a decimal string")
+    .transform((value) => BigInt(value))
+    .refine((value) => value <= MAX_UINT256, "Above uint256")
+    .meta({ description, example: "1000000000000000000" });
+}
+
+/** A transaction hash in the input, any case, normalized to lowercase. */
+export const txHashIn = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{64}$/, "Expected a 32-byte transaction hash")
+  .transform((value) => value.toLowerCase() as `0x${string}`)
+  .meta({ description: "Transaction hash" });
+
+/**
+ * An EIP-712 signature of an EOA: 65 bytes (r, s, v). The backend's own typed data are checked by ECDSA recovery only,
+ * without a chain (api.md §10): an ERC-1271 or ERC-6492 signature of a smart wallet is refused.
+ */
+export const eoaSignatureIn = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{130}$/, "Expected a 65-byte signature of an externally owned account")
+  .transform((value) => value as `0x${string}`)
+  .meta({ description: "65-byte EIP-712 signature (r, s, v) of an externally owned account" });
+
 /** Most values of one repeated query parameter: a filter is a few assets or Indexes, never hundreds. */
 export const MAX_LIST_VALUES = 20;
 

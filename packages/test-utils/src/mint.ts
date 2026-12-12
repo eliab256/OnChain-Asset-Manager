@@ -17,8 +17,10 @@ import {
   stringToHex,
   type Account,
   type Address,
+  type Hex,
   type TransactionReceipt,
   type Transport,
+  type TypedDataDefinition,
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -59,6 +61,8 @@ export type Minter = {
   addressOf: (who: Buyer) => Address;
   /** Address of a keeper. */
   keeperOf: (who: Keeper) => Address;
+  /** An EIP-712 signature of a buyer (the backend's typed data of @oam/sdk: LinkWallets, DeclareTransferCost). No transaction. */
+  signTypedData: (who: Buyer, typedData: TypedDataDefinition) => Promise<Hex>;
   /** The mock feed of `asset` answers `num / den` times its current price, and the mock router follows: 2+ blocks. Returns the feed update. */
   movePrice: (asset: Address, num: bigint, den: bigint) => Promise<TransactionReceipt>;
   /** A new round of a mock feed with the same answer (a fresh updatedAt): 1 transaction, 1 block. */
@@ -244,6 +248,7 @@ export async function prepareMint(rpcUrl: string): Promise<Minter> {
     index,
     addressOf: (who) => buyers[who].account.address,
     keeperOf: (who) => keepers[who].account.address,
+    signTypedData: (who, typedData) => buyers[who].signTypedData({ ...typedData, account: buyers[who].account }),
     movePrice,
     refreshFeed,
     mintAndMovePriceInOneBlock,

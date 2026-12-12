@@ -1,6 +1,6 @@
 // Pipeline: how a block is processed (indexer.md §4). One block is written entirely in one database
 // transaction, or not at all. RPC reads of the block happen before the transaction opens.
-import { ContractKind, type PrismaClient } from "@oam/db";
+import { ContractKind, lockPersonalCosts, type PrismaClient } from "@oam/db";
 import type { Address, PublicClient } from "viem";
 import { fetchBlockHeader, type BlockHeader } from "./chain/blocks.js";
 import { LogBlockMismatchError, assertLogsBelongToBlock } from "./chain/consistency.js";
@@ -229,6 +229,9 @@ export async function processBlock(deps: PipelineDeps, blockNumber: bigint, logs
 
   const result = await prisma.$transaction(
     async (tx) => {
+      // First statement: the personal costs of this chain are recomputed at the end of the block, and an API write
+      // (link, unlink, price declaration) must not interleave with it (db.md, "Costo delle posizioni", "Concorrenza").
+      await lockPersonalCosts(tx, [chainId]);
       const blockInserted = await insertBlock(tx, chainId, block);
       const rawEventsInserted = await insertRawEvents(tx, chainId, block.timestamp, decoded);
 

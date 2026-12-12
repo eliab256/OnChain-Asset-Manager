@@ -2,12 +2,13 @@
 // approve, a sale and a price move, then the indexer as a child process up to the last block. Every route must answer,
 // with no amount as a JSON number, and the figures that the chain also has must match it. The session routes answer
 // with a session of the receiver of the transfer (roadmap step 11): its pending transfer, its notification and its
-// unknown-cost shares come from the indexer's rows.
+// unknown-cost shares come from the indexer's rows. Then the writes of step 12 on those rows: a declared price, a link
+// signed by the two buyers' keys and an unlink, each checked through the personal routes.
 import { fileURLToPath } from "node:url";
 import { protocolAddresses } from "@oam/abi";
 import type { PrismaClient } from "@oam/db";
 import { startServiceProcess } from "@oam/node-utils";
-import { MultiSigCalls } from "@oam/sdk";
+import { buildLinkWalletsTypedData, MultiSigCalls } from "@oam/sdk";
 import { ANVIL_CHAIN_ID, prepareMint, probeAnvil, type Minter } from "@oam/test-utils";
 import { createTestClient, erc20Abi, http, type Address, type Hex } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -15,7 +16,7 @@ import { createChainClients } from "../src/chain.js";
 import { hashToken, SESSION_COOKIE } from "../src/http/session.js";
 import { openApiPath } from "../src/openapi.js";
 import { apiRoutes } from "../src/routes/index.js";
-import { useApp } from "./helpers/app.js";
+import { FRONTEND, useApp } from "./helpers/app.js";
 import { useTestDatabase } from "./helpers/db.js";
 import { testDatabaseUrl, testRpcUrl } from "./helpers/env.js";
 import { numberPaths } from "./helpers/json.js";
@@ -46,7 +47,7 @@ describe.skipIf(probe.client === undefined)(`every route on the indexer's data f
   // One scenario for the whole file: the database is reset before each test by the harness, so everything runs in one
   // test after a beforeAll that would be emptied; the checks are grouped in that single test.
   const db = useTestDatabase();
-  const { get } = useApp(db, { chains: () => createChainClients(new Map([[ANVIL_CHAIN_ID, rpcUrl]])) });
+  const { get, request } = useApp(db, { chains: () => createChainClients(new Map([[ANVIL_CHAIN_ID, rpcUrl]])) });
   const testClient = createTestClient({ mode: "anvil", transport: http(rpcUrl, { retryCount: 0 }) });
   let snapshot: Hex;
   beforeAll(async () => {
@@ -166,6 +167,58 @@ describe.skipIf(probe.client === undefined)(`every route on the indexer's data f
     );
     expect(own.meta.access).toBe("owner");
     expect(own.data.personal?.positions).toEqual([expect.objectContaining({ unknownCostShares: received?.value, partial: true, balance: (await balanceOf(other)).toString() })]);
+
+    // Writes of step 12 on the indexer's rows. `other` declares 2 USD per share for the shares from `buyer`: they leave
+    // the pending list and enter its cost (50 USDC of its own mint plus 2 × the shares received).
+    type Personal = { data: { personal: { wallets: string[]; positions: { wallet: string; costBasisUsd: string; unknownCostShares: string; partial: boolean }[] } | null } };
+    const write = async (method: string, path: string, body?: unknown, cookie = true) => {
+      const res = await request(path, {
+        method,
+        headers: { "content-type": "application/json", origin: FRONTEND, ...(cookie ? session : {}) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const json = (await res.json()) as Record<string, unknown>;
+      expect(res.status, `${method} ${path}: ${JSON.stringify(json)}`).toBe(200);
+      return json;
+    };
+    const receivedTx = (transfers.find((t) => t.to === other.toLowerCase()) as { txHash?: string } | undefined)?.txHash ?? "";
+    expect(receivedTx).toMatch(/^0x[0-9a-f]{64}$/);
+    const receivedValue = BigInt(received?.value ?? "0");
+    await write("POST", `${v1}/me/transfer-costs`, { index, txHash: receivedTx, recipient: other, pricePerShareUsd: (2n * 10n ** 18n).toString() });
+    expect((await get<{ data: unknown[] }>(`${v1}/me/transfer-costs/pending`, 200, session)).data).toEqual([]);
+    const declared = await get<Personal>(`${v1}/users/${other}/positions`, 200, session);
+    const declaredCost = 50n * 10n ** 18n + 2n * receivedValue;
+    expect(declared.data.personal?.positions).toEqual([expect.objectContaining({ costBasisUsd: declaredCost.toString(), unknownCostShares: "0", partial: false })]);
+
+    // `buyer` and `other` link with their keys: the transfer between them becomes a self-transfer, and the session of
+    // `other` now sees `buyer`'s positions too.
+    const deadline = BigInt(Math.floor(Date.now() / 1000)) + 600n;
+    const linkData = buildLinkWalletsTypedData({ walletA: buyer, walletB: other, deadline, nowSeconds: deadline - 600n });
+    await write(
+      "POST",
+      "/v1/wallet-links",
+      {
+        wallets: [
+          { address: buyer, signature: await minter.signTypedData("buyer", linkData) },
+          { address: other, signature: await minter.signTypedData("other", linkData) },
+        ],
+        deadline: deadline.toString(),
+      },
+      false,
+    );
+    const pair = [buyer.toLowerCase(), other.toLowerCase()].sort();
+    expect((await get<{ data: { wallets: { address: string }[] } }>("/v1/me/wallets", 200, session)).data.wallets.map((w) => w.address)).toEqual(pair);
+    const linked = await get<Personal>(`${v1}/users/${buyer}/positions`, 200, session);
+    expect(linked.data.personal?.wallets).toEqual(pair);
+    expect(linked.data.personal?.positions.every((p) => p.unknownCostShares === "0")).toBe(true);
+    const selfTransfer = await db().transferCost.findFirstOrThrow({ where: { transfer: { txHash: receivedTx, to: other.toLowerCase() } } });
+    expect(selfTransfer.selfTransfer).toBe(true);
+
+    // Unlinked again: the declaration is still there, so `other` goes back to the declared cost.
+    await write("DELETE", `/v1/me/wallets/${buyer}`);
+    const unlinked = await get<Personal>(`${v1}/users/${other}/positions`, 200, session);
+    expect(unlinked.data.personal?.positions).toEqual([expect.objectContaining({ costBasisUsd: declaredCost.toString(), unknownCostShares: "0" })]);
+    expect((await get<Personal>(`${v1}/users/${buyer}/positions`, 200, session)).data.personal).toBeNull();
 
     // Governance: the owners of getOwners() on chain, the balance over RPC, the feeds of the three tokens.
     const multisig = data("getMultisigInfo") as { owners: string[]; balanceWei: string; address: string };

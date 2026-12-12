@@ -127,6 +127,28 @@ export function computeGroupCosts(
   return { wallets, transfers };
 }
 
+/**
+ * First key of the advisory locks of the personal costs ("oam" in ASCII); the second key is the chain id.
+ * pg_advisory_xact_lock(int, int) has its own key space, apart from the single-bigint locks.
+ */
+const COST_LOCK_NAMESPACE = 0x6f616d;
+
+/**
+ * Takes the transaction-level advisory lock of the personal costs of each chain, in ascending order (db.md, "Costo
+ * delle posizioni", "Concorrenza"). Who recomputes PositionCost or TransferCost, or changes what they are computed from
+ * (WalletLink, TransferCostDeclaration), holds the lock of the chain first: without it the indexer could read the wallet
+ * groups, wait on a row the API is writing, and then overwrite the API's result with costs of the old groups.
+ * The indexer takes the lock of its chain as the first statement of a block or rollback transaction; the API takes the
+ * locks of every chain a write touches before reading anything. The order makes a deadlock impossible: the indexer
+ * holds one lock, the API takes its own in ascending order. Released at commit or rollback; taking it again in the same
+ * transaction is free. Outside a transaction it is released at once: always call it inside one.
+ */
+export async function lockPersonalCosts(db: Prisma.TransactionClient, chainIds: Iterable<number>): Promise<void> {
+  for (const chainId of [...new Set(chainIds)].sort((a, b) => a - b)) {
+    await db.$executeRaw`SELECT pg_advisory_xact_lock(${COST_LOCK_NAMESPACE}::int, ${chainId}::int)`;
+  }
+}
+
 const big = (value: { toFixed: () => string } | null): bigint => (value === null ? 0n : BigInt(value.toFixed()));
 
 /** The wallets of the group of `wallet`: its WalletLink group, or itself alone. Lowercase. */
@@ -191,6 +213,8 @@ export async function recomputeGroupCosts(db: Prisma.TransactionClient, chainId:
  * the list. What the indexer calls after a block and after a reorg, and the API after a link or a declaration changes.
  */
 export async function recomputeCostsOfUsers(db: Prisma.TransactionClient, chainId: number, indexAddress: string, users: Iterable<string>): Promise<void> {
+  // Already held by the indexer and the API at this point; taken again for any other caller (free when held).
+  await lockPersonalCosts(db, [chainId]);
   const done = new Set<string>();
   for (const user of users) {
     if (done.has(user.toLowerCase())) continue;
