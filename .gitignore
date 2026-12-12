@@ -9,10 +9,7 @@ coverage/
 /broadcast/*/31338/
 /broadcast/**/dry-run/
 
-# Output of forge doc (the hand-written documents in docs/*.md are versioned)
-docs/book/
-docs/src/
-docs/book.toml
+
 
 # Dotenv file
 .env
