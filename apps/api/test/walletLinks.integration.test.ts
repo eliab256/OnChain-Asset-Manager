@@ -159,6 +159,52 @@ describe("writes of the personal data", () => {
       expect(await cost(W2)).toEqual({ cost: 0n, unknown: 6n * E18 });
     });
 
+    it("answers a body sent again, or new signatures of two wallets already together, without the cost locks", async () => {
+      await seed();
+      const body = await linkBody(W1, W2);
+      await send("POST", "/v1/wallet-links", body, 200);
+      const linked = await cost(W2);
+      const fresh = await linkBody(W2, W1, nowSeconds() + 900n);
+
+      // Every chain's lock held, as the indexer's block would: the two writes must not wait for it.
+      let released = 0;
+      const answered: number[] = [];
+      const holder = db().$transaction(async (tx) => {
+        await lockPersonalCosts(tx, [CHAIN]);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        released = Date.now();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      for (const again of [body, fresh]) {
+        const answer = await send<{ data: { wallets: { address: string }[] } }>("POST", "/v1/wallet-links", again, 200);
+        answered.push(Date.now());
+        expect(answer.data.wallets.map((w) => w.address)).toEqual([lower(W1), lower(W2)].sort());
+      }
+      await holder;
+
+      for (const time of answered) expect(time).toBeLessThan(released);
+      // The new signatures are kept; the group and the costs are the same.
+      const rows = await db().walletLink.findMany({ orderBy: { address: "asc" }, select: { address: true, signature: true } });
+      expect(rows.map((row) => row.signature.toLowerCase()).sort()).toEqual(fresh.wallets.map((w) => w.signature.toLowerCase()).sort());
+      expect(await cost(W2)).toEqual(linked);
+    });
+
+    it("links again through the locked path a pair unlinked since its signatures were made", async () => {
+      await seed();
+      const body = await linkBody(W1, W2);
+      await send("POST", "/v1/wallet-links", body, 200);
+      const linked = await cost(W2);
+      await send("DELETE", `/v1/me/wallets/${lower(W1)}`, undefined, 200, await login(W2));
+      expect(await groupOf(W1)).toBeNull();
+
+      // The known case of api.md §10: the same pair links the two wallets again until its deadline.
+      await send("POST", "/v1/wallet-links", body, 200);
+
+      expect(await groupOf(W1)).toBe(await groupOf(W2));
+      expect(await groupOf(W1)).not.toBeNull();
+      expect(await cost(W2)).toEqual(linked);
+    });
+
     it("needs no session and no Origin: the two signatures are the proof", async () => {
       const res = await request("/v1/wallet-links", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(await linkBody(W1, W2)) });
       expect(res.status).toBe(200);

@@ -11,6 +11,7 @@ import type { ChainClients } from "../chain.js";
 import { getIndexedBlock } from "../services/meta.js";
 import { decodeCursor, encodeCursor, filtersFingerprint, type CursorKey } from "./cursor.js";
 import { ApiError, type FieldError } from "./problem.js";
+import type { RouteLimit, RouteLimiter } from "./rateLimit.js";
 import { blockNumberString, paginationQuery } from "./schemas.js";
 import { clearSessionCookie, setSessionCookie, type SessionInfo } from "./session.js";
 
@@ -56,6 +57,11 @@ type BaseSpec<S extends Scope, P extends Shape, Q extends Shape, B extends Shape
    * session and a login CSRF would sign the victim into the attacker's account.
    */
   checkOrigin?: true;
+  /**
+   * A counter of the route's own (rateLimit.ts, RateLimits), per client and per session wallet, counted after the Origin
+   * and session checks. The writes that take the indexer's cost lock set "costWrite".
+   */
+  rateLimit?: RouteLimit;
   /** Fields of the path. Unknown fields cannot arrive: Express gives only the named ones. */
   params?: P;
   /** Fields of the query string. Any other parameter answers 400. */
@@ -117,6 +123,8 @@ export type RouteDefinition = {
   personal: boolean;
   /** Whether Origin must be FRONTEND_ORIGIN: every non-GET session route, and the routes with checkOrigin. */
   checkOrigin: boolean;
+  /** The route's own rate-limit counter, if any. */
+  rateLimit: RouteLimit | undefined;
   schemas: { params: z.ZodType; query: z.ZodType; body: z.ZodType | undefined; response: z.ZodType };
   handle: (req: Request, ctx: RouteContext<Scope> & { chainId?: SupportedChainId }) => Promise<unknown>;
 };
@@ -265,7 +273,7 @@ export function listRoute<
   };
 }
 
-function describe(spec: BaseSpec<Scope, Shape, Shape, Shape>): Pick<RouteDefinition, "operationId" | "summary" | "method" | "path" | "scope" | "access" | "checkOrigin"> {
+function describe(spec: BaseSpec<Scope, Shape, Shape, Shape>): Pick<RouteDefinition, "operationId" | "summary" | "method" | "path" | "scope" | "access" | "checkOrigin" | "rateLimit"> {
   return {
     operationId: spec.operationId,
     summary: spec.summary,
@@ -276,6 +284,7 @@ function describe(spec: BaseSpec<Scope, Shape, Shape, Shape>): Pick<RouteDefinit
     // By access level and method, never by the presence of a body (INFORMATIVA-2 of the 2026-12-06 review): a session
     // write without a body (DELETE /v1/session) is checked too.
     checkOrigin: spec.checkOrigin === true || (spec.access === "session" && spec.method !== "get"),
+    rateLimit: spec.rateLimit,
   };
 }
 
@@ -305,7 +314,7 @@ const checkChainId: RequestHandler = (req, _res, next) => {
  */
 export function buildRouters(
   routes: readonly RouteDefinition[],
-  deps: { prisma: PrismaClient; chains: ChainClients; frontendOrigin: string; now: () => Date },
+  deps: { prisma: PrismaClient; chains: ChainClients; frontendOrigin: string; now: () => Date; limitRoute?: RouteLimiter },
 ): { global: Router; chain: Router } {
   // Exact paths only: no case folding, no trailing slash. The rate limiter recognizes the routes with their own limit
   // (getSiweNonce, verifySiwe) by req.path, so any other spelling the router accepted would skip that limit.
@@ -319,6 +328,8 @@ export function buildRouters(
       if (route.checkOrigin) checkOriginOf(req.headers.origin, deps.frontendOrigin);
       const session = res.locals["session"] as SessionInfo | undefined;
       if (route.access === "session" && session === undefined) throw new ApiError("SESSION_REQUIRED", "Sign in with Ethereum first (POST /v1/siwe/verify)");
+      // After the checks above, so a request without the front-end's Origin or a session spends no wallet's quota.
+      if (route.rateLimit !== undefined && deps.limitRoute !== undefined) await deps.limitRoute(req, res, route.rateLimit, session?.address);
       const chainId = route.scope === "chain" ? (Number((req.params as { chainId: string }).chainId) as SupportedChainId) : undefined;
       const body = await route.handle(req, {
         prisma: deps.prisma,

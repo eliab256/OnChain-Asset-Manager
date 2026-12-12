@@ -3,6 +3,7 @@
 import type { PrismaClient } from "@oam/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import { hashToken, SESSION_COOKIE } from "../src/http/session.js";
 import { FRONTEND, useApp } from "./helpers/app.js";
 import { useTestDatabase } from "./helpers/db.js";
 import { serve, type TestServer } from "./helpers/http.js";
@@ -11,7 +12,7 @@ const MINUTE = 60_000;
 /** A fixed clock inside one window: the tests move it by hand. */
 let clock = Date.UTC(2026, 11, 6, 12, 0, 10);
 const now = () => new Date(clock);
-const limits = { global: 8, client: 3, network: 5, nonce: 2, verify: 2 };
+const limits = { global: 8, client: 3, network: 5, nonce: 2, verify: 2, costWrite: 2 };
 const ip = (address: string) => ({ headers: { "x-forwarded-for": address } });
 
 describe("rate limit", () => {
@@ -98,6 +99,36 @@ describe("rate limit", () => {
 
     expect(seen).toEqual([404, 404, 404]);
     expect(await db().siweNonce.count()).toBe(0);
+  });
+
+  it("limits the writes that take the cost lock per client, before the handler reads the body", async () => {
+    clock = Date.UTC(2026, 11, 6, 16, 30, 0);
+    const link = () => request("/v1/wallet-links", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "192.0.2.40" }, body: JSON.stringify({}) });
+
+    // The first two reach the route (and are refused there: no wallets); the third stops at the costWrite limit.
+    const seen = [(await link()).status, (await link()).status];
+    const refused = await link();
+
+    expect([...seen, refused.status]).toEqual([400, 400, 429]);
+    expect(refused.headers.get("retry-after")).toBe("60");
+    expect(((await refused.json()) as { detail: string }).detail).toContain("the writes that recompute personal costs");
+  });
+
+  it("limits them per session wallet too, across clients, and a write refused for its Origin spends nothing", async () => {
+    clock = Date.UTC(2026, 11, 6, 16, 45, 0);
+    const wallet = "0x00000000000000000000000000000000000000c1";
+    const token = "a".repeat(43);
+    await db().session.create({ data: { tokenHash: hashToken(token), address: wallet, chainId: 31337, issuedAt: now(), expiresAt: new Date(clock + MINUTE * 60), lastSeenAt: now() } });
+    const unlink = (from: string, origin: string | null = FRONTEND) =>
+      request(`/v1/me/wallets/${wallet}`, { method: "DELETE", headers: { cookie: `${SESSION_COOKIE}=${token}`, "x-forwarded-for": from, ...(origin === null ? {} : { origin }) } });
+
+    // Without the front-end's Origin: 403 before the limiter, so the wallet's quota stays whole.
+    expect((await unlink("192.0.2.50", null)).status).toBe(403);
+    expect((await unlink("192.0.2.50", "https://evil.example")).status).toBe(403);
+    // A wallet alone changes nothing and answers 200; the third write, from a third client, is over the wallet's limit.
+    const seen = [(await unlink("192.0.2.51")).status, (await unlink("192.0.2.52")).status, (await unlink("192.0.2.53")).status];
+
+    expect(seen).toEqual([200, 200, 429]);
   });
 
   it("does not limit the probes, which are outside /v1", async () => {

@@ -85,6 +85,7 @@ export const declareTransferCostRoute = resourceRoute({
   path: "/me/transfer-costs",
   scope: "chain",
   access: "session",
+  rateLimit: "costWrite",
   body: DeclareTransferCostBody,
   response: DeclaredTransferCost,
   handler: ({ body }, ctx) => declareTransferCost(ctx.prisma, ctx.chainId, requireSession(ctx.session).address, body, ctx.now),
@@ -98,6 +99,7 @@ export const linkWalletsRoute = resourceRoute({
   scope: "global",
   // The two signatures prove both wallets: no session, no cookie, so no Origin check (a forged request needs the keys).
   access: "signature",
+  rateLimit: "costWrite",
   body: LinkWalletsBody,
   response: LinkedWallets,
   handler: ({ body }, ctx) => {
@@ -114,6 +116,7 @@ export const unlinkWalletRoute = resourceRoute({
   path: "/me/wallets/:address",
   scope: "global",
   access: "session",
+  rateLimit: "costWrite",
   params: { address: addressIn },
   response: LinkedWallets,
   handler: ({ params }, ctx) => unlinkWallet(ctx.prisma, requireSession(ctx.session).address, params.address),

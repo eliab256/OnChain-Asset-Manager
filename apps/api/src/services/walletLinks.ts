@@ -65,6 +65,28 @@ async function checkLinkSignatures(wallets: readonly [SignedWallet, SignedWallet
 }
 
 /**
+ * Two wallets already in one group: the link changes no group, hence no cost, so it takes no lock and recomputes
+ * nothing; only a different signature is written (MEDIA-1 of the 2026-12-12 review: a signed body stays valid until its
+ * deadline, and every copy used to hold the cost lock of every chain, which the indexer waits for at each block).
+ * @returns The group, or null when the two wallets are not in one group, or stopped being in one meanwhile (an unlink
+ *   in parallel): the locked path then does the whole link.
+ */
+async function refreshSameGroup(prisma: PrismaClient, wallets: readonly [SignedWallet, SignedWallet]) {
+  const links = await prisma.walletLink.findMany({ where: { address: { in: wallets.map((w) => w.address) } }, select: { address: true, groupId: true, signature: true } });
+  const [first, second] = links;
+  if (first === undefined || second === undefined || first.groupId !== second.groupId) return null;
+  for (const wallet of wallets) {
+    if (links.find((link) => link.address === wallet.address)?.signature.toLowerCase() === wallet.signature.toLowerCase()) continue;
+    // Only while the wallet is still in that group: otherwise the locked path rewrites both signatures anyway.
+    const { count } = await prisma.walletLink.updateMany({ where: { address: wallet.address, groupId: first.groupId }, data: { signature: wallet.signature } });
+    if (count === 0) return null;
+  }
+  const group = await getLinkedWallets(prisma, wallets[0].address);
+  // Read after the writes: an unlink committed since the first read takes a wallet out, and the locked path links it again.
+  return wallets.every((wallet) => group.wallets.some((member) => member.address === wallet.address)) ? group : null;
+}
+
+/**
  * Links two wallets (apis.md, linkWallets). Two wallets already in different groups merge the groups: the link is
  * transitive (db.md). Linking two wallets already together only refreshes their signatures.
  * @param wallets Lowercase addresses with their signatures.
@@ -75,6 +97,8 @@ async function checkLinkSignatures(wallets: readonly [SignedWallet, SignedWallet
 export async function linkWallets(prisma: PrismaClient, wallets: readonly [SignedWallet, SignedWallet], deadline: bigint, now: Date) {
   // Before any write and outside the transaction: a refused request holds no lock.
   await checkLinkSignatures(wallets, deadline, now);
+  const unchanged = await refreshSameGroup(prisma, wallets);
+  if (unchanged !== null) return unchanged;
   const [a, b] = wallets;
 
   return prisma.$transaction(

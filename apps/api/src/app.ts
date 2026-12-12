@@ -5,7 +5,7 @@ import express, { type Express } from "express";
 import type { ChainClients } from "./chain.js";
 import { cors } from "./http/cors.js";
 import { errorHandler, notFound } from "./http/errorHandler.js";
-import { DEFAULT_RATE_LIMITS, rateLimiter, type RateLimits } from "./http/rateLimit.js";
+import { DEFAULT_RATE_LIMITS, rateLimiter, routeLimiter, type RateLimits } from "./http/rateLimit.js";
 import { buildRouters, type RouteDefinition } from "./http/route.js";
 import { sessionLoader } from "./http/session.js";
 import { buildOpenApiDocument } from "./openapi.js";
@@ -66,11 +66,13 @@ export function createApp(deps: AppDeps): Express {
   const now = deps.now ?? (() => new Date());
   // Every /v1 request: counted by the rate limit first (a request over the limit costs one SQL statement and nothing
   // else), then its session cookie, if any, is looked up.
-  app.use("/v1", rateLimiter(deps.prisma, deps.rateLimits ?? DEFAULT_RATE_LIMITS, () => now().getTime()), sessionLoader(deps.prisma, now));
+  const rateLimits = deps.rateLimits ?? DEFAULT_RATE_LIMITS;
+  const clock = () => now().getTime();
+  app.use("/v1", rateLimiter(deps.prisma, rateLimits, clock), sessionLoader(deps.prisma, now));
   app.get("/v1/openapi.json", (_req, res) => {
     res.json(openApi);
   });
-  const routers = buildRouters(routes, { prisma: deps.prisma, chains: deps.chains, frontendOrigin: deps.frontendOrigin, now });
+  const routers = buildRouters(routes, { prisma: deps.prisma, chains: deps.chains, frontendOrigin: deps.frontendOrigin, now, limitRoute: routeLimiter(deps.prisma, rateLimits, clock) });
   app.use("/v1", routers.global);
   app.use("/v1/:chainId", routers.chain);
 

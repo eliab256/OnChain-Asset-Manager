@@ -17,7 +17,7 @@ export type Config = {
   host: string;
   /** Interval of the cleanup of expired nonces, sessions and rate-limit windows, in milliseconds (default 5 minutes). */
   cleanupIntervalMs: number;
-  /** Requests per minute of the rate limit (api.md §8): RATE_LIMIT_GLOBAL, _CLIENT, _NETWORK, _NONCE and _VERIFY. */
+  /** Requests per minute of the rate limit (api.md §8): RATE_LIMIT_GLOBAL, _CLIENT, _NETWORK, _NONCE, _VERIFY and _COST_WRITE. */
   rateLimits: RateLimits;
   /** Postgres connection string: the database the indexer writes. */
   databaseUrl: string;
@@ -74,11 +74,12 @@ export function loadConfig(env: NodeJS.ProcessEnv, chainIds: readonly number[] =
   const cleanupIntervalMs = readPositiveInt(env, "CLEANUP_INTERVAL_MS", DEFAULT_CLEANUP_INTERVAL_MS, problems);
   const rateNetwork = readPositiveInt(env, "RATE_LIMIT_NETWORK", DEFAULT_RATE_LIMITS.network, problems);
   const rateVerify = readPositiveInt(env, "RATE_LIMIT_VERIFY", DEFAULT_RATE_LIMITS.verify, problems);
+  const rateCostWrite = readPositiveInt(env, "RATE_LIMIT_COST_WRITE", DEFAULT_RATE_LIMITS.costWrite, problems);
 
-  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined || rateGlobal === undefined || rateClient === undefined || rateNonce === undefined || rateNetwork === undefined || rateVerify === undefined || cleanupIntervalMs === undefined) {
+  if (problems.length > 0 || port === undefined || host === undefined || databaseUrl === undefined || frontendOrigin === undefined || trustProxy === undefined || rateGlobal === undefined || rateClient === undefined || rateNonce === undefined || rateNetwork === undefined || rateVerify === undefined || rateCostWrite === undefined || cleanupIntervalMs === undefined) {
     throw new ConfigError("API", problems);
   }
-  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy, cleanupIntervalMs, rateLimits: { global: rateGlobal, client: rateClient, network: rateNetwork, nonce: rateNonce, verify: rateVerify } };
+  return { port, host, databaseUrl, frontendOrigin, rpcUrls, trustProxy, cleanupIntervalMs, rateLimits: { global: rateGlobal, client: rateClient, network: rateNetwork, nonce: rateNonce, verify: rateVerify, costWrite: rateCostWrite } };
 }
 
 /** Reads the listening interface: an IPv4 or IPv6 address, or localhost. Unset or blank gives DEFAULT_HOST. */
