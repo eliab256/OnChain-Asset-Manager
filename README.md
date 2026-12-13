@@ -494,8 +494,13 @@ cd OnChain-Asset-Manager
 #    Needs git, Foundry and Node.js 24 already installed.
 make install
 
-# 3. Create the environment file and fill in MAINNET_RPC_URL and MAINNET_DEPLOYER
+# 3. Create the environment files. Root .env: MAINNET_RPC_URL (archive, fork tests) and POLYGON_RPC_URL
+#    (one fork test); MAINNET_DEPLOYER and MULTISIG_OWNER_1..3 only for a mainnet deploy. The services read
+#    their own: packages/db, apps/indexer and apps/api each have a .env.example next to it.
 cp .env.example .env
+cp packages/db/.env.example packages/db/.env
+cp apps/indexer/.env.example apps/indexer/.env
+cp apps/api/.env.example apps/api/.env
 
 # 4. Build and run the unit tests (no RPC needed)
 make build
