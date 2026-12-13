@@ -48,11 +48,12 @@ stop_all() {
 trap stop_all EXIT
 trap 'echo; echo "Stopping..."; stop_all; exit 0' INT TERM
 
-# start_service <name> <command...>: log in $STATE_DIR/<name>.log
+# start_service <name> <command...>: log in $STATE_DIR/<name>.log. stdin from /dev/null: a service must never read
+# or reconfigure the terminal of make start (vite binds its keyboard shortcuts to a terminal on stdin).
 start_service() {
   local name="$1"
   shift
-  "$@" >"$STATE_DIR/$name.log" 2>&1 &
+  "$@" </dev/null >"$STATE_DIR/$name.log" 2>&1 &
   SERVICE_PIDS+=("$!")
 }
 
@@ -74,18 +75,22 @@ start_dev_chain
 mkdir -p "$STATE_DIR"
 start_service indexer env CHAIN_ID="$CHAIN_ID" RPC_URL="$RPC_URL" npm run dev --workspace @oam/indexer
 start_service api env "RPC_URL_$CHAIN_ID=$RPC_URL" PORT="$API_PORT" npm run dev --workspace @oam/api
-start_service web npm run dev --workspace @oam/web -- --port "$WEB_PORT" --strictPort
+start_service web npm run dev --workspace @oam/web -- --port "$WEB_PORT" --strictPort --clearScreen false
 
-# The API answers /readyz once it listens and the DB is reachable.
-for _ in $(seq 1 60); do
-  curl -sf "http://127.0.0.1:$API_PORT/readyz" >/dev/null 2>&1 && break
-  sleep 0.5
-done
+# wait_http <url>: until it answers, at most 30 s. The API answers /readyz once it listens and the DB is reachable.
+wait_http() {
+  for _ in $(seq 1 60); do
+    curl -sf "$1" >/dev/null 2>&1 && return 0
+    sleep 0.5
+  done
+  echo "No answer from $1 within 30 s: see the logs in $STATE_DIR/." >&2
+}
+wait_http "http://127.0.0.1:$API_PORT/readyz"
+wait_http "http://localhost:$WEB_PORT/"
 
 cat <<INFO
 
 Protocol up ($DEV_PROFILE, chain id $CHAIN_ID)
-  Front-end:    http://localhost:$WEB_PORT
   API:          http://localhost:$API_PORT/v1 (OpenAPI at /v1/openapi.json)
   RPC:          $RPC_URL
   Contracts:    deployments/$CHAIN_ID.json
@@ -93,6 +98,9 @@ Protocol up ($DEV_PROFILE, chain id $CHAIN_ID)
   Logs:         $STATE_DIR/indexer.log, $STATE_DIR/api.log, $STATE_DIR/web.log, $ANVIL_LOG
 
 Ctrl-C stops everything except Postgres (make db-down).
+
+  >>> Front-end: http://localhost:$WEB_PORT  (open it in the browser)
+
 INFO
 
 # Until Ctrl-C, or until anvil or a service exits on its own.
