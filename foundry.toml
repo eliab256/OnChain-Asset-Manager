@@ -27,6 +27,10 @@ remappings = [
    int_types = "long"
    quote_style = "double"
 
+# forge doc writes its mdBook here, away from the hand-written documents in docs/*.md
+[doc]
+out = "docs/contracts"
+
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
 
 [rpc_endpoints]

@@ -38,8 +38,7 @@ Variables in `apps/indexer/.env` (template in `.env.example`), validated at star
 | Variable | Meaning |
 |---|---|
 | `RPC_URL` | HTTP RPC of the chain (anvil `http://127.0.0.1:8545`). All reads go through here |
-| `RPC_FALLBACK_URLS` | backup HTTP RPCs of the same chain, comma separated, tried in order only when `RPC_URL` fails. Optional. A repeated URL, or one equal to `RPC_URL`, is a configuration error |
-| `RPC_FALLBACK_URLS` | **from step 5, not read yet.** One or more backup HTTP RPCs of the same chain, comma separated, used in order only when the ones before don't answer. Optional. Rules below, "Backup RPCs" |
+| `RPC_FALLBACK_URLS` | backup HTTP RPCs of the same chain, comma separated, tried in order only when `RPC_URL` fails. Optional. A repeated URL, or one equal to `RPC_URL`, is a configuration error. Rules below, "Backup RPCs" |
 | `RPC_WS_URL` | WebSocket RPC of the same chain (anvil `ws://127.0.0.1:8545`, same port). Only used to announce new blocks. Optional: without it, only polling is left |
 | `CHAIN_ID` | A chain with `deployments/<chainId>.json` (`supportedChainIds` of `@oam/abi`): today 31337 (anvil) and 31338 (fork). At startup it's compared with `eth_chainId`: if they differ the process stops |
 | `DATABASE_URL` | Postgres from `docker-compose.yml`, the same as `packages/db/.env` |
