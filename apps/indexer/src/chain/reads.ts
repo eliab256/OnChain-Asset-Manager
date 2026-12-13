@@ -25,7 +25,7 @@ export function readContractAt<
   functionName extends ContractFunctionName<abi, "pure" | "view">,
   const args extends ContractFunctionArgs<abi, "pure" | "view", functionName>,
 >(
-  client: PublicClient<Transport, Chain>,
+  client: PublicClient<Transport, Chain | undefined>,
   parameters: ReadContractParameters<abi, functionName, args> & AtBlock,
 ): Promise<ReadContractReturnType<abi, functionName, args>> {
   // tsc cannot see that the intersection still satisfies viem's conditional parameter type; the type-aware
@@ -41,7 +41,7 @@ export function readContractAt<
  * @param parameters viem multicall parameters with a mandatory blockNumber.
  */
 export function multicallAt<const contracts extends readonly unknown[], allowFailure extends boolean = true>(
-  client: PublicClient<Transport, Chain>,
+  client: PublicClient<Transport, Chain | undefined>,
   parameters: Omit<MulticallParameters<contracts, allowFailure>, "deployless" | "multicallAddress"> & AtBlock,
 ): Promise<MulticallReturnType<contracts, allowFailure>> {
   return client.multicall({ ...parameters, deployless: true });

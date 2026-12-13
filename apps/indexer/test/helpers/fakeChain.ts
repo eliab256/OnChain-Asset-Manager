@@ -8,6 +8,9 @@ import {
   encodeEventTopics,
   hexToBigInt,
   numberToHex,
+  type Abi,
+  type AbiEvent,
+  type AbiParameter,
   type Address,
   type Hex,
   type Log,
@@ -27,6 +30,11 @@ export class FakeChain {
   readonly calls: { method: string; params: unknown[] }[] = [];
   /** What eth_blockNumber answers; undefined = the highest block added. A test lowers it to play a provider behind. */
   head: bigint | undefined;
+  /**
+   * What eth_getBlockByNumber("finalized") answers: the number of a block of the chain, or "unsupported" to play a node
+   * that rejects the tag. Undefined = block 0 (the dev chains answer head − 64, which on a short chain is 0).
+   */
+  finalized: bigint | "unsupported" | undefined;
   /** Called before every request is answered: a test can act at a precise moment (e.g. abort during a getLogs). */
   onRequest: ((method: string, params: unknown[]) => void) | undefined;
 
@@ -44,6 +52,10 @@ export class FakeChain {
         request: ({ method, params }: { method: string; params: unknown[] }) => {
           this.calls.push({ method, params });
           this.onRequest?.(method, params);
+          if (method === "eth_getBlockByNumber" && params[0] === "finalized") {
+            if (this.finalized === "unsupported") return Promise.reject(new Error("FakeChain: unknown block tag finalized"));
+            return Promise.resolve(this.rpcBlock(this.finalized ?? 0n));
+          }
           if (method === "eth_getBlockByNumber") return Promise.resolve(this.rpcBlock(hexToBigInt(params[0] as Hex)));
           if (method === "eth_getLogs") return Promise.resolve(this.rpcLogs(params[0] as LogFilter));
           if (method === "eth_blockNumber") return Promise.resolve(numberToHex(this.head ?? [...this.blocks.keys()].reduce((a, b) => (a > b ? a : b), 0n)));
@@ -101,6 +113,37 @@ export function transferLog(address: Address, at: LogPosition, from: Address, to
     logIndex: at.logIndex,
     removed: false,
   };
+}
+
+/**
+ * A log of any event of `abi`, with its arguments by name (indexed ones in the topics, the others in data). For the
+ * events whose handlers make no RPC read (IndexInitialized, SharesBurned, IndexRebalanced, IndexActionFailed...).
+ */
+export function eventLog(abi: Abi, address: Address, at: LogPosition, eventName: string, args: Record<string, unknown>): Log {
+  const event: AbiEvent | undefined = abi.find((item): item is AbiEvent => item.type === "event" && item.name === eventName);
+  if (event === undefined) throw new Error(`${eventName} missing from the ABI`);
+  const nonIndexed: readonly AbiParameter[] = event.inputs.filter((input) => !input.indexed);
+  const indexedArgs: Record<string, unknown> = Object.fromEntries(
+    event.inputs.filter((input) => input.indexed).map((input): [string, unknown] => [input.name ?? "", args[input.name ?? ""]]),
+  );
+  // The event is looked up at runtime: viem's generic types cannot follow it, so the call is typed by hand.
+  const encodeTopics = encodeEventTopics as (parameters: { abi: readonly AbiEvent[]; eventName: string; args: Record<string, unknown> }) => Hex[];
+  return {
+    address,
+    topics: encodeTopics({ abi: [event], eventName: event.name, args: indexedArgs }) as [Hex, ...Hex[]],
+    data: encodeAbiParameters(nonIndexed, nonIndexed.map((input) => args[input.name ?? ""])),
+    blockNumber: at.blockNumber,
+    blockHash: at.blockHash,
+    transactionHash: at.txHash,
+    transactionIndex: 0,
+    logIndex: at.logIndex,
+    removed: false,
+  };
+}
+
+/** A log of an event of the Index ABI (eventLog with indexAbi). */
+export function indexEventLog(address: Address, at: LogPosition, eventName: string, args: Record<string, unknown>): Log {
+  return eventLog(indexAbi, address, at, eventName, args);
 }
 
 export type IndexCreatedArgs = {

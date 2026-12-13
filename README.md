@@ -35,7 +35,7 @@ Each index holds exactly two ERC20 tokens with target weights. Users only ever t
 
 ### Numbers that define the protocol
 
-All of these are constants in `src/ContractCodeConstants.sol` or `src/IndexManager.sol`. Percentages use 4 decimals: `1_000_000` is 100%, `10_000` is 1%.
+All of these are constants in `contracts/src/ContractCodeConstants.sol` or `contracts/src/IndexManager.sol`. Percentages use 4 decimals: `1_000_000` is 100%, `10_000` is 1%.
 
 | Parameter | Value | Where it applies |
 |---|---|---|
@@ -81,7 +81,7 @@ There are three kinds of contracts, and the split is deliberate:
 
 ### How a deployment comes together
 
-`script/DeployPeriphery.s.sol` runs these steps in order:
+`contracts/script/DeployPeriphery.s.sol` runs these steps in order:
 
 1. Deploy the `MultiSigWallet` (3 owners, threshold 2).
 2. Deploy the OpenZeppelin `TimelockController` with the MultiSig as the only proposer and executor and no admin.
@@ -90,7 +90,7 @@ There are three kinds of contracts, and the split is deliberate:
 5. Register the USDC/USD feed while the deployer still holds `ASSET_MANAGER_ROLE`.
 6. Grant `DEFAULT_ADMIN_ROLE` and `ASSET_MANAGER_ROLE` to the MultiSig, `REBALANCER_ROLE` to `config.rebalancer` and the MultiSig, `FEE_COLLECTOR_ROLE` to `config.feeCollector` and the MultiSig, then revoke every role from the deployer.
 
-`script/DeployAndInitNewIndex.s.sol` then goes through the MultiSig (submit, confirm, execute) to register any missing asset feed, call `createIndex` and call `initializeIndex` with the seed deposit.
+`contracts/script/DeployAndInitNewIndex.s.sol` then goes through the MultiSig (submit, confirm, execute) to register any missing asset feed, call `createIndex` and call `initializeIndex` with the seed deposit.
 
 ---
 
@@ -221,7 +221,7 @@ Every buy and sell checks that the index is registered and initialized in the In
 
 **Why it's built this way.**
 
-- **Swap encoding in a separate upgradeable contract rather than inside the Index**, because Universal Router commands are the part of the protocol most tied to an external system. If Uniswap changes the input format, one upgrade fixes every index. The `lib/v4-periphery` dependency is pinned to the version used by the mainnet Universal Router for the same reason.
+- **Swap encoding in a separate upgradeable contract rather than inside the Index**, because Universal Router commands are the part of the protocol most tied to an external system. If Uniswap changes the input format, one upgrade fixes every index. The `contracts/lib/v4-periphery` dependency is pinned to the version used by the mainnet Universal Router for the same reason.
 - **V3 and V4 side by side, chosen per route**, because liquidity moves between versions at different speeds per pair. The deploy scripts use V3 pools for all three routes today, and a new index can use V4 for a pair where V4 is deeper, with no contract change.
 - **No `amountOutMinimum` on the USDC legs of mint and redeem**, because the user's tolerance is checked by the Index on the combined result of both legs, which is the number the user actually cares about.
 
@@ -370,7 +370,7 @@ POSTGRES_PORT=5434
 
 The database package reads `packages/db/.env` (copy `packages/db/.env.example`): `DATABASE_URL` points at the Postgres of `docker-compose.yml`. With `make db` running, `npm run migrate --workspace @oam/db` applies the migrations and `npm run generate --workspace @oam/db` regenerates the client (`npm install` also does it).
 
-> **Note:** the `[rpc_endpoints]` section in `foundry.toml` references `${MAINNET_RPC_URL}`. The variable name in `.env` must match exactly.
+> **Note:** the `[rpc_endpoints]` section in `contracts/foundry.toml` references `${MAINNET_RPC_URL}`. The variable name in `.env` must match exactly.
 
 ### Start a local mainnet fork
 
@@ -383,7 +383,7 @@ The fork reads state at block 26,178,000 (so the RPC must be an archive node) an
 ### Run tests against the fork
 
 ```bash
-forge test            # all tests (unit + integration)
+make test             # all tests (unit + integration)
 make unittest         # unit tests only, no RPC needed
 make integrationtest  # integration tests only, fork required
 ```
@@ -394,55 +394,60 @@ make integrationtest  # integration tests only, fork required
 
 ```
 .
-├── src/
-│   ├── Index.sol                    # Vault: mint, redeem, rebalance, weights, fees
-│   ├── IndexManager.sol             # Governance executor, creates the three proxies
-│   ├── IndexFactory.sol             # Split-code CREATE2 factory for new indexes
-│   ├── Router.sol                   # User entry point (UUPS proxy)
-│   ├── PriceFeedManager.sol         # Shared Chainlink feed registry (UUPS proxy)
-│   ├── SwapManager.sol              # Uniswap V3/V4 route registry and encoder (UUPS proxy)
-│   ├── UpgraderAuth.sol             # UUPS authorization bound to a single upgrader
-│   ├── MultiSigWallet.sol           # 2-of-3 multisig with EIP-712 confirmations
-│   ├── ContractCodeConstants.sol    # Protocol constants (fees, weights, delays, slippage)
-│   ├── types.sol                    # Shared structs and enums
-│   ├── Interface/                   # IIndex, IIndexManager, IIndexFactory, IRouter, IPriceFeedManager,
-│   │                                # ISwapManager, IMultiSigWallet, IUpgraderAuth
-│   ├── errors/                      # Custom errors per contract (Index, IndexManager, IndexFactory, Router,
-│   │                                # PriceFeedManager, MultiSigWallet, SplitCode, UpgraderAuth)
-│   ├── events/                      # Events of Index, IndexManager, PriceFeedManager, MultiSigWallet
-│   └── libraries/
-│       ├── UnderlyingMath.sol       # USD valuation, allocation, rebalance amounts, decimals
-│       ├── SharesMath.sol           # Share mint/redeem/tolerance arithmetic
-│       ├── RevertData.sol           # Custom error vs common error
-│       └── SplitCode.sol            # Bytes stored as contract code (STOP-prefixed)
-│
-├── script/
-│   ├── CodeConstants.sol            # Chain ids, mainnet addresses, MultiSig and timelock settings
-│   ├── DeployPeriphery.s.sol        # MultiSig, timelock, IndexFactory, IndexManager (+ proxies), USDC feed, roles
-│   ├── DeployAndInitNewIndex.s.sol  # Missing feeds, createIndex and initializeIndex through the MultiSig
-│   ├── DeploymentFile.sol           # Path of deployments/<chainId>.json and write guard (only under --broadcast)
-│   ├── FundAccounts.s.sol           # Tops up WETH/WBTC/USDC of the test accounts and ETH of the keepers
-│   ├── HelperConfig.s.sol           # Network config (mainnet, fork 31338) and Anvil mocks
-│   ├── HelperConfigFromDeployment.s.sol # Same config, Anvil mocks loaded from deployments/
-│   └── RefreshMockFeeds.s.sol       # Anvil only: re-publishes every mock feed answer
-│
-├── test/
-│   ├── mocks/                       # Tokens, USDC, Universal Router, feeds, V2 implementations, malicious indexes
-│   ├── unit/                        # Base.t.sol plus one folder or file per contract (see Testing)
-│   └── integration/
-│       ├── ForkConstants.sol        # MAINNET_FORK_BLOCK
-│       ├── Interactions/            # Real tokens, feeds and Universal Router on the fork
-│       └── ScriptsTest/             # Deployment scripts on local and forked chains
+├── contracts/                       # Foundry project (forge runs with --root contracts)
+│   ├── foundry.toml / foundry.lock / remappings.txt
+│   ├── invariant.md                 # Invariants per contract (English)
+│   ├── lib/                         # git submodules (forge-std, OpenZeppelin, Chainlink, Uniswap)
+│   ├── src/
+│   │   ├── Index.sol                    # Vault: mint, redeem, rebalance, weights, fees
+│   │   ├── IndexManager.sol             # Governance executor, creates the three proxies
+│   │   ├── IndexFactory.sol             # Split-code CREATE2 factory for new indexes
+│   │   ├── Router.sol                   # User entry point (UUPS proxy)
+│   │   ├── PriceFeedManager.sol         # Shared Chainlink feed registry (UUPS proxy)
+│   │   ├── SwapManager.sol              # Uniswap V3/V4 route registry and encoder (UUPS proxy)
+│   │   ├── UpgraderAuth.sol             # UUPS authorization bound to a single upgrader
+│   │   ├── MultiSigWallet.sol           # 2-of-3 multisig with EIP-712 confirmations
+│   │   ├── ContractCodeConstants.sol    # Protocol constants (fees, weights, delays, slippage)
+│   │   ├── types.sol                    # Shared structs and enums
+│   │   ├── Interface/                   # IIndex, IIndexManager, IIndexFactory, IRouter, IPriceFeedManager,
+│   │   │                                # ISwapManager, IMultiSigWallet, IUpgraderAuth
+│   │   ├── errors/                      # Custom errors per contract (Index, IndexManager, IndexFactory, Router,
+│   │   │                                # PriceFeedManager, MultiSigWallet, SplitCode, UpgraderAuth)
+│   │   ├── events/                      # Events of Index, IndexManager, PriceFeedManager, MultiSigWallet
+│   │   └── libraries/
+│   │       ├── UnderlyingMath.sol       # USD valuation, allocation, rebalance amounts, decimals
+│   │       ├── SharesMath.sol           # Share mint/redeem/tolerance arithmetic
+│   │       ├── RevertData.sol           # Custom error vs common error
+│   │       └── SplitCode.sol            # Bytes stored as contract code (STOP-prefixed)
+│   │
+│   ├── script/
+│   │   ├── CodeConstants.sol            # Chain ids, mainnet addresses, MultiSig and timelock settings
+│   │   ├── DeployPeriphery.s.sol        # MultiSig, timelock, IndexFactory, IndexManager (+ proxies), USDC feed, roles
+│   │   ├── DeployAndInitNewIndex.s.sol  # Missing feeds, createIndex and initializeIndex through the MultiSig
+│   │   ├── DeploymentFile.sol           # Path of deployments/<chainId>.json and write guard (only under --broadcast)
+│   │   ├── FundAccounts.s.sol           # Tops up WETH/WBTC/USDC of the test accounts and ETH of the keepers
+│   │   ├── HelperConfig.s.sol           # Network config (mainnet, fork 31338) and Anvil mocks
+│   │   ├── HelperConfigFromDeployment.s.sol # Same config, Anvil mocks loaded from deployments/
+│   │   └── RefreshMockFeeds.s.sol       # Anvil only: re-publishes every mock feed answer
+│   │
+│   └── test/
+│       ├── mocks/                       # Tokens, USDC, Universal Router, feeds, V2 implementations, malicious indexes
+│       ├── unit/                        # Base.t.sol plus one folder or file per contract (see Testing)
+│       └── integration/
+│           ├── ForkConstants.sol        # MAINNET_FORK_BLOCK
+│           ├── Interactions/            # Real tokens, feeds and Universal Router on the fork
+│           └── ScriptsTest/             # Deployment scripts on local and forked chains
 │
 ├── packages/abi/                    # @oam/abi: generated ABIs and deployed addresses
 ├── packages/sdk/                    # @oam/sdk: TypeScript SDK (viem, no I/O)
 ├── packages/db/                     # @oam/db: Prisma schema, migrations and client
 ├── apps/indexer/                    # @oam/indexer: off-chain indexer
+├── apps/api/                        # @oam/api: REST + SSE API
 ├── apps/web/                        # @oam/web: front-end dApp (Vite + React + wagmi), skeleton only
-├── deployments/                     # <chainId>.json written by the scripts
-├── bin/                             # dev.sh (make dev), snapshot.sh (make snapshot), anvil-common.sh
+├── deployments/                     # <chainId>.json written by the scripts (../deployments from contracts/)
+├── docs/                            # Design notes (APIs, events, schema, architecture, front-end)
+├── bin/                             # start.sh (make start), dev.sh (make dev), snapshot.sh (make snapshot), anvil-common.sh
 ├── .githooks/pre-commit             # Fails the commit if the generated ABIs are stale
-├── invariant.md                     # Invariants per contract (Italian)
 ├── docker-compose.yml               # Local Postgres for the indexer
 ├── tsconfig.base.json               # Compiler options shared by packages/* and apps/*
 └── .oxlintrc.json                   # oxlint (type-aware) for every TypeScript workspace
@@ -451,13 +456,13 @@ make integrationtest  # integration tests only, fork required
 ### Make targets
 
 ```bash
-make build                  # forge build
+make build                  # forge build --root contracts
 make test                   # all tests (unit + integration)
-make unittest               # test/unit/**/*.sol
-make integrationtest        # test/integration/**/*.sol (requires the mainnet fork)
+make unittest               # contracts/test/unit/**/*.sol
+make integrationtest        # contracts/test/integration/**/*.sol (requires the mainnet fork)
 make indextest              # IndexUnitTest only
 make indexmanagertest       # IndexmanagerUnitTest only
-make coverage               # coverage summary for src/ only
+make coverage               # coverage summary for contracts/src/ only
 make coverage-report        # full lcov HTML report (requires lcov)
 make test-single NAME=<fn>  # one test by name with -vvvv
 make abi / make check-abi   # regenerate packages/abi / fail if it's stale
@@ -470,6 +475,7 @@ make refresh-feeds          # Anvil only: make every mock feed fresh again
 make snapshot               # fresh Anvil + deploy + fund, state saved to .anvil/31337.json
 make anvil-load             # start Anvil from the snapshot
 make dev                    # Postgres + chain + contracts + funded accounts (DEV_PROFILE=fork for the fork)
+make start                  # the whole protocol: make dev + indexer + API + front-end (resets the dev DB; KEEP_DB=1 keeps it)
 make db / make db-down      # start / stop the local Postgres
 make lint / make typecheck  # oxlint and tsc (TypeScript 7) on every TypeScript workspace
 ```
@@ -483,17 +489,20 @@ make lint / make typecheck  # oxlint and tsc (TypeScript 7) on every TypeScript 
 git clone https://github.com/eliab256/OnChain-Asset-Manager.git
 cd OnChain-Asset-Manager
 
-# 2. Install Foundry and Node dependencies
-forge install
-npm install
+# 2. Install everything: Foundry libraries (git submodules in contracts/lib), Node packages of every
+#    workspace (npm ci, which also generates the Prisma client) and the pre-commit hook.
+#    Needs git, Foundry and Node.js 24 already installed.
+make install
 
-# 3. Enable the pre-commit hook (once per clone)
-git config core.hooksPath .githooks
-
-# 4. Create the environment file and fill in MAINNET_RPC_URL and MAINNET_DEPLOYER
+# 3. Create the environment files. Root .env: MAINNET_RPC_URL (archive, fork tests) and POLYGON_RPC_URL
+#    (one fork test); MAINNET_DEPLOYER and MULTISIG_OWNER_1..3 only for a mainnet deploy. The services read
+#    their own: packages/db, apps/indexer and apps/api each have a .env.example next to it.
 cp .env.example .env
+cp packages/db/.env.example packages/db/.env
+cp apps/indexer/.env.example apps/indexer/.env
+cp apps/api/.env.example apps/api/.env
 
-# 5. Build and run the unit tests (no RPC needed)
+# 4. Build and run the unit tests (no RPC needed)
 make build
 make unittest
 ```
@@ -522,9 +531,12 @@ Every run writes `deployments/<chainId>.json`: chain id, `startBlock`, deployer,
 make snapshot               # once: fresh Anvil, deploy, fund, state saved to .anvil/31337.json
 make dev                    # Postgres (docker compose) + Anvil from the snapshot + fresh mock feeds
 DEV_PROFILE=fork make dev   # Postgres + mainnet fork + deploy + fund (no snapshot)
+make start                  # the whole protocol: everything of make dev, plus indexer, API and front-end
 ```
 
 `make dev` needs port 8545 free and Docker running. Without a snapshot it deploys from scratch. After loading a snapshot it runs `make refresh-feeds`, because the chain time jumps to the wall clock and the mock feeds would be stale. If `deployments/31337.json` no longer matches the snapshot (no code at the IndexManager address), it stops and asks for a new `make snapshot`. Anvil logs go to `.anvil/anvil.log`; Ctrl-C stops Anvil and leaves Postgres running (`make db-down`). Snapshots are for plain Anvil only: on the fork the real Chainlink feeds go stale about an hour after the fork starts.
+
+`make start` brings up the whole protocol in one terminal: Postgres, the chain and the contracts as `make dev` (`DEV_PROFILE=fork` works the same way), then the indexer, the API (http://localhost:3001/v1) and the front-end (http://localhost:5173), each in watch mode. It needs `make install` and the `.env` files of `packages/db`, `apps/indexer` and `apps/api` (copied from their `.env.example`). The chain and the API's chain id follow the profile, whatever the `.env` files say. **It resets the dev database at every start**, because the chain restarts too (from the snapshot, or from scratch on the fork) and the indexer's checkpoint of the previous session would point past the new head; `KEEP_DB=1 make start` keeps the data, which is right only if the chain is the same one. Logs go to `.anvil/indexer.log`, `.anvil/api.log`, `.anvil/web.log` and `.anvil/anvil.log`. Ctrl-C stops everything except Postgres; if a service stops on its own, `make start` stops the rest and points to the logs.
 
 To add another index to an existing deployment:
 
@@ -561,7 +573,7 @@ Unit tests run in memory with no RPC. The main mocks:
 | `ReentrantIndexMock`, `GasBurningIndexMock`, `MalformedIndexMocks` | Hostile or broken indexes for the Router, SwapManager and error-handling tests |
 | `SplitCodeHarness`, `SwapManagerHarness`, `RawCreateDeployerMock` | Expose internal functions or deploy outside the factory |
 
-### Unit tests (`test/unit/`)
+### Unit tests (`contracts/test/unit/`)
 
 Most suites inherit from `Base.t.sol`, which runs the real deployment scripts (`DeployPeriphery`, `DeployAndInitNewIndex`) on the local chain (id 31337), with `HelperConfig` deploying the mocks, then funds the mock router and creates a WBTC/WETH index at 60/40.
 
@@ -577,11 +589,11 @@ Most suites inherit from `Base.t.sol`, which runs the real deployment scripts (`
 | `MultiSigWallet*.t.sol` | Submit, confirm, execute, revoke, EIP-712 confirmations and replay protection, events |
 | `LibrariesUnitTest/` | `SharesMath`, `UnderlyingMath` (with fuzz tests), `SplitCode` |
 
-### Integration tests (`test/integration/`)
+### Integration tests (`contracts/test/integration/`)
 
 The fork is created with `vm.createSelectFork("mainnet", MAINNET_FORK_BLOCK)` and uses the real USDC, WETH, WBTC, LINK and COMP, the real Chainlink feeds and the mainnet Universal Router (`0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af`) against real V3 pools. `IntegrationBase.t.sol` deploys the protocol on top and funds the deployer with `deal()`.
 
-The block is pinned in `test/integration/ForkConstants.sol` so results don't depend on live prices. When bumping it, pick a block where the WBTC/WETH pool is within 1% of Chainlink, otherwise the rebalance tests revert with `V3TooLittleReceived`.
+The block is pinned in `contracts/test/integration/ForkConstants.sol` so results don't depend on live prices. When bumping it, pick a block where the WBTC/WETH pool is within 1% of Chainlink, otherwise the rebalance tests revert with `V3TooLittleReceived`.
 
 | Suite | Scope |
 |---|---|
@@ -598,7 +610,7 @@ make integrationtest            # integration tests only (fork)
 make test-single NAME=test_mintShares_mintsCorrectShares   # one test with full trace
 ```
 
-After `forge lint`, run `forge build --force` before testing: lint can leave artifacts without bytecode in `out/` and the next `forge test` silently skips some suites. Always check the suite count.
+After `forge lint`, run `forge build --root contracts --force` before testing: lint can leave artifacts without bytecode in `contracts/out/` and the next `forge test` silently skips some suites. Always check the suite count.
 
 ---
 
@@ -611,7 +623,7 @@ This started as a learning project and there's plenty left to do.
 - **In-kind redeem and pause**: the fix for M-02 described in [Known limitations](#6-known-limitations).
 - **Three-asset indexes**: extend `Index.sol` and the allocation math beyond two assets.
 - **Performance fee**: a high-watermark fee on top of the flat protocol fee.
-- **Invariant tests**: turn the properties in `invariant.md` into Foundry invariant suites, and add fuzzing to the rebalance logic.
+- **Invariant tests**: turn the properties in `contracts/invariant.md` into Foundry invariant suites, and add fuzzing to the rebalance logic.
 - **Multi-chain deployment**: `HelperConfig` entries and scripts for L2s such as Arbitrum, Base or Optimism.
 - **Gas**: cheaper mint and redeem paths.
 

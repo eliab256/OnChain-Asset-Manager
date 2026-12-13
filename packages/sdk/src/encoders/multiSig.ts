@@ -29,7 +29,7 @@ import { joinPermitSignature, splitPermitSignature, type PermitDomain } from "./
 /** Half the secp256k1 order: OpenZeppelin `ECDSA.recover` rejects a larger `s` (malleable signature). */
 const SECP256K1_HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 
-/** `CONFIRM_TYPEHASH` of src/MultiSigWallet.sol. */
+/** `CONFIRM_TYPEHASH` of contracts/src/MultiSigWallet.sol. */
 export const CONFIRM_TYPES = {
   Confirm: [
     { name: "txId", type: "uint256" },

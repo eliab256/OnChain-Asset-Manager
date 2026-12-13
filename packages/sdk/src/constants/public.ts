@@ -1,4 +1,4 @@
-// Values mirrored from src/ContractCodeConstants.sol. Percentages (fees, tolerances, weights)
+// Values mirrored from contracts/src/ContractCodeConstants.sol. Percentages (fees, tolerances, weights)
 // use the contracts' 1e6 scale: 10_000 = 1%.
 
 export const USDC_DECIMALS = 6;
@@ -26,7 +26,7 @@ export const MAX_FEE_PERCENTAGE = 100_000n;
 /** `MAX_FEED_DELAY_LIMIT` (2 days), in seconds: a feed `maxDelay` must be greater than 0 and at most this value. */
 export const MAX_FEED_DELAY = 172_800;
 
-/** `IndexAction` in src/types.sol: the enum value is the position in this array. */
+/** `IndexAction` in contracts/src/types.sol: the enum value is the position in this array. */
 export const INDEX_ACTIONS = [
   "INITIALIZE",
   "REBALANCE",

@@ -21,37 +21,7 @@ trap stop_anvil EXIT
 # Ctrl-C is the normal way out: stop anvil and exit cleanly
 trap 'stop_anvil; exit 0' INT TERM
 
-case "$DEV_PROFILE" in
-  anvil)
-    CHAIN_ID=31337
-    STATE_FILE="$STATE_DIR/31337.json"
-    if [ -f "$STATE_FILE" ]; then
-      start_anvil --load-state "$STATE_FILE"
-      wait_rpc
-      INDEX_MANAGER=$(jq -r .indexManager deployments/31337.json)
-      if [ "$(cast code "$INDEX_MANAGER" --rpc-url "$RPC_URL")" = "0x" ]; then
-        echo "deployments/31337.json does not match $STATE_FILE: run make snapshot again." >&2
-        exit 1
-      fi
-      make refresh-feeds
-    else
-      start_anvil
-      wait_rpc
-      make deploy-anvil
-    fi
-    ;;
-  fork)
-    CHAIN_ID="$FORK_CHAIN_ID"
-    : "${MAINNET_RPC_URL:?MAINNET_RPC_URL is not set in .env}"
-    start_anvil --fork-url "$MAINNET_RPC_URL" --fork-block-number "$FORK_BLOCK" --chain-id "$FORK_CHAIN_ID"
-    wait_rpc
-    make deploy-fork
-    ;;
-  *)
-    echo "Unknown DEV_PROFILE: $DEV_PROFILE (anvil or fork)" >&2
-    exit 1
-    ;;
-esac
+start_dev_chain
 
 cat <<INFO
 

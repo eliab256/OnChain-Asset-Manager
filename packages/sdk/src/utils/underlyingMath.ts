@@ -2,8 +2,8 @@ import { PERCENTAGE_SCALE, REBALANCE_THRESHOLD } from "../constants/public.js";
 import { STANDARD_UNIT } from "../constants/internal.js";
 import { absDiff } from "./bigintMath.js";
 
-// TypeScript port of the pure math in src/libraries/UnderlyingMath.sol, src/libraries/SharesMath.sol
-// and the preview helpers of src/Index.sol. Every division truncates like Solidity, in the same
+// TypeScript port of the pure math in contracts/src/libraries/UnderlyingMath.sol, contracts/src/libraries/SharesMath.sol
+// and the preview helpers of contracts/src/Index.sol. Every division truncates like Solidity, in the same
 // order, so the results match the contract to the unit. Amounts are 18-decimal unless noted.
 
 /** `UnderlyingMath.calculateUSDValueOfTokenAmountStdDecimals`. */

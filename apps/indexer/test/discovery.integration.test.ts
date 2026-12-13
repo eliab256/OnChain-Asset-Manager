@@ -1,12 +1,12 @@
-// Index discovered during a range (indexer-roadmap.md step 4, indexer.md §4 "Index creati a metà range"):
+// Index discovered during a range (indexer step 4, indexer.md §4 "Index created mid-range"):
 // the IndexCreated handler registers the Index and processRange requests its logs of the same chunk,
 // before processing it. Fake node and test database, no anvil.
 import { ContractKind } from "@oam/db";
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { decodeLog } from "../src/chain/logs.js";
-import { handlers } from "../src/handlers/index.js";
 import { processBlock, processRange, type HandlerMap, type RangeDeps } from "../src/pipeline.js";
+import { insertIndexContract } from "../src/repositories/contracts.js";
 import { useTestDatabase } from "./helpers/db.js";
 import { FakeChain, hash, indexCreatedLog, transferLog, type LogFilter } from "./helpers/fakeChain.js";
 
@@ -16,6 +16,22 @@ const ROUTER: Address = "0x00000000000000000000000000000000000000b2";
 const INDEX: Address = "0x00000000000000000000000000000000000000a1";
 const ALICE: Address = "0x00000000000000000000000000000000000000c3";
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
+
+/**
+ * The discovery part of IndexCreated only, i.e. the minimal handler of step 4: the Contract row and addedContracts.
+ * The real handler (src/handlers/indexManager.ts) also reads name(), symbol() and the assets' metadata over RPC, which
+ * the fake node does not serve; it is tested against anvil. Discovery is the pipeline's job, and that is what these
+ * tests are about.
+ */
+const handlers: HandlerMap = {
+  IndexCreated: {
+    kinds: [ContractKind.INDEX_MANAGER],
+    async handle({ db, chainId, block, log }) {
+      await insertIndexContract(db, chainId, log.args.indexAddress, block.number);
+      return { addedContracts: [{ address: log.args.indexAddress, kind: ContractKind.INDEX }] };
+    },
+  },
+};
 
 function created(index: Address) {
   return {
@@ -169,7 +185,7 @@ describe("Index discovered during a range", () => {
     expect(await db().contract.count()).toBe(1);
     expect(await storedEvents()).toEqual([`2:1 IndexCreated ${ROUTER}`]);
     const [error] = await db().indexerError.findMany();
-    expect(error?.context).toMatch(/^unexpectedEmitter /);
+    expect(error?.kind).toBe("unexpectedEmitter");
   });
 
   it("requests the new Index's logs again when the creation block is read again after a blockHash mismatch", async () => {

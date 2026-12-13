@@ -10,12 +10,14 @@
     "abi:watch": "npm run watch --workspace @oam/abi",
     "check-abi": "packages/abi/check-abi.sh",
     "lint": "oxlint",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check-openapi": "apps/api/check-openapi.sh"
   },
   "devDependencies": {
     "oxlint": "^1.91.0",
     "oxlint-tsgolint": "^7.0.2005",
     "typescript": "^7.0.2",
-    "viem": "^2.52.2"
+    "viem": "^2.52.2",
+    "zod": "^4.6.7"
   }
 }

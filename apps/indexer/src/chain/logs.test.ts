@@ -131,8 +131,9 @@ describe("decodeLog", () => {
     expect(decoded.kind).toBe("decoded");
     if (decoded.kind !== "decoded") return;
     expect(decoded.eventName).toBe(event.name);
-    // viem returns undefined args for an event without inputs (EIP712DomainChanged).
-    expect(decoded.args).toEqual(event.inputs.length === 0 ? undefined : lowercaseDeep(args));
+    // viem returns undefined args for an event without inputs (EIP712DomainChanged, WeightsUpdateRebalanceSkipped):
+    // decodeLog gives {} instead, which RawEvent can store as JSON (undefined made the block fail, found in step 11).
+    expect(decoded.args).toEqual(event.inputs.length === 0 ? {} : lowercaseDeep(args));
   });
 
   it("normalizes the position of the log", () => {

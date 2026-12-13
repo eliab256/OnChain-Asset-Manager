@@ -1,4 +1,4 @@
-// Backup RPC providers against anvil (indexer-roadmap.md step 5, part 2; indexer.md §2 "RPC di riserva"):
+// Backup RPC providers against anvil (indexer step 5, part 2; indexer.md §2 "Backup RPCs"):
 // startup checks on real answers and a backfill that goes through the second provider when the first is down.
 // The wrong providers are a local proxy in front of anvil that changes one answer (test/helpers/rpcServer.ts).
 import { protocolAddresses } from "@oam/abi";

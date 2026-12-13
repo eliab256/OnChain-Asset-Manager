@@ -179,11 +179,31 @@ model IndexerError {
   id          BigInt   @id @default(autoincrement())
   chainId     Int
   blockNumber BigInt?
+  /// Type of the error, one of INDEXER_ERROR_KINDS in apps/indexer/src/repositories/errors.ts (a string, not an enum,
+  /// so a new kind needs no migration).
+  kind        String   @db.VarChar(64)
+  /// Where it happened, without the kind: e.g. "0x… at 0x…:3".
   context     String?
   message     String
   createdAt   DateTime @default(now())
 
   @@index([chainId, createdAt])
+  @@index([chainId, kind, id])
+}
+
+/// The indexer's view of the chain, one row per chain, written at every metrics interval (apps/indexer/src/metrics.ts).
+/// Not chain state: the head is read against the clock, so it stays out of the replay check and of the rollback.
+model IndexerStatus {
+  chainId         Int      @id
+  /// Head of the chain at headCheckedAt (eth_blockNumber over HTTP).
+  headBlockNumber BigInt
+  headCheckedAt   DateTime
+  /// headBlockNumber − the checkpoint at the same moment; 0 when the indexer is at the head.
+  lagBlocks       BigInt
+  /// Blocks and decoded logs processed per second over the last interval.
+  blocksPerSecond Float
+  eventsPerSecond Float
+  updatedAt       DateTime @updatedAt
 }
 
 // ─── Tokens and indexes ──────────────────────────────────────────────────────
@@ -302,8 +322,9 @@ model ShareTransfer {
 
   @@unique([chainId, txHash, logIndex])
   @@index([chainId, indexAddress, blockNumber])
-  @@index([chainId, from])
-  @@index([chainId, to])
+  /// Transfers of a user, newest first (API getUserTransfers: cursor on timestamp, blockNumber, logIndex).
+  @@index([chainId, from, timestamp])
+  @@index([chainId, to, timestamp])
 }
 
 /// Position of a user in an index, chain data only: balance comes only from ShareTransfer, USDC totals from Trade.
@@ -329,6 +350,8 @@ model Position {
 
   @@id([chainId, indexAddress, user])
   @@index([chainId, user])
+  /// Holders of an Index by balance (API getIndexHolders).
+  @@index([chainId, indexAddress, balance])
 }
 
 // ─── Personal metrics ────────────────────────────────────────────────────────
@@ -534,7 +557,9 @@ model IndexActionLog {
 
   @@unique([chainId, txHash, logIndex])
   @@index([chainId, indexAddress, action, timestamp])
-  @@index([chainId, caller])
+  /// Actions of a caller, and the whole log of a chain, newest first (API getIndexActionsLog).
+  @@index([chainId, caller, timestamp])
+  @@index([chainId, timestamp])
   @@index([chainId, success, action])
 }
 
@@ -808,7 +833,7 @@ model ProxyUpgrade {
 
 // ─── Sessions (SIWE) ─────────────────────────────────────────────────────────
 // Off-chain, written by the API, never touched by a reorg. Chain data stays public; personal off-chain data
-// (linked wallets, declared prices, PositionCost, notifications) needs a session. See localHelpers/apis.md.
+// (linked wallets, declared prices, PositionCost, notifications) needs a session. See docs/apis.md.
 
 /// SIWE (EIP-4361) nonces issued by getSiweNonce. Single use: verifySiwe deletes the row.
 model SiweNonce {
@@ -817,6 +842,21 @@ model SiweNonce {
   createdAt DateTime @default(now())
 
   @@index([expiresAt])
+}
+
+/// Fixed-window request counters of the API rate limit (apps/api/api.md §7, "Access"), shared by every API instance.
+/// One row per key and minute, incremented by one atomic INSERT … ON CONFLICT … DO UPDATE per request.
+model RateLimitCounter {
+  /// "global", "client:<IPv4 or IPv6 /64 prefix>", "net48:<IPv6 /48 prefix>", "nonce:<client>" and "verify:<client>"
+  /// (client as in "client:").
+  key         String   @db.VarChar(128)
+  /// Start of the one-minute window.
+  windowStart DateTime
+  count       Int      @default(0)
+
+  @@id([key, windowStart])
+  /// Cleanup of the past windows (roadmap step 14).
+  @@index([windowStart])
 }
 
 /// Sessions opened by verifySiwe. The cookie carries a random 32-byte token; only its SHA-256 is stored, so a

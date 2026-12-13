@@ -3,7 +3,9 @@ import {
   ConfigError,
   configSecrets,
   DEFAULT_BATCH_SIZE,
+  DEFAULT_METRICS_INTERVAL_MS,
   DEFAULT_POLL_INTERVAL_MS,
+  DEV_CHAIN_IDS,
   describeConfig,
   loadConfig,
 } from "./config.js";
@@ -15,6 +17,7 @@ const valid = {
   DATABASE_URL: "postgresql://oam:secret@localhost:5434/oam",
   BATCH_SIZE: "500",
   POLL_INTERVAL_MS: "1000",
+  METRICS_INTERVAL_MS: "5000",
 };
 
 function problemsOf(env: NodeJS.ProcessEnv): readonly string[] {
@@ -37,15 +40,33 @@ describe("loadConfig", () => {
       databaseUrl: "postgresql://oam:secret@localhost:5434/oam",
       batchSize: 500,
       pollIntervalMs: 1000,
+      metricsIntervalMs: 5000,
+      reorgFinalityLimit: false,
     });
   });
 
+  it("leaves the reorg finality limit off on the dev chains unless REORG_FINALITY_LIMIT turns it on", () => {
+    expect(loadConfig({ ...valid, CHAIN_ID: "31338" }).reorgFinalityLimit).toBe(false);
+    expect(loadConfig({ ...valid, REORG_FINALITY_LIMIT: " TRUE " }).reorgFinalityLimit).toBe(true);
+    expect(loadConfig({ ...valid, REORG_FINALITY_LIMIT: "false" }).reorgFinalityLimit).toBe(false);
+    expect(loadConfig({ ...valid, REORG_FINALITY_LIMIT: "" }).reorgFinalityLimit).toBe(false);
+  });
+
+  it("treats only anvil and the mainnet fork as dev chains, so any public chain gets the finality limit", () => {
+    expect(DEV_CHAIN_IDS).toEqual([31337, 31338]);
+  });
+
+  it("rejects a REORG_FINALITY_LIMIT that is not true or false", () => {
+    expect(problemsOf({ ...valid, REORG_FINALITY_LIMIT: "yes" })).toEqual(["REORG_FINALITY_LIMIT=yes must be true or false"]);
+  });
+
   it("applies the defaults and treats an empty RPC_WS_URL as absent", () => {
-    const config = loadConfig({ ...valid, RPC_WS_URL: "", BATCH_SIZE: undefined, POLL_INTERVAL_MS: " " });
+    const config = loadConfig({ ...valid, RPC_WS_URL: "", BATCH_SIZE: undefined, POLL_INTERVAL_MS: " ", METRICS_INTERVAL_MS: undefined });
 
     expect(config.rpcWsUrl).toBeUndefined();
     expect(config.batchSize).toBe(DEFAULT_BATCH_SIZE);
     expect(config.pollIntervalMs).toBe(DEFAULT_POLL_INTERVAL_MS);
+    expect(config.metricsIntervalMs).toBe(DEFAULT_METRICS_INTERVAL_MS);
   });
 
   it("accepts the fork chain id", () => {
@@ -57,13 +78,14 @@ describe("loadConfig", () => {
   });
 
   it("rejects an unsupported chain id", () => {
-    expect(problemsOf({ ...valid, CHAIN_ID: "1" })).toEqual(["CHAIN_ID=1 is not supported (expected 31337 or 31338)"]);
+    expect(problemsOf({ ...valid, CHAIN_ID: "1" })).toEqual(["CHAIN_ID=1 has no deployments/1.json (supported: 31337, 31338)"]);
   });
 
   it("rejects malformed numbers", () => {
-    expect(problemsOf({ ...valid, BATCH_SIZE: "0", POLL_INTERVAL_MS: "1.5" })).toEqual([
+    expect(problemsOf({ ...valid, BATCH_SIZE: "0", POLL_INTERVAL_MS: "1.5", METRICS_INTERVAL_MS: "-1" })).toEqual([
       "BATCH_SIZE=0 must be a positive integer",
       "POLL_INTERVAL_MS=1.5 must be a positive integer",
+      "METRICS_INTERVAL_MS=-1 must be a positive integer",
     ]);
   });
 

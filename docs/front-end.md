@@ -1,0 +1,102 @@
+# Front-end ideas
+
+Ideas and decisions about the webapp (`apps/web`, Phase 6 of the roadmap) to keep until we get there. The parts that touch the DB and the API point to the reference documents.
+
+## Cost of shares received by transfer (2026-11-11)
+
+### The idea
+
+An Index's shares are an ERC20 and can be transferred outside mint and redeem. On-chain there's no way to know what they cost the receiver, and before this decision the DB counted them at zero cost. The user's proposal:
+
+- a flag marks transfers between two wallets of the **same person**. In that case the cost moves to the new wallet along with the shares, so moving shares between your own wallets doesn't change the P&L;
+- if the shares come from **another person** instead, the webapp opens a pop-up announcing the incoming shares, with a field where the user enters the purchase price by hand;
+- personal metrics stay separate from the index's: the price entered in the pop-up only affects the P&L of whoever enters it. The index's TVL, NAV, volume, fees and holders don't change.
+
+### Decisions
+
+- **Same owner**: the user links their wallets once, with an EIP-712 signature from each wallet (no login, like the MultiSig signatures). From then on the indexer marks every transfer between linked wallets as a self-transfer on its own, including those made before the link (positions are recomputed). Links form groups: A–B and B–C put A and C in the same group.
+- **Price not entered yet**: the shares have an unknown cost. They stay out of the P&L, which the UI shows as partial. When the user enters the price the position is recomputed.
+- **Shares sent to another person**: they leave at the average cost, with no realized P&L. The sender doesn't see a fictitious loss.
+- **Data separation**: chain data and index metrics never read links, declared prices and personal costs, which live in separate tables.
+- **User view**: position and P&L per wallet, plus the total of the wallet group. Index metrics keep counting wallets (two linked wallets are two holders).
+
+### UI behavior
+
+- **"Linked wallets"** page: list of the group's wallets, link (the connected wallet signs, then the other one) and unlink.
+- **Pop-up** when the `SHARES_RECEIVED` notification arrives: sender address, Index, shares received, price field. The user can enter the price per share or the total paid (the UI divides by the shares). The declaration needs the session of the wallet that received the shares (or of a wallet in its group), with no further signature. The price can be corrected later from a "transfers awaiting a price" list.
+- **"Partial P&L"** badge on positions with shares at unknown cost, with the number of shares waiting and the link to enter the price.
+- **Portfolio**: one row per wallet and one row with the group's total.
+
+### References
+
+- Schema and calculation rules: `packages/db/db.md` (sections "Position cost" and "Index metrics and personal metrics"), tables `WalletGroup`, `WalletLink`, `TransferCostDeclaration`, `TransferCost`, `PositionCost`.
+- Rationale: `prisma-explain.md`.
+- API: `linkWallets`, `unlinkWallet`, `getLinkedWallets`, `declareTransferCost`, `getPendingTransferCosts` in `apis.md`; rules in `apps/api/api.md` §9 and §10.
+
+## Wallet sign-in: SIWE (decided on 2026-11-11)
+
+The app has no accounts, emails or passwords: the user is their wallet. Until now the API had no sessions: reads were public by address and writes were authenticated with an EIP-712 signature on every request. That was fine while personal data was only chain data, which is public anyway. With linked wallets and declared prices the backend holds data the user didn't put on-chain: with public reads anyone could find out that two addresses belong to the same person and how much they paid for the shares. And `markNotificationsRead` had no authentication at all.
+
+### Flow
+
+1. The user connects the wallet with RainbowKit.
+2. RainbowKit (`RainbowKitAuthenticationProvider`) asks the API for a nonce and shows the SIWE message (EIP-4361): app domain, address, chain, nonce, expiry.
+3. The user signs once. The API verifies and answers with an `HttpOnly` session cookie.
+4. From then on personal requests go through with the cookie, with no further signatures.
+5. Disconnection, or switching the wallet to an account outside the session's group: the personal parts ask for a new signature for the new account (see "Wallet switch" below). A wallet in the same group keeps using the session.
+
+### What requires login
+
+- **Without login**: list and detail of the Indexes, charts, statistics, balances, trades and transfers of an address (they're chain data).
+- **With login**: personal cost and PnL, notifications, linked wallets, pop-up and list of prices to declare. A session of one wallet covers the data of its whole group of linked wallets.
+- **Separate signature**: the MultiSig confirmations and linking a second wallet (the session only proves the connected wallet, the other one has to sign). The price in the pop-up and unlinking a wallet don't ask for other signatures: the session is enough.
+- **Duration**: the session lasts 7 days, then you sign again. A "Sign out of all devices" button calls `logoutAll`.
+- **Wallet switch**: if in the wallet the user switches to an address different from the session's and outside its group, the UI shows the personal parts as "sign in with this wallet" instead of reusing the old session (the API wouldn't return them anyway). A new login revokes the previous session.
+
+References: `apis.md` (note on authentication, `getSiweNonce`, `verifySiwe`, `logout`, `logoutAll`, `getSession`), the project roadmap (Phase 5 point 8, Phase 6 point 7).
+
+## Open allowances on shares (2026-11-11)
+
+The shares of every Index are an ERC20 with `approve` and `permit`. A forgotten allowance to an external contract (a DEX, an aggregator) can be spent at any moment, and if that contract gets compromised the shares are gone. The webapp has to warn the user and let them reset them in one click. The warning covers only the shares: approves of USDC and assets toward the Indexes stay out.
+
+### When it shows up
+
+When the wallet connects and on every portfolio refresh, if the wallet has at least one non-zero allowance on the shares of an Index. No login needed: allowances are chain data.
+
+### What it shows
+
+- A banner in the portfolio, plus a badge on the profile icon: "You have N open approvals on your shares".
+- Unlimited allowances (`type(uint256).max`) marked as the riskiest.
+- A list with one row per allowance: Index, spender (shortened address, or the name if it's a known contract), amount or "unlimited", date of the last approval with the link to the tx.
+
+### Reset
+
+- **Revoke** on each row: an `approve(spender, 0)` tx, built with the SDK's `Erc20Manager.approveCallParameters({ token: index, spender, amount: 0n })` (which already accepts zero as a revoke).
+- **Revoke all**: the revokes go out in sequence, one tx per allowance. If the wallet supports batched calls (EIP-5792 `wallet_sendCalls`), they go out with a single confirmation.
+- After the receipt the row disappears right away, without waiting for the indexer.
+
+### Exact data
+
+The list comes from `getUserAllowances` (the DB's `Allowance` table), which can be a few blocks behind. Before showing it the UI rereads each value on-chain with `Erc20Manager.allowanceRead` (in a multicall) and hides those already at zero. The indexer also updates `Allowance` after `transferFrom` calls, rereading the value over RPC (rule in `packages/db/db.md`).
+
+## Execution buttons: simulate before showing them (2026-11-14)
+
+Some executions fail with a revert the indexer doesn't see, because a reverted tx leaves no events:
+- `MultiSigWallet.executeTransaction`: if the call to the target fails it reverts with `MultiSig__TxFailed` and the proposal stays "ready";
+- `PriceFeedManager.executePriceFeedUpdate`: reverts before `executableAt` or after the end of the 3-day window;
+- `TimelockController.execute` / `executeBatch` (they go through the MultiSig, which is the executor): they revert if the operation isn't ready, if the `predecessor` hasn't been executed (`TimelockUnexecutedPredecessor`) or if a call to the target fails. The UI also shows the pending predecessor.
+
+Rule: before enabling the "Execute" button, the UI simulates the call with `eth_call` (from the connected wallet, on the latest block). If the simulation reverts the button stays disabled, with the reason decoded from the revert data (custom errors from the `@oam/abi` ABIs). For the MultiSig the UI also checks the wallet's ETH balance when the proposal has `value > 0` (`getMultisigTransactions` already flags it). The simulation runs again on every new block while the page is open, because the target's state can change.
+
+## Comparing an Index with a single asset (2026-11-25)
+
+A `/compare` page requested by the user: you pick an Index, an asset (BTC, ETH, LINK, COMP) and a period (7 days, 30 days, 90 days, 1 year), for example the BTC/ETH Index against BTC.
+
+- Both series start at 100 at the beginning of the period, so returns are compared instead of prices.
+- Table with return, annualized volatility (over 365 days, because crypto trades every day), maximum drawdown, best and worst day, plus return difference and correlation of daily returns.
+- The selection lives in the URL parameters (`?index=…&asset=…&period=…`), so a comparison can be shared with a link. An Index's detail page has a "Compare with an asset" button that opens the page with the Index's first asset.
+- Asset history will come from CoinMarketCap. The source isn't settled in detail yet (called from the API or from the indexer, cache, plan limits), so for now the page uses generated series.
+
+## Visibility of the admin page (2026-11-25)
+
+Only someone who has signed in (SIWE) with one of the MultiSig owner addresses sees the admin page. For everyone else the link isn't there and `/admin` answers with the ordinary 404, like a page that doesn't exist. Is a connected wallet without sign-in enough? No: you need the session, because the page will show the collected signatures, which are backend data. This only hides the interface: anyone who calls the contracts or the API without being an owner gets rejected there.

@@ -38,9 +38,11 @@ export {
   InvalidSignatureError,
   InvalidSwapRouteError,
   InvalidToleranceError,
+  InvalidTxHashError,
   InvalidWeightError,
   MultiSigNotExecutableError,
   RequestFailedError,
+  SameWalletError,
   SdkError,
   UnknownIndexActionError,
   UnknownProposalError,
@@ -133,6 +135,16 @@ export {
   type TransactionExecutedEvent,
   type TransactionSubmittedEvent,
 } from "./encoders/multiSig.js";
+export {
+  buildDeclareTransferCostTypedData,
+  buildLinkWalletsTypedData,
+  DECLARE_TRANSFER_COST_TYPES,
+  LINK_WALLETS_TYPES,
+  sortWalletPair,
+  USER_DATA_DOMAIN,
+  USER_DATA_DOMAIN_NAME,
+  USER_DATA_DOMAIN_VERSION,
+} from "./encoders/userData.js";
 export {
   decodeProtocolError,
   encodeProtocolError,

@@ -3,8 +3,7 @@
 import { ContractKind } from "@oam/db";
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
-import { ParentHashMismatchError, StoredBlockMismatchError, processRange, type HandlerMap, type RangeDeps } from "../src/pipeline.js";
-import { insertBlock } from "../src/repositories/blocks.js";
+import { processRange, type HandlerMap, type RangeDeps } from "../src/pipeline.js";
 import { getCheckpoint } from "../src/repositories/checkpoint.js";
 import { insertIndexContract } from "../src/repositories/contracts.js";
 import { useTestDatabase } from "./helpers/db.js";
@@ -51,7 +50,7 @@ describe("processRange", () => {
     await insertIndexContract(db(), CHAIN, INDEX, 1n);
     const result = await processRange(deps(fake, 2), 1n, 5n);
 
-    expect(result).toEqual({ lastBlock: 5n, blocksProcessed: 5, addedContracts: [], stopped: false });
+    expect(result).toEqual({ lastBlock: 5n, blocksProcessed: 5, addedContracts: [], stopped: false, reorgs: [] });
     expect(getLogsRanges(fake).map(([from, to]) => [from, to])).toEqual([
       [1n, 2n],
       [3n, 4n],
@@ -107,7 +106,7 @@ describe("processRange", () => {
 
   it("does nothing on an empty range", async () => {
     const fake = chain();
-    expect(await processRange(deps(fake, 2), 4n, 3n)).toEqual({ lastBlock: null, blocksProcessed: 0, addedContracts: [], stopped: false });
+    expect(await processRange(deps(fake, 2), 4n, 3n)).toEqual({ lastBlock: null, blocksProcessed: 0, addedContracts: [], stopped: false, reorgs: [] });
     expect(fake.calls).toEqual([]);
   });
 
@@ -117,22 +116,18 @@ describe("processRange", () => {
 
   it("keeps the blocks before a failure and leaves the checkpoint on the last of them", async () => {
     const fake = chain();
-    // Block 3 is stored with a hash the chain does not have: the rerun stops on block 3 itself.
-    await insertBlock(db(), CHAIN, { number: 3n, hash: hash("99"), parentHash: hash("22"), timestamp: new Date(0) });
-    await expect(processRange(deps(fake, 10), 1n, 5n)).rejects.toThrow(StoredBlockMismatchError);
-    expect(await getCheckpoint(db(), CHAIN)).toEqual({ blockNumber: 2n, blockHash: hash("22") });
+    await insertIndexContract(db(), CHAIN, INDEX, 1n);
+    const failing: HandlerMap = {
+      Transfer: {
+        kinds: [ContractKind.INDEX],
+        handle: ({ block }) => (block.number === 4n ? Promise.reject(new Error("handler failed")) : Promise.resolve(undefined)),
+      },
+    };
+    await expect(processRange(deps(fake, 10, failing), 1n, 5n)).rejects.toThrow("handler failed");
+    expect(await getCheckpoint(db(), CHAIN)).toEqual({ blockNumber: 3n, blockHash: hash("33") });
     const blocks = await db().block.findMany({ orderBy: { number: "asc" } });
-    expect(blocks.map((b) => [b.number, b.hash])).toEqual([
-      [1n, hash("11")],
-      [2n, hash("22")],
-      [3n, hash("99")],
-    ]);
+    expect(blocks.map((b) => b.number)).toEqual([1n, 2n, 3n]);
   });
 
-  it("stops on a parentHash that does not follow the stored chain", async () => {
-    const fake = chain();
-    await insertBlock(db(), CHAIN, { number: 2n, hash: hash("98"), parentHash: hash("11"), timestamp: new Date(0) });
-    await expect(processRange(deps(fake, 10), 3n, 5n)).rejects.toThrow(ParentHashMismatchError);
-    expect(await getCheckpoint(db(), CHAIN)).toBeNull();
-  });
+  // The reorg cases (rollback, walk back, no common block) are in reorg.integration.test.ts.
 });

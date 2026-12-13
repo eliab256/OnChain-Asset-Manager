@@ -1,5 +1,5 @@
 // Conversion of decoded event arguments to a JSON value for the `args` column of RawEvent.
-// JSON has no bigint: uint/int values become decimal strings (db.md, "Convenzioni").
+// JSON has no bigint: uint/int values become decimal strings (db.md, "Conventions").
 import type { Prisma } from "@oam/db";
 
 /** Thrown for a value that has no JSON form (function, symbol, class instance, NaN). */

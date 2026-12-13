@@ -27,3 +27,12 @@ export async function getStoredBlock(db: Db, chainId: number, number: bigint): P
   const row = await db.block.findUnique({ where: { chainId_number: { chainId, number } } });
   return row === null ? null : { number: row.number, hash: row.hash, parentHash: row.parentHash, timestamp: row.timestamp };
 }
+
+/**
+ * Reads the lowest stored block of a chain: where the indexer started (startBlock), the floor of a reorg's walk back.
+ * @returns The block, or null if the chain has no stored block.
+ */
+export async function getLowestStoredBlock(db: Db, chainId: number): Promise<StoredBlock | null> {
+  const row = await db.block.findFirst({ where: { chainId }, orderBy: { number: "asc" } });
+  return row === null ? null : { number: row.number, hash: row.hash, parentHash: row.parentHash, timestamp: row.timestamp };
+}

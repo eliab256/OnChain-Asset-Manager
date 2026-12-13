@@ -99,7 +99,7 @@ describe("processBlock", () => {
 
     expect(await db().rawEvent.count()).toBe(0);
     const [error] = await db().indexerError.findMany();
-    expect(error).toMatchObject({ blockNumber: 3n, context: `unknownLog ${INDEX} ${hash("78")}:0` });
+    expect(error).toMatchObject({ blockNumber: 3n, kind: "unknownLog", context: `${INDEX} at ${hash("78")}:0` });
     expect(error?.message).toContain(`topics=[${hash("ee")}]`);
     expect((await getCheckpoint(db(), CHAIN))?.blockNumber).toBe(3n);
   });
@@ -114,7 +114,7 @@ describe("processBlock", () => {
     expect(calls).toEqual([]);
     expect(await db().rawEvent.count()).toBe(1);
     const [error] = await db().indexerError.findMany();
-    expect(error?.context).toBe(`unexpectedEmitter ${ROUTER} ${hash("79")}:0`);
+    expect({ kind: error?.kind, context: error?.context }).toEqual({ kind: "unexpectedEmitter", context: `${ROUTER} at ${hash("79")}:0` });
     expect(error?.message).toContain("from a ROUTER");
   });
 
@@ -149,7 +149,7 @@ describe("processBlock", () => {
       expect(await db().rawEvent.count()).toBe(0);
       expect((await getCheckpoint(db(), CHAIN))?.blockNumber).toBe(4n);
       const [error] = await db().indexerError.findMany();
-      expect(error).toMatchObject({ blockNumber: 5n, context: "parentHashMismatch" });
+      expect(error).toMatchObject({ blockNumber: 5n, kind: "parentHashMismatch", context: null });
     });
 
     it("stops when the block itself is already stored with another hash", async () => {
@@ -159,7 +159,7 @@ describe("processBlock", () => {
       expect(await db().rawEvent.count()).toBe(0);
       expect(await getCheckpoint(db(), CHAIN)).toBeNull();
       const [error] = await db().indexerError.findMany();
-      expect(error).toMatchObject({ blockNumber: 5n, context: "storedBlockMismatch" });
+      expect(error).toMatchObject({ blockNumber: 5n, kind: "storedBlockMismatch", context: null });
     });
 
     it("accepts a block that follows the stored one", async () => {
@@ -195,7 +195,7 @@ describe("processBlock", () => {
       expect(await db().block.count()).toBe(0);
       expect(await db().rawEvent.count()).toBe(0);
       const [error] = await db().indexerError.findMany();
-      expect(error?.context).toMatch(/^logBlockMismatch /);
+      expect(error?.kind).toBe("logBlockMismatch");
     });
   });
 });

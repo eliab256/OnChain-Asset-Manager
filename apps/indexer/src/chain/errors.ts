@@ -31,7 +31,7 @@ function* causes(error: unknown): Generator<unknown> {
  * Whether an error is a provider that does not answer for now, so that waiting and trying again makes sense:
  * a timeout, a request that never got an HTTP response (connection refused, DNS, reset), an overloaded or
  * rate-limited provider, a closed WebSocket. Everything else is permanent for the indexer: a revert, a malformed
- * request, a reorg (ParentHashMismatchError), a DB error. The runner stops on those (indexer-roadmap step 5).
+ * request, a reorg (ParentHashMismatchError), a DB error. The runner stops on those (indexer step 5).
  * @param error Anything thrown by a viem call, possibly wrapped by an action error (e.g. CallExecutionError).
  */
 export function isTransientRpcError(error: unknown): boolean {

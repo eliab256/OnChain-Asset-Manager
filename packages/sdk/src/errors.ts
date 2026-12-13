@@ -123,6 +123,20 @@ export class InvalidSignatureError extends SdkError {
   }
 }
 
+/** The two wallets of a link are the same address (linkWallets). */
+export class SameWalletError extends SdkError {
+  constructor(readonly wallet: Address) {
+    super(`linkWallets: both wallets are ${wallet}. Pass two different addresses.`);
+  }
+}
+
+/** A transaction hash that is not 32 bytes of hex. */
+export class InvalidTxHashError extends SdkError {
+  constructor(readonly txHash: string) {
+    super(`Invalid transaction hash ${txHash}. Pass the 0x-prefixed 32-byte hash of the transaction.`);
+  }
+}
+
 export class ZeroAddressError extends SdkError {
   constructor(
     readonly operation: string,
