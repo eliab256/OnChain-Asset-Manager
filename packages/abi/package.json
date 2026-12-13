@@ -10,8 +10,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "generate": "forge build --root ../.. && wagmi generate && tsx scripts/deployments.ts",
-    "watch": "forge build --root ../.. && tsx scripts/deployments.ts && (forge build --root ../.. --watch & wagmi generate --watch)",
+    "generate": "forge build --root ../../contracts && wagmi generate && tsx scripts/deployments.ts",
+    "watch": "forge build --root ../../contracts && tsx scripts/deployments.ts && (forge build --root ../../contracts --watch & wagmi generate --watch)",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

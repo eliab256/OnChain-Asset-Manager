@@ -218,7 +218,7 @@ Rules:
 - unit tests next to the file (`foo.ts` + `foo.test.ts`) for every export, errors checked by class;
 - property tests (`@fast-check/vitest`) on the math in `utils/` and `Index` and on the encoders' round-trips (`parse(encode(x))` equal to `x`);
 - fork tests in `test/*.integration.test.ts`: they execute the calldata of every manager and check the resulting state (balances, shares, allowances), not just the bytes. They also compare `Index.minMintPreview` / `minRedeemPreview` with `Router.getMinMintPreview` / `getMinRedeemPreview` at the same block;
-- the fork tests run on anvil (`make anvil && make deploy-anvil`, chain 31337) and on the mainnet fork (`make anvil-fork && make deploy-fork`, chain 31338, block pinned at 26,178,000 in `test/integration/ForkConstants.sol`). Helpers go in `test/helpers/`;
+- the fork tests run on anvil (`make anvil && make deploy-anvil`, chain 31337) and on the mainnet fork (`make anvil-fork && make deploy-fork`, chain 31338, block pinned at 26,178,000 in `contracts/test/integration/ForkConstants.sol`). Helpers go in `test/helpers/`;
 - no wagmi in the tests: plain viem clients.
 
 Tests to name explicitly: tolerance out of bounds, zero amount, expired deadline, rounding direction in the previews, permit spender equal to the Index.

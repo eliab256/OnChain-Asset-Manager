@@ -6,7 +6,7 @@
 // whole from the start, and nothing has to remember half-written rows across handlers.
 import type { ChainLog, DecodedLog } from "../chain/logs.js";
 
-/** The IndexManager's enum IndexAction (src/types.sol), in order: the event carries its uint8. */
+/** The IndexManager's enum IndexAction (contracts/src/types.sol), in order: the event carries its uint8. */
 export const INDEX_ACTIONS = ["INITIALIZE", "REBALANCE", "PROPOSE_WEIGHTS", "EXECUTE_WEIGHTS", "CANCEL_WEIGHTS", "COLLECT_FEES"] as const;
 export type IndexActionName = (typeof INDEX_ACTIONS)[number];
 

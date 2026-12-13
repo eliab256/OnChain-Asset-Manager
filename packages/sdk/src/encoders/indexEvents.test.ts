@@ -262,7 +262,7 @@ describe("IndexActionFailed", () => {
 //
 // The SDK has no public encoder for the success event and the Index events of the batches, and
 // must not get one for the tests: the logs are built here with viem, as the contracts emit them
-// (src/events/*.sol), in the order of IndexManager._tryIndexAction and Index.executeWeightUpdate.
+// (contracts/src/events/*.sol), in the order of IndexManager._tryIndexAction and Index.executeWeightUpdate.
 
 type ReceiptLog = Log<bigint, number, boolean>;
 
@@ -273,7 +273,7 @@ const USDC = getAddress("0x5FbDB2315678afecb367f032d93F642f64180aa3");
 const POOL = getAddress("0x610178dA211FEF7D417bC0e6FeD39F05609AD788");
 const LISTED = [INDEX, OTHER_INDEX, THIRD_INDEX] as const;
 
-// Selectors of src/libraries/RevertData.sol, written out so the test does not depend on how viem decodes them.
+// Selectors of contracts/src/libraries/RevertData.sol, written out so the test does not depend on how viem decodes them.
 const ERROR_STRING_SELECTOR = "0x08c379a0";
 const PANIC_SELECTOR = "0x4e487b71";
 

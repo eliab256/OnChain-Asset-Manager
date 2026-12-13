@@ -1,6 +1,6 @@
 // Extra Indexes for the batch tests on anvil 31337. The deploy creates one Index only; a batch
 // needs several, each in a different state. They are created here exactly as
-// script/DeployAndInitNewIndex.s.sol does (MultiSig = ASSET_MANAGER: feed registration,
+// contracts/script/DeployAndInitNewIndex.s.sol does (MultiSig = ASSET_MANAGER: feed registration,
 // createIndex, approve, initializeIndex with the default V3 routes of HelperConfig), from the mock
 // tokens and feeds the deploy left in deployments/31337.json. The caller reverts the snapshot.
 // Every call is built by the SDK (PriceFeedManagerCalls, IndexManagerCalls, v3Route), so this
@@ -18,7 +18,7 @@ import {
 } from "../../src/index.js";
 import { balanceOf, dealErc20, impersonateMultiSig, mockFeedAbi, send, type ForkContext } from "./chain.js";
 
-/** `DEFAULT_V3_POOL_FEE` of script/HelperConfig.s.sol; the mock router ignores it but SwapManager stores the path. */
+/** `DEFAULT_V3_POOL_FEE` of contracts/script/HelperConfig.s.sol; the mock router ignores it but SwapManager stores the path. */
 const DEFAULT_V3_POOL_FEE = 3000;
 /** Fee and weights of the default deploy-index run: 1% fee, 50/50. */
 const FEE_PERCENTAGE = 10_000n;
@@ -103,7 +103,7 @@ export async function createMockIndex(ctx: ForkContext, assetA: MockAsset, asset
   return index;
 }
 
-/** Mainnet LINK and COMP with their Chainlink USD feeds (script/CodeConstants.sol), for the fork 31338. */
+/** Mainnet LINK and COMP with their Chainlink USD feeds (contracts/script/CodeConstants.sol), for the fork 31338. */
 export const MAINNET_EXTRA_ASSETS: { link: MockAsset; comp: MockAsset } = {
   link: { token: getAddress("0x514910771AF9Ca656af840dff83E8264EcF986CA"), feed: getAddress("0x2c1d072e956AFFC0D435Cb7AC38EF18d24d9127c") },
   comp: { token: getAddress("0xc00e94Cb662C3520282E6f5717214004A7f26888"), feed: getAddress("0xdbd020CAeF83eFd542f4De03e3cF0C28A4428bd5") },

@@ -37,7 +37,7 @@ const v3 = (v3Path: Hex): SwapRoute => ({
 const poolKey: PoolKey = { currency0: WBTC, currency1: WETH, fee: 3000, tickSpacing: 60, hooks: zeroAddress };
 
 describe("POOL_VERSION", () => {
-  it("follows enum PoolVersion in src/types.sol (V3 = 0, V4 = 1)", () => {
+  it("follows enum PoolVersion in contracts/src/types.sol (V3 = 0, V4 = 1)", () => {
     expect(POOL_VERSION).toEqual({ V3: 0, V4: 1 });
   });
 });

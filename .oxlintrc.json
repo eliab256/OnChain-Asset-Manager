@@ -12,8 +12,7 @@
   "ignorePatterns": [
     "**/node_modules/",
     "**/dist/",
-    "lib/",
-    "out/",
+    "contracts/",
     "cache/",
     "broadcast/",
     "coverage/",

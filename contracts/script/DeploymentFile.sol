@@ -10,11 +10,12 @@ import {VmSafe} from "forge-std/Vm.sol";
 library DeploymentFile {
     VmSafe private constant VM = VmSafe(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    string internal constant DIRECTORY = "./deployments";
+    string internal constant DIRECTORY = "../deployments";
 
     /**
      * @notice Returns the path of the deployment file of the current chain.
-     * @return The relative path `./deployments/<block.chainid>.json`.
+     * @return The path `../deployments/<block.chainid>.json`, relative to the Foundry project root `contracts/`,
+     *         i.e. the `deployments/` folder at the repository root.
      */
     function getPath() internal view returns (string memory) {
         return string.concat(DIRECTORY, "/", VM.toString(block.chainid), ".json");

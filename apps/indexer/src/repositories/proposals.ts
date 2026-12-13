@@ -7,7 +7,7 @@ import type { StoredBlock } from "./blocks.js";
 import type { Db } from "./db.js";
 import type { EventLocation } from "./events.js";
 
-/** WEIGHT_UPDATE_EXECUTION_WINDOW of src/ContractCodeConstants.sol: not in the event, so it lives here too. */
+/** WEIGHT_UPDATE_EXECUTION_WINDOW of contracts/src/ContractCodeConstants.sol: not in the event, so it lives here too. */
 export const WEIGHT_UPDATE_EXECUTION_WINDOW_SECONDS = 3n * 24n * 60n * 60n;
 
 const OPEN = [ProposalStatus.PENDING, ProposalStatus.EXPIRED];
@@ -118,7 +118,7 @@ export async function reopenWeightProposalsAfter(db: Db, chainId: number, common
   return { reopened: expired.count + pending.count, unexpired: unexpired.count, indexes: [...new Set(closed.map((row) => row.indexAddress))] };
 }
 
-/** PRICE_FEED_UPDATE_EXECUTION_WINDOW of src/ContractCodeConstants.sol: not in the event, so it lives here too. */
+/** PRICE_FEED_UPDATE_EXECUTION_WINDOW of contracts/src/ContractCodeConstants.sol: not in the event, so it lives here too. */
 export const PRICE_FEED_UPDATE_EXECUTION_WINDOW_SECONDS = 3n * 24n * 60n * 60n;
 
 export type PriceFeedProposalInput = {

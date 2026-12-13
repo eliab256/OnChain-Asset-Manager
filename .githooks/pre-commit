@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Blocks the commit when a change to src/ altered the ABIs and the regenerated
+# Blocks the commit when a change to contracts/src/ altered the ABIs and the regenerated
 # packages/abi/src/generated.ts is not staged, or deployments/ changed without
 # the regenerated packages/abi/src/deployments.generated.ts, or apps/api/src changed without the regenerated
 # apps/api/openapi.json. Also checks formatting for Solidity
@@ -7,7 +7,7 @@
 #   git config core.hooksPath .githooks
 set -euo pipefail
 
-if git diff --cached --name-only | grep -qE '^(src/|packages/abi/|deployments/|foundry\.toml)'; then
+if git diff --cached --name-only | grep -qE '^(contracts/src/|packages/abi/|deployments/|contracts/foundry\.toml)'; then
     packages/abi/check-abi.sh
 fi
 
@@ -18,5 +18,5 @@ if git diff --cached --name-only | grep -qE '^(apps/api/src/|apps/api/openapi\.j
 fi
 
 if git diff --cached --name-only | grep -qE '\.(sol)$'; then
-    forge fmt --check
+    forge fmt --check --root contracts
 fi

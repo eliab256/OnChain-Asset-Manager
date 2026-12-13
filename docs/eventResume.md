@@ -1,6 +1,6 @@
 # Event summary and API → event map
 
-Date: 2026-10-14, on commit `2830722e`. Realigned on 2026-12-12 to commit `f808bdef`: the contract events haven't changed since 2026-11-14 (ABIs frozen since 2026-10-24), Part B follows the routes of `apps/api`. Sources: `src/events/*.sol`, `src/*.sol`, OpenZeppelin v5.5.0 in `lib/`.
+Date: 2026-10-14, on commit `2830722e`. Realigned on 2026-12-12 to commit `f808bdef`: the contract events haven't changed since 2026-11-14 (ABIs frozen since 2026-10-24), Part B follows the routes of `apps/api`. Sources: `contracts/src/events/*.sol`, `contracts/src/*.sol`, OpenZeppelin v5.5.0 in `lib/`.
 The APIs mentioned are the ones in `apis.md`; paths, response shape and access are in `apps/api/api.md` §7. What the indexer writes for each event is in `packages/db/db.md`, "Event → table".
 
 Conventions: **indexed** parameters are in bold. Units as in the NatSpec: asset amounts in the token's decimals, USDC with 6 decimals, shares and USD values with 18 decimals, weights with 1,000,000 = 100%.

@@ -55,7 +55,7 @@ const PRICE_IS_STALE = encodeProtocolError({ errorName: "PriceFeedManager__Price
 const NOT_PENDING = encodeProtocolError({ errorName: "Index__NotPendingWeightUpdate" });
 const protocolReason = (errorName: string, args: readonly unknown[] = []): FailureReason => ({ kind: "protocol", errorName, args });
 
-// MockUSDC (test/mocks/USDCMock.sol) has a public burn: the way to leave an Index short of its fees on 31337.
+// MockUSDC (contracts/test/mocks/USDCMock.sol) has a public burn: the way to leave an Index short of its fees on 31337.
 const mockUsdcAbi = parseAbi(["function burn(address from, uint256 amount)"]);
 
 export function batchesSuite(ctx: ForkContext): void {

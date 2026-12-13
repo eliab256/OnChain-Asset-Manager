@@ -8,7 +8,7 @@ optimizer = true
 optimizer_runs = 100
 #via_ir = true
 #ffi = true 
-fs_permissions = [{ access = "read-write", path = "./deployments" }]
+fs_permissions = [{ access = "read-write", path = "../deployments" }]
 remappings = [
     '@chainlink/contracts/=lib/chainlink-brownie-contracts/contracts/', 
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
@@ -29,7 +29,7 @@ remappings = [
 
 # forge doc writes its mdBook here, away from the hand-written documents in docs/*.md
 [doc]
-out = "docs/contracts"
+out = "../docs/contracts"
 
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
 

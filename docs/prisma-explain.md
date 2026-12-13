@@ -1,6 +1,6 @@
 # Prisma schema: what I did and why
 
-Date: 2026-11-03. References: the project roadmap (Phases 4-8; Phase 3 was dropped on 2026-11-14), `apis.md`, `eventResume.md`, `src/events/*.sol`.
+Date: 2026-11-03. References: the project roadmap (Phases 4-8; Phase 3 was dropped on 2026-11-14), `apis.md`, `eventResume.md`, `contracts/src/events/*.sol`.
 
 The result is in `packages/db/`. The event → table map and the reorg rules are in `packages/db/db.md`; this file has the reasoning.
 
@@ -106,7 +106,7 @@ You chose to move it right away. Indexer, API and keeper are separate processes 
 
 **Notifications have a `dedupKey`.** I wanted the unique key on the event's coordinates, but the "stale oracle" notification has no event at all (eventResume, Part C). In Postgres two `NULL`s in a unique column don't collide, so idempotency broke exactly on those. With `dedupKey` (`"<txHash>:<logIndex>"` or `"stale:<feed>:<lastUpdatedAt>"`) the key `(chainId, recipient, type, dedupKey)` works for every case.
 
-**Enums instead of strings.** `IndexAction` follows the order of `src/types.sol` (the event carries the number, the indexer translates it by position). For states (`PENDING`, `EXECUTED`…) enums block a misspelled value, which a string would let through silently.
+**Enums instead of strings.** `IndexAction` follows the order of `contracts/src/types.sol` (the event carries the number, the indexer translates it by position). For states (`PENDING`, `EXECUTED`…) enums block a misspelled value, which a string would let through silently.
 
 **Relations only where they're needed.** The Index's child tables (`Trade`, `Position`, `Rebalance`…) have a foreign key to `Index` with `onDelete: Cascade`. If a reorg deletes an `IndexCreated`, everything that depended on that Index goes with it. The same for the children of `MultisigWallet` and `TimelockOperation`. Elsewhere relations would only have complicated the order of the inserts.
 

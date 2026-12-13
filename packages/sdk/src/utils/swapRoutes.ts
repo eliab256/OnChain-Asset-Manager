@@ -13,7 +13,7 @@ import {
 } from "viem";
 import { InvalidSwapRouteError } from "../errors.js";
 
-/** `PoolVersion` in src/types.sol. */
+/** `PoolVersion` in contracts/src/types.sol. */
 export const POOL_VERSION = { V3: 0, V4: 1 } as const;
 
 /** Uniswap V4 `PoolKey`. `fee` is in hundredths of a basis point (3000 = 0.3%), as in Uniswap. */
@@ -25,7 +25,7 @@ export type PoolKey = {
   hooks: Address;
 };
 
-/** `SwapRoute` in src/types.sol: `poolKey` is read only for V4, `v3Path` only for V3. */
+/** `SwapRoute` in contracts/src/types.sol: `poolKey` is read only for V4, `v3Path` only for V3. */
 export type SwapRoute = {
   version: number;
   poolKey: PoolKey;

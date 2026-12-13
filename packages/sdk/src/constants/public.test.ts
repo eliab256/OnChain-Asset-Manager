@@ -15,7 +15,7 @@ import {
 } from "./public.js";
 import { MAX_ESTIMATE_DOUBLINGS, STANDARD_UNIT } from "./internal.js";
 
-// Expected values are recomputed from src/ContractCodeConstants.sol, not copied from public.ts:
+// Expected values are recomputed from contracts/src/ContractCodeConstants.sol, not copied from public.ts:
 // a drift between the two would let the SDK accept inputs the contracts reject.
 const PERCENTAGE_FEE_PRECISION = 10_000n;
 const WEIGHT_PRECISION = 10_000n;
@@ -57,7 +57,7 @@ describe("constants equal the on-chain values", () => {
     expect(USDC_DECIMALS).toBe(6);
   });
 
-  it("INDEX_ACTIONS follows the order of enum IndexAction in src/types.sol", () => {
+  it("INDEX_ACTIONS follows the order of enum IndexAction in contracts/src/types.sol", () => {
     expect(INDEX_ACTIONS).toEqual([
       "INITIALIZE",
       "REBALANCE",
