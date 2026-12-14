@@ -1,5 +1,6 @@
 import { LOCALES, LOCALE_LABELS, isLocale, useI18n } from "../../i18n/context";
 import { useSession } from "../../session/context";
+import { SERVED_CHAINS } from "../../wallet/chains";
 import { cx } from "../ui/cx";
 
 /** Style of the selectors on the light purple header. */
@@ -27,19 +28,20 @@ export function LanguageSelect({ className, onHeader = true }: { className?: str
   );
 }
 
+/** Chains from src/wallet/chains.ts (deployment + definition + RPC). Hidden when there is only one. */
 export function ChainSelect({ className, onHeader = true }: { className?: string; onHeader?: boolean }) {
-  const { chain, setChain } = useSession();
+  const { chainId, setChain } = useSession();
   const { t } = useI18n();
+  if (SERVED_CHAINS.length < 2) return null;
   return (
     <label className={cx("block", className)}>
       <span className="sr-only">{t.nav.network}</span>
-      <select
-        value={chain}
-        onChange={(e) => setChain(e.target.value === "fork" ? "fork" : "anvil")}
-        className={cx("w-full py-1.5 text-sm", onHeader && ON_HEADER)}
-      >
-        <option value="anvil">{t.chains.anvil} · 31337</option>
-        <option value="fork">{t.chains.fork} · 31338</option>
+      <select value={chainId} onChange={(e) => setChain(Number(e.target.value))} className={cx("w-full py-1.5 text-sm", onHeader && ON_HEADER)}>
+        {SERVED_CHAINS.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name} · {c.id}
+          </option>
+        ))}
       </select>
     </label>
   );

@@ -6,7 +6,7 @@ import { WagmiProvider } from "wagmi";
 import { createQueryClient } from "../api/queryClient";
 import { useI18n } from "../i18n/context";
 import type { Locale } from "../i18n/context";
-import { anvilChain } from "./chains";
+import { DEFAULT_CHAIN_ID } from "./chains";
 import { wagmiConfig } from "./config";
 
 // RainbowKit has no Italian: it falls back to English.
@@ -21,7 +21,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <RainbowKitProvider theme={theme} locale={RAINBOW_LOCALE[locale]} initialChain={anvilChain} appInfo={{ appName: "OnChain Asset Manager" }}>
+        <RainbowKitProvider theme={theme} locale={RAINBOW_LOCALE[locale]} initialChain={DEFAULT_CHAIN_ID} appInfo={{ appName: "OnChain Asset Manager" }}>
           {children}
         </RainbowKitProvider>
       </QueryClientProvider>

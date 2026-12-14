@@ -36,10 +36,6 @@ export const en = {
     language: "Language",
     network: "Network",
   },
-  chains: {
-    anvil: "Anvil",
-    fork: "Mainnet fork",
-  },
   account: {
     connect: "Connect wallet",
     disconnect: "Disconnect",
@@ -65,6 +61,8 @@ export const en = {
     behindTitle: "Data behind the chain",
     behindBody: (blocks: number) =>
       `The indexer is ${blocks} blocks behind: history, positions and notifications may miss the latest transactions.`,
+    noApiTitle: "No history on this network",
+    noApiBody: "The API doesn't index this network: balances and trades work, charts, history and personal data don't.",
     stoppedTitle: "Data not updating",
     stoppedBody: (since: string) => `The indexer hasn't reported since ${since}: new transactions may not show up.`,
   },

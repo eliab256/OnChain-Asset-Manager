@@ -11,8 +11,8 @@ import { cx } from "../../components/ui/cx";
 import { useI18n } from "../../i18n/context";
 import { useProtocolAddresses } from "../../lib/contracts";
 import { useFormat } from "../../lib/format";
-import { CHAINS, useSession } from "../../session/context";
-import { WALLET_CHAINS } from "../../wallet/chains";
+import { useSession } from "../../session/context";
+import { servedChain } from "../../wallet/chains";
 import { parseAmount, SLIPPAGE_OPTIONS, toDisplayNumber, toInputString, type Slippage } from "./amounts";
 import type { TradeFailure } from "./tradeErrors";
 import { useTradeAction, type TradeProgress, type TradeStep } from "./useTradeAction";
@@ -29,7 +29,7 @@ export function TradePanel({ index }: { index: Address }) {
   const { switchChain, isPending: switching } = useSwitchChain();
   const apiChainId = useApiChainId();
   const addresses = useProtocolAddresses();
-  const chainId = CHAINS[session.chain].id;
+  const chainId = session.chainId;
   const contracts = { chainId, router: addresses.router, usdc: addresses.usdc, index };
 
   const [side, setSide] = useState<Side>("buy");
@@ -56,7 +56,7 @@ export function TradePanel({ index }: { index: Address }) {
   const busy = action.progress.phase === "running" || action.progress.phase === "indexing";
   // The wallet is on a chain the app doesn't serve, or on the other local chain.
   const wrongChain = wallet.isConnected && wallet.chainId !== chainId;
-  const targetChainName = WALLET_CHAINS.find((c) => c.id === chainId)?.name ?? String(chainId);
+  const targetChainName = servedChain(chainId)?.name ?? String(chainId);
 
   const switchSide = (next: Side) => {
     setSide(next);

@@ -1,7 +1,7 @@
 import { connectorsForWallets, type WalletList } from "@rainbow-me/rainbowkit";
 import { injectedWallet, metaMaskWallet, rabbyWallet, walletConnectWallet } from "@rainbow-me/rainbowkit/wallets";
 import { createConfig, http } from "wagmi";
-import { anvilChain, forkChain } from "./chains";
+import { LOCAL_CHAIN_IDS, SERVED_CHAINS } from "./chains";
 
 /** Dev build: the anvil test accounts are listed too. Replaced at build time, so a production bundle drops them. */
 export const DEV_WALLETS = import.meta.env.VITE_DEV_WALLETS === "true";
@@ -9,7 +9,8 @@ export const DEV_WALLETS = import.meta.env.VITE_DEV_WALLETS === "true";
 const projectId = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID ?? "";
 
 async function devGroup(): Promise<WalletList> {
-  if (!DEV_WALLETS) return [];
+  // The test accounts exist only on the local chains: none of them served, no group.
+  if (!DEV_WALLETS || !SERVED_CHAINS.some((c) => LOCAL_CHAIN_IDS.includes(c.id))) return [];
   const { anvilWallets } = await import("./devWallets");
   return [{ groupName: "Anvil test accounts (dev)", wallets: anvilWallets }];
 }
@@ -29,12 +30,9 @@ async function createWagmiConfig() {
     projectId,
   });
   return createConfig({
-    chains: [anvilChain, forkChain],
+    chains: SERVED_CHAINS,
     connectors,
-    transports: {
-      [anvilChain.id]: http(),
-      [forkChain.id]: http(),
-    },
+    transports: Object.fromEntries(SERVED_CHAINS.map((c) => [c.id, http()])),
   });
 }
 

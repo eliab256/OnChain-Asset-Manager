@@ -37,10 +37,6 @@ export const es: Messages = {
     language: "Idioma",
     network: "Red",
   },
-  chains: {
-    anvil: "Anvil",
-    fork: "Fork de mainnet",
-  },
   account: {
     connect: "Conectar wallet",
     disconnect: "Desconectar",
@@ -66,6 +62,8 @@ export const es: Messages = {
     behindTitle: "Datos atrasados respecto a la cadena",
     behindBody: (blocks: number) =>
       `El indexador va ${blocks} bloques por detrás: historial, posiciones y notificaciones pueden no incluir las últimas transacciones.`,
+    noApiTitle: "Sin historial en esta red",
+    noApiBody: "La API no indexa esta red: saldos y operaciones funcionan; gráficos, historial y datos personales no.",
     stoppedTitle: "Los datos no se actualizan",
     stoppedBody: (since: string) => `El indexador no informa desde ${since}: las transacciones nuevas pueden no aparecer.`,
   },

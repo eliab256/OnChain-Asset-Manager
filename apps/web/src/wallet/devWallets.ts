@@ -7,6 +7,7 @@ import { createConnector } from "wagmi";
 import { getAddress, http, numberToHex, SwitchChainError, type Address, type EIP1193RequestFn } from "viem";
 import { DEMO_ACCOUNTS, type DemoAccount } from "../mock/accounts";
 import { readStorage, writeStorage } from "../lib/storage";
+import { LOCAL_CHAIN_IDS } from "./chains";
 
 const ICON_OWNER =
   "data:image/svg+xml;utf8," +
@@ -30,8 +31,10 @@ function anvilAccountConnector(account: Address, id: string, name: string) {
   let chainId: number | undefined = Number(readStorage(CHAIN_KEY)) || undefined;
 
   return createConnector<Provider>((config) => {
-    const chainOf = (target: number) => config.chains.find((c) => c.id === target);
-    const current = () => chainOf(chainId ?? config.chains[0].id) ?? config.chains[0];
+    // Only the local chains: on a public chain anvil doesn't hold the keys of these accounts.
+    const localChains = config.chains.filter((c) => LOCAL_CHAIN_IDS.includes(c.id));
+    const chainOf = (target: number) => localChains.find((c) => c.id === target);
+    const current = () => chainOf(chainId ?? -1) ?? localChains[0] ?? config.chains[0];
 
     const request: EIP1193RequestFn = ({ method, params }) => {
       switch (method) {

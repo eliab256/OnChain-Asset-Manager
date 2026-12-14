@@ -105,6 +105,10 @@ Only someone who has signed in (SIWE) with one of the MultiSig owner addresses s
 
 The buy flow uses `permit` by default: the user signs the USDC permit and the purchase goes out in a single transaction. `approve` followed by the purchase is the second option, for wallets that don't sign typed data or for users who prefer an explicit allowance.
 
+## Which chains the app serves (2026-12-14)
+
+A chain appears in the app when three things hold: it has a deployment (`deployments/<chainId>.json`, through `@oam/abi`), the front-end has a definition for it (`apps/web/src/wallet/chains.ts`: anvil and the fork, mainnet and Sepolia from `viem/chains`), and `VITE_RPC_URL_<chainId>` is set. There is no fallback RPC, not even localhost: the repo commits the local deployments, and without this rule a production build would offer anvil. The first chain on a visit is `VITE_DEFAULT_CHAIN_ID` when served, otherwise the first served one. The anvil test wallets exist only on the local chains. A chain the front-end serves but the API doesn't index shows a notice: balances and trades work, history doesn't.
+
 ## Trading: rules that hold on a real chain (2026-12-14)
 
 The buy and sell panel is written for a production chain, not for anvil:

@@ -37,10 +37,6 @@ export const it: Messages = {
     language: "Lingua",
     network: "Rete",
   },
-  chains: {
-    anvil: "Anvil",
-    fork: "Fork di mainnet",
-  },
   account: {
     connect: "Collega wallet",
     disconnect: "Scollega",
@@ -66,6 +62,8 @@ export const it: Messages = {
     behindTitle: "Dati in ritardo sulla chain",
     behindBody: (blocks: number) =>
       `L'indexer è indietro di ${blocks} blocchi: storico, posizioni e notifiche potrebbero non includere le ultime transazioni.`,
+    noApiTitle: "Nessuno storico su questa rete",
+    noApiBody: "L'API non indicizza questa rete: saldi e scambi funzionano, grafici, storico e dati personali no.",
     stoppedTitle: "Dati non aggiornati",
     stoppedBody: (since: string) => `L'indexer non dà segni di vita dal ${since}: le nuove transazioni potrebbero non comparire.`,
   },
