@@ -13,37 +13,40 @@ import { NotificationsPage } from "./pages/NotificationsPage";
 import { PortfolioPage } from "./pages/PortfolioPage";
 import { DemoStateProvider } from "./session/DemoStateProvider";
 import { SessionProvider } from "./session/SessionProvider";
+import { WalletProvider } from "./wallet/WalletProvider";
 
-// UI only, on demo data: wagmi, RainbowKit, SIWE and the API come later in phase 6.
+// Wallet connection through wagmi and RainbowKit; pages still on demo data, SIWE and the API come later in phase 6.
 export function App() {
   return (
     <I18nProvider>
-      <BrowserRouter>
-        <SessionProvider>
-          <DemoStateProvider>
-            <Routes>
-              <Route element={<AppLayout />}>
-                <Route index element={<IndexListPage />} />
-                <Route path="index/:address" element={<IndexDetailPage />} />
-                <Route path="compare" element={<ComparePage />} />
-                <Route path="portfolio" element={<PortfolioPage />} />
-                <Route path="portfolio/allowances" element={<AllowancesPage />} />
-                <Route path="wallets" element={<LinkedWalletsPage />} />
-                <Route path="notifications" element={<NotificationsPage />} />
-                <Route
-                  path="admin"
-                  element={
-                    <RequireMultisigOwner>
-                      <AdminPage />
-                    </RequireMultisigOwner>
-                  }
-                />
-                <Route path="*" element={<NotFoundPage />} />
-              </Route>
-            </Routes>
-          </DemoStateProvider>
-        </SessionProvider>
-      </BrowserRouter>
+      <WalletProvider>
+        <BrowserRouter>
+          <SessionProvider>
+            <DemoStateProvider>
+              <Routes>
+                <Route element={<AppLayout />}>
+                  <Route index element={<IndexListPage />} />
+                  <Route path="index/:address" element={<IndexDetailPage />} />
+                  <Route path="compare" element={<ComparePage />} />
+                  <Route path="portfolio" element={<PortfolioPage />} />
+                  <Route path="portfolio/allowances" element={<AllowancesPage />} />
+                  <Route path="wallets" element={<LinkedWalletsPage />} />
+                  <Route path="notifications" element={<NotificationsPage />} />
+                  <Route
+                    path="admin"
+                    element={
+                      <RequireMultisigOwner>
+                        <AdminPage />
+                      </RequireMultisigOwner>
+                    }
+                  />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Route>
+              </Routes>
+            </DemoStateProvider>
+          </SessionProvider>
+        </BrowserRouter>
+      </WalletProvider>
     </I18nProvider>
   );
 }

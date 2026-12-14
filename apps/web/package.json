@@ -2,11 +2,13 @@
   "name": "@oam/web",
   "version": "0.1.0",
   "private": true,
-  "description": "Front-end dApp of the OnChain Asset Manager (Vite + React + wagmi), roadmap phase 6.",
+  "description": "Front-end dApp of the OnChain Asset Manager (Vite + React + wagmi + RainbowKit), roadmap phase 6.",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:prod": "vite --mode production",
     "build": "tsc --noEmit && vite build",
+    "build:dev": "tsc --noEmit && vite build --mode development",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

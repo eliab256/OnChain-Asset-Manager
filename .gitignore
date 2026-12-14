@@ -26,3 +26,6 @@ localHelpers/
 .anvil/
 
 linkedin-posts/
+
+# Vite local overrides (apps/web/.env.local)
+*.local

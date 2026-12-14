@@ -8,8 +8,8 @@ export const CHAINS: Record<ChainKey, { id: number }> = {
 };
 
 /**
- * Demo wallet session. Stands in for wagmi (connection) and SIWE (sign-in) until phase 6
- * wires the real providers: `address` is the connected account, `signedIn` the SIWE session.
+ * Wallet session. The connection comes from wagmi and RainbowKit; the SIWE sign-in (`signedIn`)
+ * is still simulated until the API is wired in phase 6.
  */
 export interface SessionValue {
   address: string | null;
@@ -17,13 +17,14 @@ export interface SessionValue {
   chain: ChainKey;
   /** Signed in with one of the MultiSig owners: the only case where the admin page exists. */
   isAdmin: boolean;
-  connect: (address: string) => void;
   disconnect: () => void;
   signIn: () => void;
   signOut: () => void;
   setChain: (chain: ChainKey) => void;
-  /** Opens the demo "connect wallet" dialog. */
+  /** Opens the RainbowKit connect modal (no-op while a wallet is connected). */
   openConnect: () => void;
+  /** Disconnects the current wallet and opens the connect modal. */
+  changeWallet: () => void;
   /** Opens the SIWE sign-in dialog. */
   openSignIn: () => void;
 }

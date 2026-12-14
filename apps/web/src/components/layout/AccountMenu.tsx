@@ -101,8 +101,15 @@ export function AccountMenu() {
             </Link>
           </nav>
           <div className="border-t border-ink-100 py-1">
-            <button type="button" onClick={session.openConnect} className={`${itemClass} w-full`}>
-              <Icon name="wallet" className="size-4" /> {t.account.chooseDemoWallet}
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                session.changeWallet();
+              }}
+              className={`${itemClass} w-full`}
+            >
+              <Icon name="wallet" className="size-4" /> {t.account.changeWallet}
             </button>
             {session.signedIn && (
               <button

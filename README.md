@@ -443,7 +443,7 @@ make integrationtest  # integration tests only, fork required
 ├── packages/db/                     # @oam/db: Prisma schema, migrations and client
 ├── apps/indexer/                    # @oam/indexer: off-chain indexer
 ├── apps/api/                        # @oam/api: REST + SSE API
-├── apps/web/                        # @oam/web: front-end dApp (Vite + React + wagmi), skeleton only
+├── apps/web/                        # @oam/web: front-end dApp (Vite + React + wagmi + RainbowKit), pages on demo data
 ├── deployments/                     # <chainId>.json written by the scripts (../deployments from contracts/)
 ├── docs/                            # Design notes (APIs, events, schema, architecture, front-end)
 ├── bin/                             # start.sh (make start), dev.sh (make dev), snapshot.sh (make snapshot), anvil-common.sh

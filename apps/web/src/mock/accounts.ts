@@ -1,4 +1,4 @@
-// Demo accounts (anvil default keys 0-5) and the personal data each one would see.
+// Demo accounts (anvil default keys 1-5; 1-3 are the MultiSig owners of the local deploy) and the personal data each one would see.
 import { INDEXES, MOCK_NOW, type IndexInfo } from "./market";
 
 export interface DemoAccount {
@@ -8,9 +8,9 @@ export interface DemoAccount {
 }
 
 export const MULTISIG_OWNERS = [
-  "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
   "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
   "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+  "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
 ] as const;
 
 export const MULTISIG_THRESHOLD = 2;
@@ -19,8 +19,8 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   { address: MULTISIG_OWNERS[0], label: "Owner 1", role: "owner" },
   { address: MULTISIG_OWNERS[1], label: "Owner 2", role: "owner" },
   { address: MULTISIG_OWNERS[2], label: "Owner 3", role: "owner" },
-  { address: "0x90F79bf6EB2c4f870365E785982E1f101E93b906", label: "Investor A", role: "investor" },
-  { address: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65", label: "Investor B", role: "investor" },
+  { address: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65", label: "Investor A", role: "investor" },
+  { address: "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc", label: "Investor B", role: "investor" },
 ];
 
 export function sameAddress(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -41,9 +41,9 @@ export interface LinkedWallet {
 
 const GROUPS: LinkedWallet[][] = [
   [
-    { address: "0x90F79bf6EB2c4f870365E785982E1f101E93b906", linkedAt: MOCK_NOW - 64 * DAY },
-    { address: "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc", linkedAt: MOCK_NOW - 64 * DAY },
-    { address: "0x976EA74026E726554dB657fA54763abd0C3a0aa9", linkedAt: MOCK_NOW - 12 * DAY },
+    { address: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65", linkedAt: MOCK_NOW - 64 * DAY },
+    { address: "0x976EA74026E726554dB657fA54763abd0C3a0aa9", linkedAt: MOCK_NOW - 64 * DAY },
+    { address: "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955", linkedAt: MOCK_NOW - 12 * DAY },
   ],
 ];
 
@@ -69,17 +69,17 @@ function idx(n: number): IndexInfo {
 }
 
 const POSITIONS: Record<string, Omit<Position, "wallet">[]> = {
-  "0x90f79bf6eb2c4f870365e785982e1f101e93b906": [
+  "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65": [
     { index: idx(0), shares: 42.5, cost: 8_290, unknownCostShares: 0 },
     { index: idx(1), shares: 18, cost: 2_380, unknownCostShares: 4 },
   ],
-  "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc": [{ index: idx(2), shares: 30.2, cost: 6_190, unknownCostShares: 0 }],
-  "0x976ea74026e726554db657fa54763abd0c3a0aa9": [{ index: idx(0), shares: 6, cost: 1_368, unknownCostShares: 0 }],
-  "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65": [
+  "0x976ea74026e726554db657fa54763abd0c3a0aa9": [{ index: idx(2), shares: 30.2, cost: 6_190, unknownCostShares: 0 }],
+  "0x14dc79964da2c08b23698b3d3cc7ca32193d9955": [{ index: idx(0), shares: 6, cost: 1_368, unknownCostShares: 0 }],
+  "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc": [
     { index: idx(0), shares: 12, cost: 2_460, unknownCostShares: 0 },
     { index: idx(2), shares: 9.5, cost: null, unknownCostShares: 9.5 },
   ],
-  "0x70997970c51812dc3a010c7d01b50e0d17dc79c8": [{ index: idx(0), shares: 120, cost: 22_800, unknownCostShares: 0 }],
+  "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc": [{ index: idx(0), shares: 120, cost: 22_800, unknownCostShares: 0 }],
 };
 
 export function positionsOf(wallet: string): Position[] {
@@ -98,7 +98,7 @@ export interface Allowance {
 }
 
 const ALLOWANCES: Record<string, Allowance[]> = {
-  "0x90f79bf6eb2c4f870365e785982e1f101e93b906": [
+  "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65": [
     {
       id: "a1",
       index: idx(0),
@@ -127,7 +127,7 @@ const ALLOWANCES: Record<string, Allowance[]> = {
       tx: "0xe41b9a70c3d2",
     },
   ],
-  "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65": [
+  "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc": [
     {
       id: "b1",
       index: idx(2),
@@ -157,7 +157,7 @@ export interface PendingTransfer {
 const PENDING: PendingTransfer[] = [
   {
     id: "p1",
-    wallet: "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+    wallet: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
     from: "0xBcd4042DE499D14e55001CcbB24a551F3b954096",
     index: idx(1),
     shares: 4,
@@ -166,7 +166,7 @@ const PENDING: PendingTransfer[] = [
   },
   {
     id: "p2",
-    wallet: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+    wallet: "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
     from: "0x71bE63f3384f5fb98995898A86B02Fb2426c5788",
     index: idx(2),
     shares: 9.5,
