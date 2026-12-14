@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isAddress } from "viem";
 import { Link, useParams } from "react-router";
 import { AssetPair } from "../components/charts/AssetPair";
 import { LineChart } from "../components/charts/LineChart";
@@ -12,7 +13,8 @@ import { Icon } from "../components/ui/Icon";
 import { ResponsiveTable, type Column } from "../components/ui/ResponsiveTable";
 import { StatTile } from "../components/ui/StatTile";
 import { Segmented } from "../components/ui/Tabs";
-import { TradePanel } from "../features/trade/TradePanel";
+import { DeployedIndexesNotice } from "../features/indexes/DeployedIndexesNotice";
+import { LiveIndexPage } from "../features/indexes/LiveIndexPage";
 import { useI18n } from "../i18n/context";
 import { useFormat } from "../lib/format";
 import { PERIODS, slicePeriod, type Period } from "../lib/periods";
@@ -26,7 +28,10 @@ export function IndexDetailPage() {
   const f = useFormat();
   const [period, setPeriod] = useState<Period>("90d");
 
-  if (!index) return <NotFoundPage />;
+  if (!index) {
+    // Not one of the demo indexes: an index deployed on the chain, read from the API and tradable.
+    return address && isAddress(address) ? <LiveIndexPage address={address} /> : <NotFoundPage />;
+  }
 
   const points = slicePeriod(index.history, period);
   const first = points[0]?.v ?? index.navPerShare;
@@ -136,7 +141,7 @@ export function IndexDetailPage() {
         </div>
 
         <aside className="min-w-0">
-          <TradePanel index={index} />
+          <DeployedIndexesNotice />
         </aside>
       </div>
     </>

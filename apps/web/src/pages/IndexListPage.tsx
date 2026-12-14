@@ -6,6 +6,7 @@ import { Card } from "../components/ui/Card";
 import { Change } from "../components/ui/Change";
 import { Icon } from "../components/ui/Icon";
 import { PageHeader } from "../components/ui/PageHeader";
+import { DeployedIndexesNotice } from "../features/indexes/DeployedIndexesNotice";
 import { ResponsiveTable, type Column } from "../components/ui/ResponsiveTable";
 import { StatTile } from "../components/ui/StatTile";
 import { useI18n } from "../i18n/context";
@@ -76,6 +77,7 @@ export function IndexListPage() {
   return (
     <>
       <PageHeader title={t.indexList.title} subtitle={t.indexList.subtitle} />
+      <DeployedIndexesNotice className="mb-6" />
 
       <div className="mb-6 grid grid-cols-2 gap-3 sm:mb-8 lg:grid-cols-4">
         <StatTile label={t.indexList.totalTvl} value={f.usdCompact(totalTvl)} />

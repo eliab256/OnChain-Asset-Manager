@@ -105,6 +105,17 @@ Only someone who has signed in (SIWE) with one of the MultiSig owner addresses s
 
 The buy flow uses `permit` by default: the user signs the USDC permit and the purchase goes out in a single transaction. `approve` followed by the purchase is the second option, for wallets that don't sign typed data or for users who prefer an explicit allowance.
 
+## Trading: rules that hold on a real chain (2026-12-14)
+
+The buy and sell panel is written for a production chain, not for anvil:
+
+- **Chain state only.** Balances, allowance, initialization, max tolerance and the previews (`getMinMintPreview`, `getMinRedeemPreview`) are read from the contracts. The API can be blocks behind, and a trade acts on the chain.
+- **Simulate before asking the wallet.** Every transaction is run with `eth_call` from the user's account first; a revert is shown with its reason (decoded with the SDK) and the wallet is never asked to sign something that would fail. A receipt with status `reverted` is simulated again at its block to explain it.
+- **Permit with a fallback.** The permit deadline comes from the latest block's timestamp, not the browser clock. If the signature or the simulation fails for a reason outside the protocol's errors (a token's `Error(string)`, a wallet that can't sign typed data), the panel offers to buy with `approve`. That covers smart accounts and EIP-7702 delegated accounts, which make USDC verify the permit through ERC-1271 and reject it.
+- **Exact approvals.** `approve` is for the amount of the trade, never unlimited, for the same reason as the open-allowances warning.
+- **After the receipt** the panel waits until the indexer's checkpoint reaches the block (up to 60 s), then refreshes every query; past the timeout it says the history will catch up.
+- **Wrong network**: the button asks to switch the wallet to the session's chain.
+
 ## API types (2026-12-14)
 
 The front-end's API types are generated from `apps/api/openapi.json`, and calls go through `openapi-fetch`, rather than zod schemas rewritten in the front-end. The OpenAPI document is already generated from the API's zod schemas and checked in the pre-commit, so the contract has a single source; the backend already validates its responses, so a second validation in the browser would only add weight. `bigint` and decimal values arrive as strings and are converted in one place, `apps/web/src/api/units.ts`, because the unit depends on the field.
