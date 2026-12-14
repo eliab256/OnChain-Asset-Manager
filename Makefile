@@ -37,7 +37,7 @@ FUZZ_TEST_PATH 			?= test/fuzz/**/*.sol
         test-index test-indexmanager test-router test-swap-manager test-single \
         test-manager coverage coverage-report \
         abi check-abi anvil anvil-fork anvil-load deploy-periphery deploy-index fund \
-        refresh-feeds deploy-anvil deploy-fork snapshot db db-down dev lint typecheck
+        refresh-feeds sync-swap-mock deploy-anvil deploy-fork snapshot db db-down dev lint typecheck
 
 # Everything a fresh clone needs, in one command:
 # - the Foundry libraries: the git submodules in contracts/lib, at the commits pinned in the repo
@@ -129,8 +129,14 @@ refresh-feeds:
 	forge script $(CONTRACTS)/script/RefreshMockFeeds.s.sol:RefreshMockFeeds $(FORGE_ROOT) --rpc-url $(RPC_URL) \
 		--broadcast --legacy --private-key $(ANVIL_KEY_0)
 
+# Anvil only: exchange rates of the UniversalRouterMock from the PriceFeedManager prices, plus output liquidity,
+# so buys and sells from the front-end can swap. Needs fresh feeds (after refresh-feeds); again after a price move.
+sync-swap-mock:
+	forge script $(CONTRACTS)/script/SyncMockSwapRouter.s.sol:SyncMockSwapRouter $(FORGE_ROOT) --rpc-url $(RPC_URL) \
+		--broadcast --legacy --private-key $(ANVIL_KEY_0)
+
 # Fund after the deploy: the mock tokens exist only from then
-deploy-anvil: deploy-periphery deploy-index fund
+deploy-anvil: deploy-periphery deploy-index fund sync-swap-mock
 
 # Fund before the deploy: the deployer needs the assets of the initial deposit
 deploy-fork: fund deploy-periphery deploy-index

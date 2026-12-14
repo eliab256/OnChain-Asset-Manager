@@ -46,7 +46,8 @@ stop_anvil() {
 }
 
 # start_dev_chain: the chain of make dev / make start, by DEV_PROFILE, with contracts and funded accounts. Sets CHAIN_ID.
-# anvil (default): loads $STATE_DIR/31337.json if present (then refreshes the mock feeds), else deploys from scratch.
+# anvil (default): loads $STATE_DIR/31337.json if present (then refreshes the mock feeds and syncs the swap mock),
+# else deploys from scratch.
 # fork: mainnet fork at FORK_BLOCK with chain id FORK_CHAIN_ID, always deployed from scratch (needs MAINNET_RPC_URL).
 start_dev_chain() {
   case "${DEV_PROFILE:-anvil}" in
@@ -64,6 +65,8 @@ start_dev_chain() {
           exit 1
         fi
         make refresh-feeds
+        # A snapshot taken before the swap mock was configured has no rates: idempotent, so always run it.
+        make sync-swap-mock
       else
         start_anvil
         wait_rpc
