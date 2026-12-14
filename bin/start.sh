@@ -33,7 +33,6 @@ fi
 [ -d node_modules ] || { echo "node_modules is missing: run make install first." >&2; exit 1; }
 
 # Each service runs in a process group of its own, so Ctrl-C stops it with its children (tsx watch, vite).
-set -m
 SERVICE_PIDS=()
 stop_all() {
   for pid in "${SERVICE_PIDS[@]}"; do
@@ -50,11 +49,17 @@ trap 'echo; echo "Stopping..."; stop_all; exit 0' INT TERM
 
 # start_service <name> <command...>: log in $STATE_DIR/<name>.log. stdin from /dev/null: a service must never read
 # or reconfigure the terminal of make start (vite binds its keyboard shortcuts to a terminal on stdin).
+# Job control is on only while the service is put in the background, which gives it a process group of its own.
+# Left on for the whole script, bash would also run its foreground commands (cat, sleep, curl) as jobs and hand
+# them the terminal: the script itself ended up in the background, and the end of the summary (the front-end
+# link) showed up only after Ctrl-C.
 start_service() {
   local name="$1"
   shift
+  set -m
   "$@" </dev/null >"$STATE_DIR/$name.log" 2>&1 &
   SERVICE_PIDS+=("$!")
+  set +m
 }
 
 # 1. Database (the one of DATABASE_URL in the environment, else of packages/db/.env, as every service reads it)
@@ -91,6 +96,7 @@ wait_http "http://localhost:$WEB_PORT/"
 cat <<INFO
 
 Protocol up ($DEV_PROFILE, chain id $CHAIN_ID)
+  Front-end:    http://localhost:$WEB_PORT  (open it in the browser)
   API:          http://localhost:$API_PORT/v1 (OpenAPI at /v1/openapi.json)
   RPC:          $RPC_URL
   Contracts:    deployments/$CHAIN_ID.json
@@ -99,7 +105,7 @@ Protocol up ($DEV_PROFILE, chain id $CHAIN_ID)
 
 Ctrl-C stops everything except Postgres (make db-down).
 
-  >>> Front-end: http://localhost:$WEB_PORT  (open it in the browser)
+
 
 INFO
 
