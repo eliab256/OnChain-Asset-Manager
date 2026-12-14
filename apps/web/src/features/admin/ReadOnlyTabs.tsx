@@ -22,7 +22,7 @@ import { ASSETS, INDEXES } from "../../mock/market";
 const WEIGHT_TONE: Record<WeightStatus, BadgeTone> = {
   PENDING: "amber",
   EXECUTABLE: "brand",
-  EXECUTED: "navy",
+  EXECUTED: "ink",
   CANCELLED: "outline",
   EXPIRED: "outline",
   OVERWRITTEN: "outline",
@@ -47,7 +47,7 @@ export function WeightsTab() {
   ];
   return (
     <div className="flex flex-col gap-4">
-      <Banner tone="navy" icon="shield" title={w.title}>
+      <Banner tone="ink" icon="shield" title={w.title}>
         {w.readOnly}
       </Banner>
       <Card>
@@ -57,7 +57,7 @@ export function WeightsTab() {
   );
 }
 
-const TIMELOCK_TONE: Record<TimelockStatus, BadgeTone> = { WAITING: "amber", READY: "brand", DONE: "navy", CANCELLED: "outline" };
+const TIMELOCK_TONE: Record<TimelockStatus, BadgeTone> = { WAITING: "amber", READY: "brand", DONE: "ink", CANCELLED: "outline" };
 
 export function TimelockTab() {
   const { t } = useI18n();
@@ -77,7 +77,7 @@ export function TimelockTab() {
             {!o.predecessorDone && <Badge tone="amber">{tl.predecessorPending}</Badge>}
           </span>
         ) : (
-          <span className="text-navy-300">{t.common.none}</span>
+          <span className="text-ink-300">{t.common.none}</span>
         ),
     },
     { key: "readyAt", header: tl.readyAt, cell: (o) => f.dateTime(new Date(o.readyAt)) },
@@ -85,7 +85,7 @@ export function TimelockTab() {
   ];
   return (
     <div className="flex flex-col gap-4">
-      <Banner tone="navy" icon="shield" title={tl.title}>
+      <Banner tone="ink" icon="shield" title={tl.title}>
         {tl.readOnly}
       </Banner>
       <Card>
@@ -95,7 +95,7 @@ export function TimelockTab() {
   );
 }
 
-const FEED_TONE: Record<FeedStatus, BadgeTone> = { WAITING: "amber", OPEN: "brand", EXECUTED: "navy", EXPIRED: "outline" };
+const FEED_TONE: Record<FeedStatus, BadgeTone> = { WAITING: "amber", OPEN: "brand", EXECUTED: "ink", EXPIRED: "outline" };
 
 export function FeedsTab() {
   const { t } = useI18n();
@@ -120,7 +120,7 @@ export function FeedsTab() {
   ];
   return (
     <div className="flex flex-col gap-4">
-      <Banner tone="navy" icon="globe" title={fd.title}>
+      <Banner tone="ink" icon="globe" title={fd.title}>
         {fd.hint}
       </Banner>
       <Card>

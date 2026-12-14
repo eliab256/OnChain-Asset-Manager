@@ -21,13 +21,13 @@ export function Address({ address, name, copy = true, className }: { address: st
 
   return (
     <span className={cx("inline-flex min-w-0 items-center gap-1.5", className)} title={address}>
-      {name && <span className="truncate font-medium text-navy-900">{name}</span>}
-      <span className={cx("font-mono text-xs", name ? "text-navy-500" : "text-navy-700")}>{shortAddress(address)}</span>
+      {name && <span className="truncate font-medium text-ink-900">{name}</span>}
+      <span className={cx("font-mono text-xs", name ? "text-ink-500" : "text-ink-700")}>{shortAddress(address)}</span>
       {copy && (
         <button
           type="button"
           onClick={onCopy}
-          className="rounded p-0.5 text-navy-300 hover:text-brand-600"
+          className="rounded p-0.5 text-ink-300 hover:text-brand-600"
           aria-label={copied ? t.common.copied : t.common.copy}
         >
           <Icon name={copied ? "check" : "copy"} className="size-3.5" />

@@ -7,7 +7,7 @@ export function AssetPair({ index, size = "md" }: { index: IndexInfo; size?: "sm
   return (
     <span className="flex shrink-0 -space-x-1.5">
       <span className={`flex items-center justify-center rounded-full bg-brand-600 font-bold tracking-tighter text-white ring-2 ring-white ${box}`}>{ASSETS[a0].ticker}</span>
-      <span className={`flex items-center justify-center rounded-full bg-amber-500 font-bold tracking-tighter text-navy-900 ring-2 ring-white ${box}`}>{ASSETS[a1].ticker}</span>
+      <span className={`flex items-center justify-center rounded-full bg-amber-500 font-bold tracking-tighter text-ink-900 ring-2 ring-white ${box}`}>{ASSETS[a1].ticker}</span>
     </span>
   );
 }

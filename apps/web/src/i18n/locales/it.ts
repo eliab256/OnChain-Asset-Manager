@@ -3,7 +3,6 @@ import type { Messages } from "./en";
 export const it: Messages = {
   common: {
     appName: "OnChain Asset Manager",
-    appShort: "OAM",
     demoData: "Dati demo",
     demoNotice: "Demo: nessuna transazione viene inviata e nessun dato viene salvato.",
     viewTx: "Vedi tx",

@@ -36,16 +36,16 @@ export function IndexDetailPage() {
     {
       key: "type",
       header: t.common.details,
-      cell: (a) => <Badge tone={a.type === "MINT" ? "brand" : a.type === "REDEEM" ? "navy" : "amber"}>{t.indexDetail.activityTypes[a.type]}</Badge>,
+      cell: (a) => <Badge tone={a.type === "MINT" ? "brand" : a.type === "REDEEM" ? "ink" : "amber"}>{t.indexDetail.activityTypes[a.type]}</Badge>,
     },
     { key: "account", header: t.indexDetail.account, cell: (a) => <Address address={a.account} copy={false} /> },
     { key: "amount", header: t.indexDetail.amount, align: "right", cell: (a) => f.usd(a.usd) },
-    { key: "time", header: t.indexDetail.time, align: "right", cell: (a) => <span className="text-navy-500">{f.dateTime(new Date(a.t))}</span> },
+    { key: "time", header: t.indexDetail.time, align: "right", cell: (a) => <span className="text-ink-500">{f.dateTime(new Date(a.t))}</span> },
   ];
 
   return (
     <>
-      <Link to="/" className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-navy-500 hover:text-brand-600">
+      <Link to="/" className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-ink-500 hover:text-brand-600">
         <Icon name="chevronRight" className="size-4 rotate-180" /> {t.nav.indexes}
       </Link>
 
@@ -53,8 +53,8 @@ export function IndexDetailPage() {
         <div className="flex items-center gap-4">
           <AssetPair index={index} size="lg" />
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold tracking-tight text-navy-900 sm:text-3xl">{index.name}</h1>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-navy-500">
+            <h1 className="text-2xl font-bold tracking-tight text-ink-900 sm:text-3xl">{index.name}</h1>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-500">
               <span>{index.symbol}</span>·<span>{pairLabel(index)}</span>·<Address address={index.address} />
             </div>
           </div>
@@ -96,11 +96,11 @@ export function IndexDetailPage() {
             <CardHeader title={t.indexDetail.composition} subtitle={`${t.indexDetail.lastRebalance}: ${f.dateTime(new Date(index.lastRebalance))}`} />
             <div className="flex flex-col gap-4">
               <div>
-                <div className="mb-1.5 text-xs font-medium text-navy-500">{t.indexDetail.target}</div>
+                <div className="mb-1.5 text-xs font-medium text-ink-500">{t.indexDetail.target}</div>
                 <WeightBar weights={index.targetWeights} labels={[ASSETS[index.assets[0]].ticker, ASSETS[index.assets[1]].ticker]} />
               </div>
               <div>
-                <div className="mb-1.5 text-xs font-medium text-navy-500">{t.indexDetail.current}</div>
+                <div className="mb-1.5 text-xs font-medium text-ink-500">{t.indexDetail.current}</div>
                 <WeightBar weights={index.currentWeights} labels={[ASSETS[index.assets[0]].ticker, ASSETS[index.assets[1]].ticker]} />
               </div>
             </div>
@@ -109,19 +109,19 @@ export function IndexDetailPage() {
                 const asset = ASSETS[symbol];
                 const drift = ((index.currentWeights[i] ?? 0) - (index.targetWeights[i] ?? 0)) / 10_000;
                 return (
-                  <div key={symbol} className="rounded-xl border border-navy-100 p-4">
+                  <div key={symbol} className="rounded-xl border border-ink-100 p-4">
                     <div className="flex items-center gap-2">
                       <span className={`size-2.5 rounded-full ${i === 0 ? "bg-brand-600" : "bg-amber-500"}`} />
                       <span className="font-semibold">{asset.ticker}</span>
-                      <span className="text-sm text-navy-500">{asset.name}</span>
+                      <span className="text-sm text-ink-500">{asset.name}</span>
                     </div>
                     <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
-                      <dt className="text-navy-500">{t.indexDetail.price}</dt>
+                      <dt className="text-ink-500">{t.indexDetail.price}</dt>
                       <dd className="text-right tabular-nums">{f.usd(latestPrice(symbol))}</dd>
-                      <dt className="text-navy-500">{t.indexDetail.reserve}</dt>
+                      <dt className="text-ink-500">{t.indexDetail.reserve}</dt>
                       <dd className="text-right tabular-nums">{f.number(index.reserves[i] ?? 0, 4)}</dd>
-                      <dt className="text-navy-500">{t.indexDetail.drift}</dt>
-                      <dd className={`text-right tabular-nums ${Math.abs(drift) > 0.01 ? "text-amber-700" : "text-navy-700"}`}>{f.pct(drift)}</dd>
+                      <dt className="text-ink-500">{t.indexDetail.drift}</dt>
+                      <dd className={`text-right tabular-nums ${Math.abs(drift) > 0.01 ? "text-amber-700" : "text-ink-700"}`}>{f.pct(drift)}</dd>
                     </dl>
                   </div>
                 );

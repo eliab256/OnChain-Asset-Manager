@@ -50,20 +50,20 @@ function PriceForm({ transfer, onClose }: { transfer: PendingTransfer; onClose: 
         </>
       }
     >
-      <p className="text-sm text-navy-700">{t.priceModal.body}</p>
-      <dl className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-navy-50 p-4 text-sm sm:grid-cols-3">
+      <p className="text-sm text-ink-700">{t.priceModal.body}</p>
+      <dl className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-ink-50 p-4 text-sm sm:grid-cols-3">
         <div>
-          <dt className="text-xs text-navy-500">{t.priceModal.sender}</dt>
+          <dt className="text-xs text-ink-500">{t.priceModal.sender}</dt>
           <dd className="mt-0.5">
             <Address address={transfer.from} />
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-navy-500">{t.priceModal.index}</dt>
+          <dt className="text-xs text-ink-500">{t.priceModal.index}</dt>
           <dd className="mt-0.5 font-semibold">{transfer.index.symbol}</dd>
         </div>
         <div>
-          <dt className="text-xs text-navy-500">{t.priceModal.shares}</dt>
+          <dt className="text-xs text-ink-500">{t.priceModal.shares}</dt>
           <dd className="mt-0.5 font-semibold tabular-nums">{f.number(transfer.shares, 4)}</dd>
         </div>
       </dl>
@@ -88,9 +88,9 @@ function PriceForm({ transfer, onClose }: { transfer: PendingTransfer; onClose: 
             placeholder="0.00"
             className="w-full py-3 pr-16 text-lg tabular-nums"
           />
-          <span className="absolute top-1/2 right-4 -translate-y-1/2 text-sm font-semibold text-navy-500">USDC</span>
+          <span className="absolute top-1/2 right-4 -translate-y-1/2 text-sm font-semibold text-ink-500">USDC</span>
         </label>
-        {valid && mode === "total" && <p className="text-sm text-navy-500">{t.priceModal.resulting(f.usd(perShare))}</p>}
+        {valid && mode === "total" && <p className="text-sm text-ink-500">{t.priceModal.resulting(f.usd(perShare))}</p>}
       </div>
     </Modal>
   );

@@ -39,7 +39,7 @@ export function NotificationItem({ notification: n, compact = false, onNavigate,
       <span
         className={cx(
           "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full",
-          needsAction ? "bg-amber-100 text-amber-700" : "bg-navy-100 text-navy-700",
+          needsAction ? "bg-amber-100 text-amber-700" : "bg-ink-100 text-ink-700",
         )}
       >
         <Icon name={ICONS[n.type]} className="size-4" />
@@ -47,13 +47,13 @@ export function NotificationItem({ notification: n, compact = false, onNavigate,
       <div className="min-w-0 flex-1">
         <button type="button" onClick={open} className="block w-full text-left" disabled={!n.link}>
           <div className="flex items-start justify-between gap-2">
-            <span className="text-sm font-semibold text-navy-900">{t.notifications.types[n.type]}</span>
+            <span className="text-sm font-semibold text-ink-900">{t.notifications.types[n.type]}</span>
             {!n.read && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-brand-600" aria-hidden="true" />}
           </div>
-          <p className={cx("text-sm text-navy-700", compact && "line-clamp-2")}>
+          <p className={cx("text-sm text-ink-700", compact && "line-clamp-2")}>
             {t.notifications.bodies[n.type](f.number(n.shares, 4), n.subject)}
           </p>
-          <p className="mt-1 text-xs text-navy-500">{f.dateTime(new Date(n.t))}</p>
+          <p className="mt-1 text-xs text-ink-500">{f.dateTime(new Date(n.t))}</p>
         </button>
         {needsAction && n.pendingId && (
           <Button

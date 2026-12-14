@@ -6,11 +6,11 @@ type Variant = "primary" | "secondary" | "ghost" | "warning" | "dark";
 type Size = "sm" | "md" | "lg";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-brand-600 text-white hover:bg-brand-700 disabled:bg-navy-200 disabled:text-navy-500",
-  secondary: "border border-navy-200 bg-white text-navy-900 hover:border-brand-600 hover:text-brand-700 disabled:text-navy-300",
-  ghost: "text-navy-700 hover:bg-navy-100 disabled:text-navy-300",
+  primary: "bg-brand-600 text-white hover:bg-brand-700 disabled:bg-ink-200 disabled:text-ink-500",
+  secondary: "border border-ink-200 bg-white text-ink-900 hover:border-brand-600 hover:text-brand-700 disabled:text-ink-300",
+  ghost: "text-ink-700 hover:bg-ink-100 disabled:text-ink-300",
   warning: "border border-amber-500 bg-amber-50 text-amber-700 hover:bg-amber-100 disabled:opacity-50",
-  dark: "bg-navy-800 text-white hover:bg-navy-700 disabled:opacity-50",
+  dark: "bg-ink-800 text-white hover:bg-ink-700 disabled:opacity-50",
 };
 
 const SIZES: Record<Size, string> = {

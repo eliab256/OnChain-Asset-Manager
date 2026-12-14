@@ -21,7 +21,7 @@ function Sparkline({ index }: { index: IndexInfo }) {
   const up = (values.at(-1) ?? 0) >= (values[0] ?? 0);
   return (
     <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="h-8 w-24" aria-hidden="true">
-      <path d={d} fill="none" className={up ? "stroke-brand-600" : "stroke-loss-600"} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+      <path d={d} fill="none" className={up ? "stroke-gain-600" : "stroke-loss-600"} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
@@ -47,8 +47,8 @@ export function IndexListPage() {
     <div className="flex items-center gap-3">
       <AssetPair index={i} />
       <div className="min-w-0">
-        <div className="truncate font-semibold text-navy-900">{i.name}</div>
-        <div className="text-xs text-navy-500">
+        <div className="truncate font-semibold text-ink-900">{i.name}</div>
+        <div className="text-xs text-ink-500">
           {i.symbol} · {pairLabel(i)}
         </div>
       </div>
@@ -87,7 +87,7 @@ export function IndexListPage() {
       <Card padded={false} className="p-0 md:p-2">
         <div className="p-4 md:p-3">
           <label className="relative block sm:max-w-xs">
-            <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-navy-300">
+            <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-300">
               <Icon name="search" className="size-4" />
             </span>
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.indexList.searchPlaceholder} className="w-full pl-9" />
@@ -95,7 +95,7 @@ export function IndexListPage() {
         </div>
         <div className="px-4 pb-4 md:px-0 md:pb-0">
           {rows.length === 0 ? (
-            <p className="py-10 text-center text-sm text-navy-500">{t.indexList.noResults}</p>
+            <p className="py-10 text-center text-sm text-ink-500">{t.indexList.noResults}</p>
           ) : (
             <ResponsiveTable
               columns={columns}

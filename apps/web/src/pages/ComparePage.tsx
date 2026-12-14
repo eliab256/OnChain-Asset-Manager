@@ -73,7 +73,7 @@ export function ComparePage() {
       <Card className="mb-6">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-navy-500">{t.compare.index}</span>
+            <span className="mb-1.5 block text-xs font-medium text-ink-500">{t.compare.index}</span>
             <select value={index.address} onChange={(e) => update("index", e.target.value)} className="w-full">
               {INDEXES.map((i) => (
                 <option key={i.address} value={i.address}>
@@ -83,7 +83,7 @@ export function ComparePage() {
             </select>
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-navy-500">{t.compare.asset}</span>
+            <span className="mb-1.5 block text-xs font-medium text-ink-500">{t.compare.asset}</span>
             <select value={asset} onChange={(e) => update("asset", e.target.value)} className="w-full">
               {COMPARABLE_ASSETS.map((a) => (
                 <option key={a} value={a}>
@@ -93,7 +93,7 @@ export function ComparePage() {
             </select>
           </label>
           <div className="sm:col-span-2 lg:col-span-1">
-            <span className="mb-1.5 block text-xs font-medium text-navy-500">{t.compare.period}</span>
+            <span className="mb-1.5 block text-xs font-medium text-ink-500">{t.compare.period}</span>
             <Segmented
               label={t.compare.period}
               value={period}
@@ -127,7 +127,7 @@ export function ComparePage() {
         <Card className="min-w-0">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-navy-100 text-xs tracking-wide text-navy-500 uppercase">
+              <tr className="border-b border-ink-100 text-xs tracking-wide text-ink-500 uppercase">
                 <th className="py-2 text-left font-medium">{t.compare.metric}</th>
                 <th className="py-2 text-right font-medium">
                   <span className="inline-flex items-center gap-1.5">
@@ -149,8 +149,8 @@ export function ComparePage() {
                 const b = data.assetStats[r.key];
                 const indexWins = r.higherIsBetter ? a > b : a < b;
                 return (
-                  <tr key={r.key} className="border-b border-navy-100 last:border-0">
-                    <td className="py-3 text-navy-700">{r.label}</td>
+                  <tr key={r.key} className="border-b border-ink-100 last:border-0">
+                    <td className="py-3 text-ink-700">{r.label}</td>
                     <td className={cx("py-3 text-right tabular-nums", indexWins && "font-semibold")}>
                       {signed(r.key) ? <Change value={a} /> : f.pct(a, false)}
                     </td>
@@ -163,21 +163,21 @@ export function ComparePage() {
             </tbody>
           </table>
           <dl className="mt-4 grid grid-cols-2 gap-3">
-            <div className="rounded-xl bg-navy-50 p-3">
-              <dt className="text-xs text-navy-500">{t.compare.difference}</dt>
+            <div className="rounded-xl bg-ink-50 p-3">
+              <dt className="text-xs text-ink-500">{t.compare.difference}</dt>
               <dd className="mt-1 text-lg">
                 <Change value={diff} />
               </dd>
             </div>
-            <div className="rounded-xl bg-navy-50 p-3">
-              <dt className="text-xs text-navy-500">{t.compare.correlation}</dt>
-              <dd className="mt-1 text-lg font-semibold text-navy-900 tabular-nums">{f.fixed(data.corr, 2)}</dd>
+            <div className="rounded-xl bg-ink-50 p-3">
+              <dt className="text-xs text-ink-500">{t.compare.correlation}</dt>
+              <dd className="mt-1 text-lg font-semibold text-ink-900 tabular-nums">{f.fixed(data.corr, 2)}</dd>
             </div>
           </dl>
         </Card>
       </div>
 
-      <Banner tone="navy" icon="globe" title={t.common.demoData} className="mt-6">
+      <Banner tone="ink" icon="globe" title={t.common.demoData} className="mt-6">
         {t.compare.sourceNote}
       </Banner>
     </>

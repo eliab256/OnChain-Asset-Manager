@@ -35,7 +35,7 @@ export function Modal({ open, onClose, title, children, footer }: ModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-navy-950/60" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0 bg-ink-950/60" onClick={onClose} aria-hidden="true" />
       <div
         ref={panel}
         role="dialog"
@@ -44,16 +44,16 @@ export function Modal({ open, onClose, title, children, footer }: ModalProps) {
         tabIndex={-1}
         className="relative flex max-h-[90vh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none sm:max-w-lg sm:rounded-2xl"
       >
-        <div className="flex items-center justify-between gap-4 border-b border-navy-100 px-5 py-4">
-          <h2 id={titleId} className="text-lg font-semibold text-navy-900">
+        <div className="flex items-center justify-between gap-4 border-b border-ink-100 px-5 py-4">
+          <h2 id={titleId} className="text-lg font-semibold text-ink-900">
             {title}
           </h2>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-navy-500 hover:bg-navy-100" aria-label={t.common.close}>
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-ink-500 hover:bg-ink-100" aria-label={t.common.close}>
             <Icon name="close" />
           </button>
         </div>
         <div className="overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <div className="flex flex-col-reverse gap-2 border-t border-navy-100 px-5 py-4 sm:flex-row sm:justify-end">{footer}</div>}
+        {footer && <div className="flex flex-col-reverse gap-2 border-t border-ink-100 px-5 py-4 sm:flex-row sm:justify-end">{footer}</div>}
       </div>
     </div>
   );

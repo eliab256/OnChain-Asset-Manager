@@ -1,11 +1,14 @@
 @import "tailwindcss";
 
 /*
- * Palette: three brand colours plus a red used only for losses.
- *   navy  #0F1B2D  backgrounds, header, primary text
- *   brand #3B5BDB  primary actions, links, NAV line, gains
- *   amber #F2A541  warnings and things the user must act on
- *   loss  #D64545  losses only
+ * Palette: purples taken from the logo, plus green for gains, red for losses
+ * and amber for warnings.
+ *   ink    #1B1430  backgrounds and primary text (purple-tinted neutrals)
+ *   page background brand-100 #ECE4F8, header and footer white
+ *   brand  #7050A8  primary actions, links, NAV line (the logo's mid purple)
+ *   amber  #F2A541  warnings and things the user must act on
+ *   gain   #15803D  gains only
+ *   loss   #D64545  losses only
  * Tailwind's default colours are reset so every class uses this palette.
  */
 @theme {
@@ -14,22 +17,22 @@
   --color-transparent: transparent;
   --color-current: currentColor;
 
-  --color-navy-50: #f4f6fa;
-  --color-navy-100: #e6eaf1;
-  --color-navy-200: #cfd6e2;
-  --color-navy-300: #a9b4c6;
-  --color-navy-500: #5b6b84;
-  --color-navy-700: #2a3d5a;
-  --color-navy-800: #1a2a42;
-  --color-navy-900: #0f1b2d;
-  --color-navy-950: #0a1320;
+  --color-ink-50: #f7f5fb;
+  --color-ink-100: #ece8f3;
+  --color-ink-200: #d9d2e6;
+  --color-ink-300: #b3a8c8;
+  --color-ink-500: #6c6083;
+  --color-ink-700: #3d3254;
+  --color-ink-800: #2a2140;
+  --color-ink-900: #1b1430;
+  --color-ink-950: #120d21;
 
-  --color-brand-50: #f1f4fd;
-  --color-brand-100: #e3e8fb;
-  --color-brand-200: #c5d0f6;
-  --color-brand-500: #5874e6;
-  --color-brand-600: #3b5bdb;
-  --color-brand-700: #2c46b3;
+  --color-brand-50: #f5f1fc;
+  --color-brand-100: #ece4f8;
+  --color-brand-200: #d8c9f1;
+  --color-brand-500: #9878d0;
+  --color-brand-600: #7050a8;
+  --color-brand-700: #503888;
 
   --color-amber-50: #fef8ee;
   --color-amber-100: #fdf0dc;
@@ -37,6 +40,11 @@
   --color-amber-500: #f2a541;
   --color-amber-600: #d98c25;
   --color-amber-700: #a5661a;
+
+  --color-gain-50: #eefaf2;
+  --color-gain-100: #dcf3e4;
+  --color-gain-600: #15803d;
+  --color-gain-700: #116632;
 
   --color-loss-50: #fdf1f1;
   --color-loss-100: #fbe5e5;
@@ -52,7 +60,7 @@
     -webkit-text-size-adjust: 100%;
   }
   body {
-    @apply min-h-screen bg-navy-50 font-sans text-navy-900 antialiased;
+    @apply min-h-screen bg-brand-100 font-sans text-ink-900 antialiased;
   }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-brand-600;
@@ -60,6 +68,6 @@
   input,
   select,
   textarea {
-    @apply rounded-lg border border-navy-200 bg-white px-3 py-2 text-sm text-navy-900 placeholder:text-navy-300 focus:border-brand-600 focus:outline-none;
+    @apply rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-900 placeholder:text-ink-300 focus:border-brand-600 focus:outline-none;
   }
 }

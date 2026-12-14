@@ -52,7 +52,7 @@ export function NotificationsPage() {
         <EmptyState icon="bell" title={t.notifications.empty} />
       ) : (
         <Card padded={false} className="overflow-hidden">
-          <ul className="divide-y divide-navy-100">
+          <ul className="divide-y divide-ink-100">
             {items.map((n) => (
               <li key={n.id}>
                 <NotificationItem notification={n} onNavigate={(to) => void navigate(to)} />

@@ -74,7 +74,7 @@ export function PortfolioPage() {
   const totalCost = rows.reduce((s, r) => s + (r.cost ?? 0), 0);
   const totalPnl = rows.reduce((s, r) => s + (r.pnl ?? 0), 0);
   const partial = rows.some((r) => r.unknownCostShares > 0);
-  const hidden = <span className="text-navy-300">{t.portfolio.hidden}</span>;
+  const hidden = <span className="text-ink-300">{t.portfolio.hidden}</span>;
 
   const columns: Column<Row>[] = [
     {
@@ -82,7 +82,7 @@ export function PortfolioPage() {
       header: t.portfolio.index,
       hideOnMobile: true,
       cell: (r) => (
-        <Link to={`/index/${r.index.address}`} className="flex items-center gap-2 font-semibold text-navy-900 hover:text-brand-600">
+        <Link to={`/index/${r.index.address}`} className="flex items-center gap-2 font-semibold text-ink-900 hover:text-brand-600">
           <AssetPair index={r.index} size="sm" />
           {r.index.symbol}
         </Link>
@@ -213,7 +213,7 @@ export function PortfolioPage() {
           {session.signedIn && group.length > 1 && (
             <Card>
               <CardHeader title={t.portfolio.wallet} subtitle={t.wallets.subtitle} />
-              <ul className="divide-y divide-navy-100">
+              <ul className="divide-y divide-ink-100">
                 {byWallet.map((w) => (
                   <li key={w.address} className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <Address address={w.address} name={walletName(w.address)} />

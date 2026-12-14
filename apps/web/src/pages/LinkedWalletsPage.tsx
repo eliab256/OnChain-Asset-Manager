@@ -76,13 +76,13 @@ export function LinkedWalletsPage() {
         <div className="flex min-w-0 flex-col gap-6">
           <Card>
             <CardHeader title={t.wallets.group} />
-            <ul className="divide-y divide-navy-100">
+            <ul className="divide-y divide-ink-100">
               {wallets.map((w) => {
                 const current = sameAddress(w.address, session.address);
                 const label = DEMO_ACCOUNTS.find((a) => sameAddress(a.address, w.address))?.label;
                 return (
                   <li key={w.address} className="flex flex-wrap items-center gap-3 py-3">
-                    <span className="flex size-9 items-center justify-center rounded-full bg-navy-100 text-navy-700">
+                    <span className="flex size-9 items-center justify-center rounded-full bg-ink-100 text-ink-700">
                       <Icon name="wallet" className="size-4" />
                     </span>
                     <div className="min-w-0 flex-1">
@@ -91,7 +91,7 @@ export function LinkedWalletsPage() {
                         {current && <Badge tone="brand">{t.wallets.current}</Badge>}
                       </div>
                       {wallets.length > 1 && (
-                        <div className="mt-0.5 text-xs text-navy-500">
+                        <div className="mt-0.5 text-xs text-ink-500">
                           {t.wallets.linkedSince} {f.date(new Date(w.linkedAt))}
                         </div>
                       )}
@@ -107,7 +107,7 @@ export function LinkedWalletsPage() {
             </ul>
           </Card>
 
-          <Banner tone="navy" icon="shield" title={t.wallets.privacyNote} />
+          <Banner tone="ink" icon="shield" title={t.wallets.privacyNote} />
 
           <Card>
             <CardHeader title={t.wallets.sessions} subtitle={t.wallets.sessionsHint} />
@@ -120,7 +120,7 @@ export function LinkedWalletsPage() {
         <Card className="h-fit">
           <CardHeader title={t.wallets.linkNew} subtitle={t.wallets.linkNewHint} />
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-navy-500">{t.wallets.addressLabel}</span>
+            <span className="mb-1.5 block text-xs font-medium text-ink-500">{t.wallets.addressLabel}</span>
             <input
               value={candidate}
               onChange={(e) => {
@@ -144,12 +144,12 @@ export function LinkedWalletsPage() {
                   <span
                     className={cx(
                       "flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-bold",
-                      done ? "bg-brand-600 text-white" : active ? "bg-amber-500 text-navy-900" : "bg-navy-100 text-navy-500",
+                      done ? "bg-brand-600 text-white" : active ? "bg-amber-500 text-ink-900" : "bg-ink-100 text-ink-500",
                     )}
                   >
                     {done ? <Icon name="check" className="size-4" /> : n}
                   </span>
-                  <span className={cx(active ? "font-semibold text-navy-900" : "text-navy-500")}>{label}</span>
+                  <span className={cx(active ? "font-semibold text-ink-900" : "text-ink-500")}>{label}</span>
                 </li>
               );
             })}

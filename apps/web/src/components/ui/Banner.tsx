@@ -5,7 +5,7 @@ import { cx } from "./cx";
 const TONES = {
   amber: { box: "border-amber-200 bg-amber-50", icon: "text-amber-600" },
   brand: { box: "border-brand-200 bg-brand-50", icon: "text-brand-600" },
-  navy: { box: "border-navy-200 bg-navy-50", icon: "text-navy-500" },
+  ink: { box: "border-ink-200 bg-ink-50", icon: "text-ink-500" },
 } as const;
 
 interface BannerProps {
@@ -26,8 +26,8 @@ export function Banner({ tone = "amber", icon = "warning", title, children, acti
           <Icon name={icon} />
         </span>
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-navy-900">{title}</p>
-          {children && <div className="mt-1 text-sm text-navy-700">{children}</div>}
+          <p className="text-sm font-semibold text-ink-900">{title}</p>
+          {children && <div className="mt-1 text-sm text-ink-700">{children}</div>}
         </div>
       </div>
       {action && <div className="shrink-0 sm:ml-auto">{action}</div>}

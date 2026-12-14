@@ -2,9 +2,10 @@ import { LOCALES, LOCALE_LABELS, isLocale, useI18n } from "../../i18n/context";
 import { useSession } from "../../session/context";
 import { cx } from "../ui/cx";
 
-const DARK = "border-navy-700 bg-navy-800 text-white focus:border-brand-500";
+/** Style of the selectors on the light purple header. */
+const ON_HEADER = "border-brand-200 bg-white text-ink-900 focus:border-brand-600";
 
-export function LanguageSelect({ className, dark = true }: { className?: string; dark?: boolean }) {
+export function LanguageSelect({ className, onHeader = true }: { className?: string; onHeader?: boolean }) {
   const { locale, setLocale, t } = useI18n();
   return (
     <label className={cx("block", className)}>
@@ -14,7 +15,7 @@ export function LanguageSelect({ className, dark = true }: { className?: string;
         onChange={(e) => {
           if (isLocale(e.target.value)) setLocale(e.target.value);
         }}
-        className={cx("w-full py-1.5 text-sm", dark && DARK)}
+        className={cx("w-full py-1.5 text-sm", onHeader && ON_HEADER)}
       >
         {LOCALES.map((l) => (
           <option key={l} value={l}>
@@ -26,7 +27,7 @@ export function LanguageSelect({ className, dark = true }: { className?: string;
   );
 }
 
-export function ChainSelect({ className, dark = true }: { className?: string; dark?: boolean }) {
+export function ChainSelect({ className, onHeader = true }: { className?: string; onHeader?: boolean }) {
   const { chain, setChain } = useSession();
   const { t } = useI18n();
   return (
@@ -35,7 +36,7 @@ export function ChainSelect({ className, dark = true }: { className?: string; da
       <select
         value={chain}
         onChange={(e) => setChain(e.target.value === "fork" ? "fork" : "anvil")}
-        className={cx("w-full py-1.5 text-sm", dark && DARK)}
+        className={cx("w-full py-1.5 text-sm", onHeader && ON_HEADER)}
       >
         <option value="anvil">{t.chains.anvil} · 31337</option>
         <option value="fork">{t.chains.fork} · 31338</option>

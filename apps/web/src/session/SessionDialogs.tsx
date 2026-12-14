@@ -20,7 +20,7 @@ export function ConnectDialog({ open, onClose, accounts, current, onPick }: Conn
   const { t } = useI18n();
   return (
     <Modal open={open} onClose={onClose} title={t.account.chooseDemoWallet}>
-      <p className="mb-4 text-sm text-navy-500">{t.account.chooseDemoWalletHint}</p>
+      <p className="mb-4 text-sm text-ink-500">{t.account.chooseDemoWalletHint}</p>
       <ul className="flex flex-col gap-2">
         {accounts.map((a) => (
           <li key={a.address}>
@@ -29,17 +29,17 @@ export function ConnectDialog({ open, onClose, accounts, current, onPick }: Conn
               onClick={() => onPick(a.address)}
               className={cx(
                 "flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors hover:border-brand-600",
-                sameAddress(a.address, current) ? "border-brand-600 bg-brand-50" : "border-navy-100",
+                sameAddress(a.address, current) ? "border-brand-600 bg-brand-50" : "border-ink-100",
               )}
             >
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-navy-900 text-white">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ink-900 text-white">
                 <Icon name={a.role === "owner" ? "shield" : "wallet"} className="size-4" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-semibold text-navy-900">{a.label}</span>
+                <span className="block font-semibold text-ink-900">{a.label}</span>
                 <Address address={a.address} copy={false} />
               </span>
-              <Badge tone={a.role === "owner" ? "amber" : "navy"}>{a.role === "owner" ? t.account.multisigOwner : t.account.investor}</Badge>
+              <Badge tone={a.role === "owner" ? "amber" : "ink"}>{a.role === "owner" ? t.account.multisigOwner : t.account.investor}</Badge>
             </button>
           </li>
         ))}
@@ -82,12 +82,12 @@ export function SignInDialog({ open, onClose, address, chainId, onSign }: SignIn
         </>
       }
     >
-      <p className="mb-4 text-sm text-navy-700">{t.account.siweBody}</p>
-      <dl className="divide-y divide-navy-100 rounded-xl border border-navy-100 bg-navy-50 text-sm">
+      <p className="mb-4 text-sm text-ink-700">{t.account.siweBody}</p>
+      <dl className="divide-y divide-ink-100 rounded-xl border border-ink-100 bg-ink-50 text-sm">
         {rows.map(([k, v]) => (
           <div key={k} className="flex justify-between gap-4 px-4 py-2.5">
-            <dt className="text-navy-500">{k}</dt>
-            <dd className="truncate font-mono text-xs text-navy-900">{v}</dd>
+            <dt className="text-ink-500">{k}</dt>
+            <dd className="truncate font-mono text-xs text-ink-900">{v}</dd>
           </div>
         ))}
       </dl>

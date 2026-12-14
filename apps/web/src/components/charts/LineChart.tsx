@@ -66,7 +66,7 @@ export function LineChart({ series, formatValue, height = "h-64 sm:h-80", baseli
       {series.length > 1 && (
         <ul className="mb-3 flex flex-wrap gap-4 text-sm">
           {series.map((s) => (
-            <li key={s.id} className="flex items-center gap-2 text-navy-700">
+            <li key={s.id} className="flex items-center gap-2 text-ink-700">
               <span className={`size-2.5 rounded-full ${s.dot}`} />
               {s.label}
             </li>
@@ -76,8 +76,8 @@ export function LineChart({ series, formatValue, height = "h-64 sm:h-80", baseli
       <div className={`relative ${height}`}>
         <div className="pointer-events-none absolute inset-0">
           {ticks.map((v) => (
-            <div key={v} className="absolute right-0 left-0 border-t border-navy-100" style={{ top: `${(y(v) / H) * 100}%` }}>
-              <span className="absolute -top-2 right-0 text-[11px] leading-none text-navy-500 tabular-nums">{formatValue(v)}</span>
+            <div key={v} className="absolute right-0 left-0 border-t border-ink-100" style={{ top: `${(y(v) / H) * 100}%` }}>
+              <span className="absolute -top-2 right-0 text-[11px] leading-none text-ink-500 tabular-nums">{formatValue(v)}</span>
             </div>
           ))}
         </div>
@@ -90,7 +90,7 @@ export function LineChart({ series, formatValue, height = "h-64 sm:h-80", baseli
               </linearGradient>
             </defs>
             {baseline !== undefined && (
-              <line x1={0} x2={W} y1={y(baseline)} y2={y(baseline)} className="stroke-navy-300" strokeDasharray="6 6" vectorEffect="non-scaling-stroke" />
+              <line x1={0} x2={W} y1={y(baseline)} y2={y(baseline)} className="stroke-ink-300" strokeDasharray="6 6" vectorEffect="non-scaling-stroke" />
             )}
             {series.map((s, i) =>
               s.area ? <path key={`${s.id}-area`} d={`${paths[i] ?? ""}L${W},${H}L0,${H}Z`} fill={`url(#${gradientId})`} /> : null,
@@ -101,12 +101,12 @@ export function LineChart({ series, formatValue, height = "h-64 sm:h-80", baseli
           </svg>
           {hover !== null && (
             <>
-              <div className="pointer-events-none absolute top-0 bottom-0 w-px bg-navy-300" style={{ left: `${hoverLeft}%` }} />
+              <div className="pointer-events-none absolute top-0 bottom-0 w-px bg-ink-300" style={{ left: `${hoverLeft}%` }} />
               <div
-                className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-lg bg-navy-900 px-3 py-2 text-xs text-white shadow-lg"
+                className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-lg bg-ink-900 px-3 py-2 text-xs text-white shadow-lg"
                 style={hoverLeft > 60 ? { right: `${100 - hoverLeft}%`, marginRight: 8 } : { left: `${hoverLeft}%`, marginLeft: 8 }}
               >
-                <div className="mb-1 text-navy-300">{f.date(new Date(times[hover] ?? 0))}</div>
+                <div className="mb-1 text-ink-300">{f.date(new Date(times[hover] ?? 0))}</div>
                 {series.map((s) => (
                   <div key={s.id} className="flex items-center justify-between gap-3">
                     <span className="flex items-center gap-1.5">
@@ -121,7 +121,7 @@ export function LineChart({ series, formatValue, height = "h-64 sm:h-80", baseli
           )}
         </div>
       </div>
-      <div className="relative mt-2 mr-16 h-4 text-[11px] text-navy-500">
+      <div className="relative mt-2 mr-16 h-4 text-[11px] text-ink-500">
         {dateTicks.map((i, k) => (
           <span
             key={i}

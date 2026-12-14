@@ -15,7 +15,7 @@ import { useSession } from "../../session/context";
 const STATUS_TONE: Record<ProposalStatus, BadgeTone> = {
   PENDING: "amber",
   READY: "brand",
-  EXECUTED: "navy",
+  EXECUTED: "ink",
   FAILED: "loss",
 };
 
@@ -62,7 +62,7 @@ export function MultisigTab() {
         />
         <ul className="grid gap-3 sm:grid-cols-3">
           {MULTISIG_OWNERS.map((o) => (
-            <li key={o} className={cx("rounded-xl border p-3", sameAddress(o, address) ? "border-brand-600 bg-brand-50" : "border-navy-100")}>
+            <li key={o} className={cx("rounded-xl border p-3", sameAddress(o, address) ? "border-brand-600 bg-brand-50" : "border-ink-100")}>
               <div className="flex items-center justify-between gap-2">
                 <Address address={o} name={ownerLabel(o)} />
                 {sameAddress(o, address) && <Badge tone="brand">{t.common.you}</Badge>}
@@ -74,23 +74,23 @@ export function MultisigTab() {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card padded={false} className="h-fit overflow-hidden">
-          <div className="border-b border-navy-100 px-4 py-3 font-semibold sm:px-6">{t.admin.proposals}</div>
-          <ul className="divide-y divide-navy-100">
+          <div className="border-b border-ink-100 px-4 py-3 font-semibold sm:px-6">{t.admin.proposals}</div>
+          <ul className="divide-y divide-ink-100">
             {proposals.map((p) => (
               <li key={p.id}>
                 <button
                   type="button"
                   onClick={() => setSelectedId(p.id)}
-                  className={cx("flex w-full flex-col gap-1.5 px-4 py-3 text-left sm:px-6", p.id === selectedId ? "bg-brand-50" : "hover:bg-navy-50")}
+                  className={cx("flex w-full flex-col gap-1.5 px-4 py-3 text-left sm:px-6", p.id === selectedId ? "bg-brand-50" : "hover:bg-ink-50")}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs text-navy-500">#{p.id}</span>
+                    <span className="font-mono text-xs text-ink-500">#{p.id}</span>
                     <Badge tone={STATUS_TONE[p.status]}>{t.admin.proposalStatus[p.status]}</Badge>
                   </span>
-                  <span className="font-semibold text-navy-900">
+                  <span className="font-semibold text-ink-900">
                     {p.target}.{p.fn}
                   </span>
-                  <span className="flex items-center justify-between text-xs text-navy-500">
+                  <span className="flex items-center justify-between text-xs text-ink-500">
                     <span>{f.dateTime(new Date(p.createdAt))}</span>
                     <span>
                       {t.admin.confirmations}: {Math.min(p.signers.length, MULTISIG_OWNERS.length)}/{MULTISIG_THRESHOLD}
@@ -112,7 +112,7 @@ export function MultisigTab() {
           />
         ) : (
           <Card>
-            <p className="text-sm text-navy-500">{t.admin.selectProposal}</p>
+            <p className="text-sm text-ink-500">{t.admin.selectProposal}</p>
           </Card>
         )}
       </div>
@@ -151,16 +151,16 @@ function ProposalDetail({ proposal: p, address, onSign, onSubmit, onExecute }: D
         subtitle={<Address address={CONTRACTS[p.target]} />}
       />
 
-      <h3 className="mb-2 text-xs font-medium tracking-wide text-navy-500 uppercase">{t.admin.decodedCall}</h3>
-      <div className="overflow-x-auto rounded-xl border border-navy-100">
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-ink-500 uppercase">{t.admin.decodedCall}</h3>
+      <div className="overflow-x-auto rounded-xl border border-ink-100">
         <table className="w-full text-sm">
           <tbody>
             {p.args.map((a) => (
-              <tr key={a.name} className="border-b border-navy-100 last:border-0">
-                <td className="px-3 py-2 whitespace-nowrap text-navy-500">
-                  {a.name} <span className="text-xs text-navy-300">{a.type}</span>
+              <tr key={a.name} className="border-b border-ink-100 last:border-0">
+                <td className="px-3 py-2 whitespace-nowrap text-ink-500">
+                  {a.name} <span className="text-xs text-ink-300">{a.type}</span>
                 </td>
-                <td className="px-3 py-2 font-mono text-xs break-all text-navy-900">{a.value}</td>
+                <td className="px-3 py-2 font-mono text-xs break-all text-ink-900">{a.value}</td>
               </tr>
             ))}
           </tbody>
@@ -169,13 +169,13 @@ function ProposalDetail({ proposal: p, address, onSign, onSubmit, onExecute }: D
 
       <dl className="mt-4 grid gap-3 text-sm">
         <div>
-          <dt className="text-xs font-medium tracking-wide text-navy-500 uppercase">{t.admin.rawCalldata}</dt>
-          <dd className="mt-1 rounded-lg bg-navy-50 p-2 font-mono text-xs break-all text-navy-700">{shortHex(p.calldata, 24)}</dd>
+          <dt className="text-xs font-medium tracking-wide text-ink-500 uppercase">{t.admin.rawCalldata}</dt>
+          <dd className="mt-1 rounded-lg bg-ink-50 p-2 font-mono text-xs break-all text-ink-700">{shortHex(p.calldata, 24)}</dd>
         </div>
         <div>
-          <dt className="text-xs font-medium tracking-wide text-navy-500 uppercase">{t.admin.digest}</dt>
+          <dt className="text-xs font-medium tracking-wide text-ink-500 uppercase">{t.admin.digest}</dt>
           <dd className="mt-1 flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs break-all text-navy-700">{shortHex(p.digest, 16)}</span>
+            <span className="font-mono text-xs break-all text-ink-700">{shortHex(p.digest, 16)}</span>
             <Badge tone="brand">
               <Icon name="check" className="size-3" /> {t.admin.digestMatches}
             </Badge>
@@ -183,11 +183,11 @@ function ProposalDetail({ proposal: p, address, onSign, onSubmit, onExecute }: D
         </div>
       </dl>
 
-      <h3 className="mt-5 mb-2 text-xs font-medium tracking-wide text-navy-500 uppercase">
+      <h3 className="mt-5 mb-2 text-xs font-medium tracking-wide text-ink-500 uppercase">
         {t.admin.signatures} ({p.signers.length}/{MULTISIG_THRESHOLD})
       </h3>
       {p.signers.length === 0 ? (
-        <p className="text-sm text-navy-500">{t.admin.noSignatures}</p>
+        <p className="text-sm text-ink-500">{t.admin.noSignatures}</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {p.signers.map((s) => (
@@ -200,7 +200,7 @@ function ProposalDetail({ proposal: p, address, onSign, onSubmit, onExecute }: D
       )}
 
       {!done && (
-        <div className="mt-6 flex flex-col gap-3 border-t border-navy-100 pt-5">
+        <div className="mt-6 flex flex-col gap-3 border-t border-ink-100 pt-5">
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button variant="secondary" disabled={signed} onClick={onSign}>
               <Icon name="signature" className="size-4" /> {signed ? t.admin.alreadySigned : t.admin.signProposal}
@@ -250,7 +250,7 @@ function NewProposalDialog({ open, onClose }: { open: boolean; onClose: () => vo
     >
       <div className="flex flex-col gap-4">
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-navy-500">{t.admin.form.target}</span>
+          <span className="mb-1.5 block text-xs font-medium text-ink-500">{t.admin.form.target}</span>
           <select
             className="w-full"
             value={target}
@@ -268,7 +268,7 @@ function NewProposalDialog({ open, onClose }: { open: boolean; onClose: () => vo
           </select>
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-navy-500">{t.admin.form.action}</span>
+          <span className="mb-1.5 block text-xs font-medium text-ink-500">{t.admin.form.action}</span>
           <select className="w-full" value={fn} onChange={(e) => setFn(e.target.value)}>
             {PROPOSAL_ACTIONS[target].map((a) => (
               <option key={a.fn} value={a.fn}>
@@ -278,14 +278,14 @@ function NewProposalDialog({ open, onClose }: { open: boolean; onClose: () => vo
           </select>
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-navy-500">{t.admin.form.args}</span>
+          <span className="mb-1.5 block text-xs font-medium text-ink-500">{t.admin.form.args}</span>
           <textarea rows={4} className="w-full font-mono" value={args} onChange={(e) => setArgs(e.target.value)} />
-          <span className="mt-1 block text-xs text-navy-500">{t.admin.form.argsHint}</span>
+          <span className="mt-1 block text-xs text-ink-500">{t.admin.form.argsHint}</span>
         </label>
         {action && (
           <div>
-            <div className="mb-1.5 text-xs font-medium text-navy-500">{t.admin.form.preview}</div>
-            <pre className="overflow-x-auto rounded-lg bg-navy-900 p-3 text-xs text-navy-100">
+            <div className="mb-1.5 text-xs font-medium text-ink-500">{t.admin.form.preview}</div>
+            <pre className="overflow-x-auto rounded-lg bg-ink-900 p-3 text-xs text-ink-100">
               {`${target}.${action.fn}(\n${action.args.map((a, i) => `  ${a} = ${values[i]?.trim() || "…"}`).join(",\n")}\n)`}
             </pre>
           </div>

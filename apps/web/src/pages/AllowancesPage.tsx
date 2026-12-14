@@ -23,7 +23,7 @@ export function AllowancesPage() {
   const { revokeAllowances } = useDemoState();
 
   const back = (
-    <Link to="/portfolio" className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-navy-500 hover:text-brand-600">
+    <Link to="/portfolio" className="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-ink-500 hover:text-brand-600">
       <Icon name="chevronRight" className="size-4 rotate-180" /> {t.nav.portfolio}
     </Link>
   );
@@ -61,7 +61,7 @@ export function AllowancesPage() {
       key: "date",
       header: t.allowances.lastApproval,
       cell: (a) => (
-        <span className="inline-flex items-center gap-2 text-navy-500">
+        <span className="inline-flex items-center gap-2 text-ink-500">
           {f.date(new Date(a.approvedAt))}
           <a href={`#tx-${a.tx}`} className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline">
             {t.common.viewTx} <Icon name="external" className="size-3" />

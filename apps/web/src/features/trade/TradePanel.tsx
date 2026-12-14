@@ -72,7 +72,7 @@ export function TradePanel({ index }: { index: IndexInfo }) {
       />
 
       <div className="mt-5">
-        <div className="mb-1.5 flex items-center justify-between text-xs text-navy-500">
+        <div className="mb-1.5 flex items-center justify-between text-xs text-ink-500">
           <span>{side === "buy" ? t.trade.youPay : t.trade.youSell}</span>
           {session.address && (
             <button type="button" className="font-semibold text-brand-600 hover:underline" onClick={() => setAmount(String(balance))}>
@@ -92,31 +92,31 @@ export function TradePanel({ index }: { index: IndexInfo }) {
             placeholder="0.00"
             className={cx("w-full py-3 pr-24 text-xl font-semibold tabular-nums", insufficient && "border-loss-600")}
           />
-          <span className="absolute top-1/2 right-4 -translate-y-1/2 text-sm font-semibold text-navy-500">{inUnit}</span>
+          <span className="absolute top-1/2 right-4 -translate-y-1/2 text-sm font-semibold text-ink-500">{inUnit}</span>
         </label>
       </div>
 
-      <div className="my-3 flex justify-center text-navy-300">
+      <div className="my-3 flex justify-center text-ink-300">
         <Icon name="chevronDown" />
       </div>
 
-      <div className="rounded-xl bg-navy-50 p-4">
-        <div className="text-xs text-navy-500">{t.trade.youReceive}</div>
+      <div className="rounded-xl bg-ink-50 p-4">
+        <div className="text-xs text-ink-500">{t.trade.youReceive}</div>
         <div className="mt-1 flex items-baseline justify-between gap-2">
-          <span className="text-xl font-semibold text-navy-900 tabular-nums">{f.number(out, side === "buy" ? 4 : 2)}</span>
-          <span className="text-sm font-semibold text-navy-500">{outUnit}</span>
+          <span className="text-xl font-semibold text-ink-900 tabular-nums">{f.number(out, side === "buy" ? 4 : 2)}</span>
+          <span className="text-sm font-semibold text-ink-500">{outUnit}</span>
         </div>
-        <div className="mt-2 flex justify-between text-xs text-navy-500">
+        <div className="mt-2 flex justify-between text-xs text-ink-500">
           <span>{t.trade.minReceived}</span>
           <span className="tabular-nums">
             {f.number(min, side === "buy" ? 4 : 2)} {outUnit}
           </span>
         </div>
-        <div className="mt-1 text-xs text-navy-500">{t.trade.rate("USDC", f.number(index.navPerShare, 4))}</div>
+        <div className="mt-1 text-xs text-ink-500">{t.trade.rate("USDC", f.number(index.navPerShare, 4))}</div>
       </div>
 
       <div className="mt-4 flex items-center justify-between gap-3">
-        <span className="text-sm text-navy-700">{t.trade.slippage}</span>
+        <span className="text-sm text-ink-700">{t.trade.slippage}</span>
         <Segmented
           label={t.trade.slippage}
           value={slippage}
@@ -132,16 +132,16 @@ export function TradePanel({ index }: { index: IndexInfo }) {
       <label className="mt-4 flex cursor-pointer items-start gap-3">
         <input type="checkbox" checked={permit} onChange={(e) => setPermit(e.target.checked)} className="mt-0.5 size-4 accent-brand-600" />
         <span>
-          <span className="block text-sm font-semibold text-navy-900">{t.trade.usePermit}</span>
-          <span className="block text-xs text-navy-500">{t.trade.usePermitHint}</span>
+          <span className="block text-sm font-semibold text-ink-900">{t.trade.usePermit}</span>
+          <span className="block text-xs text-ink-500">{t.trade.usePermitHint}</span>
         </span>
       </label>
 
       <div className="mt-4">
-        <div className="mb-2 text-xs font-medium tracking-wide text-navy-500 uppercase">{t.trade.steps}</div>
+        <div className="mb-2 text-xs font-medium tracking-wide text-ink-500 uppercase">{t.trade.steps}</div>
         <ol className="flex flex-col gap-2">
           {steps.map((s, i) => (
-            <li key={s} className="flex items-center gap-2 text-sm text-navy-700">
+            <li key={s} className="flex items-center gap-2 text-sm text-ink-700">
               <span className="flex size-5 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">{i + 1}</span>
               {s}
             </li>
@@ -159,7 +159,7 @@ export function TradePanel({ index }: { index: IndexInfo }) {
         {cta}
       </Button>
       {notice && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-700">{t.common.demoNotice}</p>}
-      <p className="mt-3 text-xs text-navy-500">{t.trade.oracleNote}</p>
+      <p className="mt-3 text-xs text-ink-500">{t.trade.oracleNote}</p>
     </Card>
   );
 }

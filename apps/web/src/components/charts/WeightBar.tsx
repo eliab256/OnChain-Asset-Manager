@@ -5,12 +5,12 @@ export function WeightBar({ weights, labels, showLegend = true }: { weights: [nu
   const f = useFormat();
   return (
     <div>
-      <div className="flex h-2 overflow-hidden rounded-full bg-navy-100" role="img" aria-label={`${labels[0]} ${f.bps(weights[0])}, ${labels[1]} ${f.bps(weights[1])}`}>
+      <div className="flex h-2 overflow-hidden rounded-full bg-ink-100" role="img" aria-label={`${labels[0]} ${f.bps(weights[0])}, ${labels[1]} ${f.bps(weights[1])}`}>
         <div className="bg-brand-600" style={{ width: `${weights[0] / 100}%` }} />
         <div className="bg-amber-500" style={{ width: `${weights[1] / 100}%` }} />
       </div>
       {showLegend && (
-        <div className="mt-1.5 flex justify-between gap-3 text-xs whitespace-nowrap text-navy-500">
+        <div className="mt-1.5 flex justify-between gap-3 text-xs whitespace-nowrap text-ink-500">
           <span className="flex items-center gap-1">
             <span className="size-2 rounded-full bg-brand-600" />
             {labels[0]} {f.bps(weights[0])}

@@ -30,7 +30,7 @@ export function ResponsiveTable<T>({ columns, rows, rowKey, mobileTitle, rowClas
       <div className="hidden overflow-x-auto md:block">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-navy-100 text-xs tracking-wide text-navy-500 uppercase">
+            <tr className="border-b border-ink-100 text-xs tracking-wide text-ink-500 uppercase">
               {columns.map((c) => (
                 <th key={c.key} className={cx("px-3 py-2.5 font-medium whitespace-nowrap", c.align === "right" ? "text-right" : "text-left")}>
                   {c.header}
@@ -43,7 +43,7 @@ export function ResponsiveTable<T>({ columns, rows, rowKey, mobileTitle, rowClas
               <tr
                 key={rowKey(row)}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={cx("border-b border-navy-100 last:border-0", onRowClick && "cursor-pointer hover:bg-navy-50", rowClassName?.(row))}
+                className={cx("border-b border-ink-100 last:border-0", onRowClick && "cursor-pointer hover:bg-ink-50", rowClassName?.(row))}
               >
                 {columns.map((c) => (
                   <td key={c.key} className={cx("px-3 py-3 align-middle", c.align === "right" && "text-right tabular-nums")}>
@@ -62,7 +62,7 @@ export function ResponsiveTable<T>({ columns, rows, rowKey, mobileTitle, rowClas
           <li
             key={rowKey(row)}
             onClick={onRowClick ? () => onRowClick(row) : undefined}
-            className={cx("rounded-xl border border-navy-100 bg-white p-4", onRowClick && "cursor-pointer active:bg-navy-50", rowClassName?.(row))}
+            className={cx("rounded-xl border border-ink-100 bg-white p-4", onRowClick && "cursor-pointer active:bg-ink-50", rowClassName?.(row))}
           >
             {mobileTitle && <div className="mb-3">{mobileTitle(row)}</div>}
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
@@ -70,7 +70,7 @@ export function ResponsiveTable<T>({ columns, rows, rowKey, mobileTitle, rowClas
                 .filter((c) => !c.hideOnMobile)
                 .map((c) => (
                   <div key={c.key} className={cx("min-w-0", c.mobileFull && "col-span-2")}>
-                    <dt className="text-xs text-navy-500">{c.header}</dt>
+                    <dt className="text-xs text-ink-500">{c.header}</dt>
                     <dd className={cx("mt-0.5 tabular-nums", !c.mobileFull && "truncate")}>{c.cell(row)}</dd>
                   </div>
                 ))}

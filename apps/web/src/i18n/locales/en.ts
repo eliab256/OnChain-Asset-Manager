@@ -2,7 +2,6 @@
 export const en = {
   common: {
     appName: "OnChain Asset Manager",
-    appShort: "OAM",
     demoData: "Demo data",
     demoNotice: "Demo: no transaction is sent and no data is saved.",
     viewTx: "View tx",

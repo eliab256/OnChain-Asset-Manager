@@ -22,16 +22,16 @@ export function Header() {
   ];
 
   const desktopLink = ({ isActive }: { isActive: boolean }) =>
-    cx("rounded-lg px-3 py-2 text-sm font-semibold transition-colors", isActive ? "bg-navy-800 text-white" : "text-navy-300 hover:text-white");
+    cx("rounded-lg px-3 py-2 text-sm font-semibold transition-colors", isActive ? "bg-brand-200 text-brand-700" : "text-ink-700 hover:text-brand-700");
   const mobileLink = ({ isActive }: { isActive: boolean }) =>
-    cx("block rounded-lg px-3 py-3 text-base font-semibold", isActive ? "bg-navy-800 text-white" : "text-navy-200");
+    cx("block rounded-lg px-3 py-3 text-base font-semibold", isActive ? "bg-brand-200 text-brand-700" : "text-ink-700");
 
   return (
-    <header className="sticky top-0 z-30 bg-navy-900 text-white shadow-md">
+    <header className="sticky top-0 z-30 border-b border-brand-200 bg-white text-ink-900 shadow-sm">
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6">
         <button
           type="button"
-          className="-ml-2 rounded-lg p-2 text-navy-200 hover:bg-navy-800 lg:hidden"
+          className="-ml-2 rounded-lg p-2 text-ink-700 hover:bg-brand-200 lg:hidden"
           onClick={() => setMenuOpen((o) => !o)}
           aria-expanded={menuOpen}
           aria-controls="mobile-menu"
@@ -40,8 +40,8 @@ export function Header() {
           <Icon name={menuOpen ? "close" : "menu"} />
         </button>
 
-        <Link to="/" className="flex items-center gap-2 font-bold" onClick={() => setMenuOpen(false)}>
-          <span className="flex size-8 items-center justify-center rounded-lg bg-brand-600 text-xs tracking-tight">{t.common.appShort}</span>
+        <Link to="/" className="flex items-center gap-2 font-bold" aria-label={t.common.appName} onClick={() => setMenuOpen(false)}>
+          <img src="/Logo.png" alt="" className="size-12 object-contain" />
           <span className="hidden sm:inline">{t.common.appName}</span>
         </Link>
 
@@ -62,7 +62,7 @@ export function Header() {
       </div>
 
       {menuOpen && (
-        <div id="mobile-menu" className="border-t border-navy-800 px-4 pt-2 pb-4 lg:hidden">
+        <div id="mobile-menu" className="border-t border-brand-200 px-4 pt-2 pb-4 lg:hidden">
           <nav className="flex flex-col">
             {links.map((l) => (
               <NavLink key={l.to} to={l.to} end={l.end} className={mobileLink} onClick={() => setMenuOpen(false)}>
@@ -72,11 +72,11 @@ export function Header() {
           </nav>
           <div className="mt-3 grid grid-cols-2 gap-3 md:hidden">
             <div>
-              <div className="mb-1 text-xs text-navy-300">{t.nav.network}</div>
+              <div className="mb-1 text-xs text-ink-500">{t.nav.network}</div>
               <ChainSelect />
             </div>
             <div>
-              <div className="mb-1 text-xs text-navy-300">{t.nav.language}</div>
+              <div className="mb-1 text-xs text-ink-500">{t.nav.language}</div>
               <LanguageSelect />
             </div>
           </div>
