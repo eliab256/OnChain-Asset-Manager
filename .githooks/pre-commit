@@ -2,7 +2,7 @@
 # Blocks the commit when a change to contracts/src/ altered the ABIs and the regenerated
 # packages/abi/src/generated.ts is not staged, or deployments/ changed without
 # the regenerated packages/abi/src/deployments.generated.ts, or apps/api/src changed without the regenerated
-# apps/api/openapi.json. Also checks formatting for Solidity
+# apps/api/openapi.json, or apps/api/openapi.json without the front-end's regenerated API types. Also checks formatting for Solidity
 # files before allowing the commit. Enable once per clone with:
 #   git config core.hooksPath .githooks
 set -euo pipefail
@@ -15,6 +15,12 @@ fi
 # regenerated apps/api/openapi.json is blocked, like the ABIs above. deployments/ too: the chainId enum comes from it.
 if git diff --cached --name-only | grep -qE '^(apps/api/src/|apps/api/openapi\.json|deployments/)'; then
     apps/api/check-openapi.sh
+fi
+
+# The front-end's API types are generated from apps/api/openapi.json: a new OpenAPI document without the regenerated
+# apps/web/src/api/schema.generated.ts is blocked too.
+if git diff --cached --name-only | grep -qE '^(apps/api/openapi\.json|apps/web/src/api/schema\.generated\.ts|apps/web/scripts/generate-api-types\.ts)'; then
+    apps/web/check-api-types.sh
 fi
 
 if git diff --cached --name-only | grep -qE '\.(sol)$'; then

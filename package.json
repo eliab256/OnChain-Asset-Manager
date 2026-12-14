@@ -11,7 +11,8 @@
     "check-abi": "packages/abi/check-abi.sh",
     "lint": "oxlint",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "check-openapi": "apps/api/check-openapi.sh"
+    "check-openapi": "apps/api/check-openapi.sh",
+    "check-api-types": "apps/web/check-api-types.sh"
   },
   "devDependencies": {
     "oxlint": "^1.91.0",

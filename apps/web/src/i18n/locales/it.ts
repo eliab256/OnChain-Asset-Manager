@@ -62,6 +62,13 @@ export const it: Messages = {
     signMessage: "Firma il messaggio",
     openAllowances: (n: number) => (n === 1 ? "1 autorizzazione aperta" : `${n} autorizzazioni aperte`),
   },
+  status: {
+    behindTitle: "Dati in ritardo sulla chain",
+    behindBody: (blocks: number) =>
+      `L'indexer è indietro di ${blocks} blocchi: storico, posizioni e notifiche potrebbero non includere le ultime transazioni.`,
+    stoppedTitle: "Dati non aggiornati",
+    stoppedBody: (since: string) => `L'indexer non dà segni di vita dal ${since}: le nuove transazioni potrebbero non comparire.`,
+  },
   footer: {
     disclaimer: "Progetto didattico. I contratti non sono auditati e non sono pensati per mainnet.",
     prices: "Prezzi da Chainlink Data Feeds.",

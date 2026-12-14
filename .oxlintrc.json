@@ -18,6 +18,7 @@
     "coverage/",
     "packages/abi/src/generated.ts",
     "packages/db/src/generated/",
+    "apps/web/src/api/schema.generated.ts",
     "indexerEx/"
   ],
   "rules": {

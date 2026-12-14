@@ -1,8 +1,9 @@
 import { lightTheme, RainbowKitProvider, type Locale as RainbowLocale } from "@rainbow-me/rainbowkit";
 import "@rainbow-me/rainbowkit/styles.css";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { WagmiProvider } from "wagmi";
+import { createQueryClient } from "../api/queryClient";
 import { useI18n } from "../i18n/context";
 import type { Locale } from "../i18n/context";
 import { anvilChain } from "./chains";
@@ -16,7 +17,7 @@ const theme = lightTheme({ accentColor: "#7050a8", borderRadius: "medium" });
 
 export function WalletProvider({ children }: { children: ReactNode }) {
   const { locale } = useI18n();
-  const [queryClient] = useState(() => new QueryClient());
+  const [queryClient] = useState(createQueryClient);
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>

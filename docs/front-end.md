@@ -95,8 +95,18 @@ A `/compare` page requested by the user: you pick an Index, an asset (BTC, ETH, 
 - Both series start at 100 at the beginning of the period, so returns are compared instead of prices.
 - Table with return, annualized volatility (over 365 days, because crypto trades every day), maximum drawdown, best and worst day, plus return difference and correlation of daily returns.
 - The selection lives in the URL parameters (`?index=…&asset=…&period=…`), so a comparison can be shared with a link. An Index's detail page has a "Compare with an asset" button that opens the page with the Index's first asset.
-- Asset history will come from CoinMarketCap. The source isn't settled in detail yet (called from the API or from the indexer, cache, plan limits), so for now the page uses generated series.
+- Asset history comes from `getAssetPriceHistory`, the Chainlink prices already indexed in `PricePoint` (decided on 2026-12-14). CoinMarketCap was the first idea and is set aside for now. Until the page is wired to the API it uses generated series.
 
 ## Visibility of the admin page (2026-11-25)
 
 Only someone who has signed in (SIWE) with one of the MultiSig owner addresses sees the admin page. For everyone else the link isn't there and `/admin` answers with the ordinary 404, like a page that doesn't exist. Is a connected wallet without sign-in enough? No: you need the session, because the page will show the collected signatures, which are backend data. This only hides the interface: anyone who calls the contracts or the API without being an owner gets rejected there.
+
+## Buying shares: permit first (2026-12-14)
+
+The buy flow uses `permit` by default: the user signs the USDC permit and the purchase goes out in a single transaction. `approve` followed by the purchase is the second option, for wallets that don't sign typed data or for users who prefer an explicit allowance.
+
+## API types (2026-12-14)
+
+The front-end's API types are generated from `apps/api/openapi.json`, and calls go through `openapi-fetch`, rather than zod schemas rewritten in the front-end. The OpenAPI document is already generated from the API's zod schemas and checked in the pre-commit, so the contract has a single source; the backend already validates its responses, so a second validation in the browser would only add weight. `bigint` and decimal values arrive as strings and are converted in one place, `apps/web/src/api/units.ts`, because the unit depends on the field.
+
+The generator is our own script (`apps/web/scripts/generate-api-types.ts`) rather than `openapi-typescript`, because that tool builds its output with the TypeScript compiler's JavaScript API, which TypeScript 7 (the repo's compiler) no longer has. It writes the same `paths` / `components` shape `openapi-fetch` expects, handles only the JSON Schema keywords the API's zod schemas produce, and fails on any other one. The generated file is committed; `npm run check-api-types` and the pre-commit hook block a new `openapi.json` without regenerated types.

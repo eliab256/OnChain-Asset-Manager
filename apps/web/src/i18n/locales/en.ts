@@ -61,6 +61,13 @@ export const en = {
     signMessage: "Sign message",
     openAllowances: (n: number) => (n === 1 ? "1 open allowance" : `${n} open allowances`),
   },
+  status: {
+    behindTitle: "Data behind the chain",
+    behindBody: (blocks: number) =>
+      `The indexer is ${blocks} blocks behind: history, positions and notifications may miss the latest transactions.`,
+    stoppedTitle: "Data not updating",
+    stoppedBody: (since: string) => `The indexer hasn't reported since ${since}: new transactions may not show up.`,
+  },
   footer: {
     disclaimer: "Educational project. Contracts are not audited and not meant for mainnet.",
     prices: "Prices from Chainlink Data Feeds.",
