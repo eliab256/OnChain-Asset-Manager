@@ -1,11 +1,11 @@
 import { useId, useMemo, useState, type PointerEvent } from "react";
 import { useFormat } from "../../lib/format";
-import type { PricePoint } from "../../mock/market";
+import type { ChartPoint } from "../../features/indexes/navSeries";
 
 export interface Series {
   id: string;
   label: string;
-  points: PricePoint[];
+  points: ChartPoint[];
   /** Stroke colour class, e.g. "stroke-brand-600". */
   stroke: string;
   /** Matching dot colour for legend and tooltip, e.g. "bg-brand-600". */
@@ -20,6 +20,8 @@ interface Props {
   height?: string;
   /** Shows a dashed line at this value (for example 100 for rebased series). */
   baseline?: number;
+  /** Smallest value range the vertical axis covers, centred on the data: a tiny move stays flat instead of filling the chart. */
+  minSpan?: number;
 }
 
 const W = 1000;
@@ -30,33 +32,55 @@ const PAD = 12;
  * Responsive SVG line chart. The SVG stretches to the container; axis labels and the
  * tooltip are HTML, so text never gets distorted.
  */
-export function LineChart({ series, formatValue, height = "h-64 sm:h-80", baseline }: Props) {
+export function LineChart({ series, formatValue, height = "h-64 sm:h-80", baseline, minSpan = 0 }: Props) {
   const f = useFormat();
   const gradientId = useId();
   const [hover, setHover] = useState<number | null>(null);
 
-  const { min, max, length, times } = useMemo(() => {
+  const { min, max, length, times, tMin, tSpan } = useMemo(() => {
     const values = series.flatMap((s) => s.points.map((p) => p.v));
     if (baseline !== undefined) values.push(baseline);
-    const lo = Math.min(...values);
-    const hi = Math.max(...values);
+    let lo = Math.min(...values);
+    let hi = Math.max(...values);
+    if (hi - lo < minSpan) {
+      const mid = (hi + lo) / 2;
+      lo = mid - minSpan / 2;
+      hi = mid + minSpan / 2;
+    }
     const pad = (hi - lo) * 0.08 || 1;
     const first = series[0]?.points ?? [];
-    return { min: lo - pad, max: hi + pad, length: first.length, times: first.map((p) => p.t) };
-  }, [series, baseline]);
+    const start = first[0]?.t ?? 0;
+    return {
+      min: lo - pad,
+      max: hi + pad,
+      length: first.length,
+      times: first.map((p) => p.t),
+      tMin: start,
+      tSpan: (first.at(-1)?.t ?? start) - start,
+    };
+  }, [series, baseline, minSpan]);
 
-  const x = (i: number) => (length <= 1 ? 0 : (i / (length - 1)) * W);
+  // x by time, not by position: on-chain series have points only where something happened, unevenly spaced.
+  const xAt = (t: number) => (tSpan <= 0 ? 0 : ((t - tMin) / tSpan) * W);
+  const x = (i: number) => xAt(times[i] ?? tMin);
   const y = (v: number) => PAD + (1 - (v - min) / (max - min)) * (H - 2 * PAD);
 
-  const paths = series.map((s) => s.points.map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(""));
+  const paths = series.map((s) => s.points.map((p, i) => `${i === 0 ? "M" : "L"}${xAt(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(""));
 
   const ticks = [0, 1, 2, 3].map((k) => min + ((max - min) * (k + 0.5)) / 4);
-  const dateTicks = length > 1 ? [0, 1, 2, 3].map((k) => Math.round((k / 3) * (length - 1))) : [];
+  // Four dates evenly spaced in time (keys by position: two ticks can show the same day).
+  const dateTicks = length > 1 && tSpan > 0 ? [0, 1, 2, 3].map((k) => tMin + (k / 3) * tSpan) : [];
 
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    setHover(Math.round(ratio * (length - 1)));
+    // Nearest point in time to the pointer.
+    const target = tMin + ratio * tSpan;
+    let best = 0;
+    times.forEach((t, i) => {
+      if (Math.abs(t - target) < Math.abs((times[best] ?? 0) - target)) best = i;
+    });
+    setHover(length > 0 ? best : null);
   };
 
   const hoverLeft = hover === null ? 0 : (x(hover) / W) * 100;
@@ -122,13 +146,13 @@ export function LineChart({ series, formatValue, height = "h-64 sm:h-80", baseli
         </div>
       </div>
       <div className="relative mt-2 mr-16 h-4 text-[11px] text-ink-500">
-        {dateTicks.map((i, k) => (
+        {dateTicks.map((t, k) => (
           <span
-            key={i}
+            key={k}
             className="absolute"
-            style={k === 0 ? { left: 0 } : k === dateTicks.length - 1 ? { right: 0 } : { left: `${(x(i) / W) * 100}%`, transform: "translateX(-50%)" }}
+            style={k === 0 ? { left: 0 } : k === dateTicks.length - 1 ? { right: 0 } : { left: `${(xAt(t) / W) * 100}%`, transform: "translateX(-50%)" }}
           >
-            {f.shortDate(new Date(times[i] ?? 0))}
+            {f.shortDate(new Date(t))}
           </span>
         ))}
       </div>

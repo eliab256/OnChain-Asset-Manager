@@ -109,6 +109,14 @@ The buy flow uses `permit` by default: the user signs the USDC permit and the pu
 
 A chain appears in the app when three things hold: it has a deployment (`deployments/<chainId>.json`, through `@oam/abi`), the front-end has a definition for it (`apps/web/src/wallet/chains.ts`: anvil and the fork, mainnet and Sepolia from `viem/chains`), and `VITE_RPC_URL_<chainId>` is set. There is no fallback RPC, not even localhost: the repo commits the local deployments, and without this rule a production build would offer anvil. The first chain on a visit is `VITE_DEFAULT_CHAIN_ID` when served, otherwise the first served one. The anvil test wallets exist only on the local chains. A chain the front-end serves but the API doesn't index shows a notice: balances and trades work, history doesn't.
 
+## Index pages (2026-12-15)
+
+- **Periods end at chain time.** The price chart (7d, 30d, 90d, 1y) and the 24h change use the latest block's timestamp as "now", not the browser clock: on a local chain the two can be days apart. Hourly points up to 30 days, daily beyond, so a series stays under the API's 1,000 points.
+- **The chart is scaled by time.** On-chain series have points only where something happened; spacing them by position would draw unevenly spaced days as even.
+- **Tiny moves stay flat.** The vertical axis covers at least 0.2% of the price, so fees moving the price by fractions of a cent don't look like a spike; a change that rounds to 0.00% is shown as neutral, not as a gain.
+- **The fee is per trade.** `feePercentage` is charged on every buy and sell, not a yearly management fee.
+- **Header figures** are the sum of the Indexes (a wallet in two Indexes counts twice in holders) and a 30-day volume over the API's default period, which ends at the last indexed block: a 24h figure would need a clock.
+
 ## Trading: rules that hold on a real chain (2026-12-14)
 
 The buy and sell panel is written for a production chain, not for anvil:

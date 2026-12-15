@@ -10,6 +10,7 @@ import { Segmented } from "../../components/ui/Tabs";
 import { cx } from "../../components/ui/cx";
 import { useI18n } from "../../i18n/context";
 import { useProtocolAddresses } from "../../lib/contracts";
+import { txUrl } from "../../lib/explorer";
 import { useFormat } from "../../lib/format";
 import { useSession } from "../../session/context";
 import { servedChain } from "../../wallet/chains";
@@ -324,12 +325,12 @@ function ProgressMessage({ progress, onRetryWithApprove }: { progress: TradeProg
 }
 
 function TxHash({ hash }: { hash: string }) {
-  const { chain } = useAccount();
+  const { chainId } = useSession();
   const { t } = useI18n();
-  const explorer = chain?.blockExplorers?.default.url;
+  const url = txUrl(chainId, hash);
   const short = `${hash.slice(0, 10)}…${hash.slice(-6)}`;
-  return explorer ? (
-    <a href={`${explorer}/tx/${hash}`} target="_blank" rel="noreferrer" className="ml-1 font-semibold underline">
+  return url ? (
+    <a href={url} target="_blank" rel="noreferrer" className="ml-1 font-semibold underline">
       {t.common.viewTx}
     </a>
   ) : (

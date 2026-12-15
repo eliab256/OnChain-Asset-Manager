@@ -243,3 +243,8 @@ export function findIndex(address: string | undefined): IndexInfo | undefined {
 export function pairLabel(index: IndexInfo): string {
   return `${ASSETS[index.assets[0]].ticker} / ${ASSETS[index.assets[1]].ticker}`;
 }
+
+/** Tickers of a demo index's assets, for AssetPair. */
+export function assetSymbols(index: IndexInfo): [string, string] {
+  return [ASSETS[index.assets[0]].ticker, ASSETS[index.assets[1]].ticker];
+}

@@ -24,6 +24,9 @@ function makeFormatters(locale: Locale) {
 
   return {
     usd: (v: number) => usd.format(v),
+    /** USD with a fixed number of decimals, for prices that move by fractions of a cent. */
+    usdPrecise: (v: number, digits: number) =>
+      new Intl.NumberFormat(tag, { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v),
     usdCompact: (v: number) => usdCompact.format(v),
     number: (v: number, digits = 2) =>
       new Intl.NumberFormat(tag, { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(v),

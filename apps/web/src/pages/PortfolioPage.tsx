@@ -14,6 +14,7 @@ import { useOpenAllowances, usePendingTransfers, usePositions, useWalletGroup } 
 import { useI18n } from "../i18n/context";
 import { useFormat } from "../lib/format";
 import { DEMO_ACCOUNTS, pendingTransfersOf, sameAddress, type PendingTransfer, type Position } from "../mock/accounts";
+import { assetSymbols } from "../mock/market";
 import { useDemoState } from "../session/demo-state";
 import { useSession } from "../session/context";
 
@@ -83,7 +84,7 @@ export function PortfolioPage() {
       hideOnMobile: true,
       cell: (r) => (
         <Link to={`/index/${r.index.address}`} className="flex items-center gap-2 font-semibold text-ink-900 hover:text-brand-600">
-          <AssetPair index={r.index} size="sm" />
+          <AssetPair symbols={assetSymbols(r.index)} size="sm" />
           {r.index.symbol}
         </Link>
       ),
@@ -204,7 +205,7 @@ export function PortfolioPage() {
               rowKey={(r) => `${r.wallet}-${r.index.address}`}
               mobileTitle={(r) => (
                 <Link to={`/index/${r.index.address}`} className="flex items-center gap-2 font-semibold">
-                  <AssetPair index={r.index} size="sm" /> {r.index.name}
+                  <AssetPair symbols={assetSymbols(r.index)} size="sm" /> {r.index.name}
                 </Link>
               )}
             />
