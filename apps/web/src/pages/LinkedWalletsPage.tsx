@@ -111,7 +111,7 @@ export function LinkedWalletsPage() {
 
           <Card>
             <CardHeader title={t.wallets.sessions} subtitle={t.wallets.sessionsHint} />
-            <Button variant="secondary" onClick={session.signOut}>
+            <Button variant="secondary" onClick={() => void session.signOutAll()}>
               <Icon name="logout" className="size-4" /> {t.account.signOutAll}
             </Button>
           </Card>

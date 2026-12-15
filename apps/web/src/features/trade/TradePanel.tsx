@@ -94,6 +94,11 @@ export function TradePanel({ index }: { index: Address }) {
     cta = t.trade.connectToTrade;
     onClick = session.openConnect;
     disabled = false;
+  } else if (session.signInRequired && !session.signedIn) {
+    // Signing in is part of connecting (RainbowKit's authentication): a wallet that hasn't signed doesn't trade.
+    cta = t.trade.signInToTrade;
+    onClick = session.openSignIn;
+    disabled = false;
   } else if (wrongChain) {
     cta = t.trade.switchNetwork(targetChainName);
     onClick = () => switchChain({ chainId });

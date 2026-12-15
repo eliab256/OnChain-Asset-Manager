@@ -1,8 +1,8 @@
 import { createContext, useContext } from "react";
 
 /**
- * Wallet session. The connection comes from wagmi and RainbowKit; the SIWE sign-in (`signedIn`)
- * is still simulated until the API is wired in phase 6.
+ * Wallet session. The connection comes from wagmi and RainbowKit, the sign-in (`signedIn`) from SIWE and the API's
+ * session cookie (src/session/siwe.tsx); a session covers the whole group of linked wallets.
  */
 export interface SessionValue {
   address: string | null;
@@ -12,14 +12,17 @@ export interface SessionValue {
   /** Signed in with one of the MultiSig owners: the only case where the admin page exists. */
   isAdmin: boolean;
   disconnect: () => void;
-  signIn: () => void;
-  signOut: () => void;
+  /** True when connecting asks for a sign-in (the API answers); false while it is unreachable. */
+  signInRequired: boolean;
+  signOut: () => Promise<void>;
+  /** Ends every session of the signer, on every device. */
+  signOutAll: () => Promise<void>;
   setChain: (chainId: number) => void;
   /** Opens the RainbowKit connect modal (no-op while a wallet is connected). */
   openConnect: () => void;
   /** Disconnects the current wallet and opens the connect modal. */
   changeWallet: () => void;
-  /** Opens the SIWE sign-in dialog. */
+  /** Opens RainbowKit's sign-in (the connect modal shows it while the wallet isn't signed in). */
   openSignIn: () => void;
 }
 

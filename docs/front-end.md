@@ -45,6 +45,15 @@ The app has no accounts, emails or passwords: the user is their wallet. Until no
 4. From then on personal requests go through with the cookie, with no further signatures.
 5. Disconnection, or switching the wallet to an account outside the session's group: the personal parts ask for a new signature for the new account (see "Wallet switch" below). A wallet in the same group keeps using the session.
 
+### How RainbowKit's provider behaves (2026-12-15)
+
+Implemented in `apps/web/src/session/siwe.tsx`. With `RainbowKitAuthenticationProvider`, RainbowKit asks for the signature right after the wallet connects, and cancelling it disconnects the wallet: signing in is part of connecting. This was a choice made knowing that it changes two points below: a wallet that hasn't signed in doesn't trade (the panel shows "Sign in to trade"), and the "connected but not signed in" state remains only after a reload or a sign-out, with a "Sign in" button that reopens RainbowKit's prompt.
+
+- **Status** comes from the API: `getSession` plus `getLinkedWallets`. "Authenticated" when the session's group holds the connected wallet, so a wallet of the same group keeps the session without a new signature.
+- **Account switch**: RainbowKit calls the adapter's `signOut` on every account change, not only on disconnect. The adapter ends the server session only when the wallet is really disconnected; after a switch the status is recomputed (same group: still signed in; other wallet: asked to sign in, and the new login revokes the old session on the API).
+- **API unreachable**: authentication is turned off (`enabled={false}`) while `getSession` fails with no answer, so the wallet connects without a signature and on-chain actions keep working; nobody could sign in anyway.
+- **Message**: `domain` and `uri` from `window.location` (the API compares them with `FRONTEND_ORIGIN`), `chainId` of the wallet, the API's nonce, `expirationTime` 10 minutes after `issuedAt` (browser time: the API checks them against its own clock).
+
 ### What requires login
 
 - **Without login**: list and detail of the Indexes, charts, statistics, balances, trades and transfers of an address (they're chain data).

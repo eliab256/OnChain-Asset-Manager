@@ -116,7 +116,7 @@ export function AccountMenu() {
                 type="button"
                 onClick={() => {
                   close();
-                  session.signOut();
+                  void session.signOut();
                 }}
                 className={`${itemClass} w-full`}
               >

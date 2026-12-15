@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { WagmiProvider } from "wagmi";
 import { createQueryClient } from "../api/queryClient";
 import { useI18n } from "../i18n/context";
+import { SiweProvider } from "../session/siwe";
 import type { Locale } from "../i18n/context";
 import { DEFAULT_CHAIN_ID } from "./chains";
 import { wagmiConfig } from "./config";
@@ -21,9 +22,11 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <RainbowKitProvider theme={theme} locale={RAINBOW_LOCALE[locale]} initialChain={DEFAULT_CHAIN_ID} appInfo={{ appName: "OnChain Asset Manager" }}>
-          {children}
-        </RainbowKitProvider>
+        <SiweProvider>
+          <RainbowKitProvider theme={theme} locale={RAINBOW_LOCALE[locale]} initialChain={DEFAULT_CHAIN_ID} appInfo={{ appName: "OnChain Asset Manager" }}>
+            {children}
+          </RainbowKitProvider>
+        </SiweProvider>
       </QueryClientProvider>
     </WagmiProvider>
   );
