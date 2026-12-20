@@ -18,6 +18,7 @@ lcov.info
 apps/indexer/dist/
 apps/web/dist/
 apps/web/dist-dev/
+apps/web/deploy/generated/
 apps/web/test-results/
 apps/web/playwright-report/
 apps/web/test-results/

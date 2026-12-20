@@ -1,6 +1,8 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
+import { securityHeadersPlugin } from "./deploy/headersPlugin";
+import { securityHeaders } from "./deploy/securityHeaders";
 
 /**
  * Libraries loaded at startup, each in its own chunk: they change far less often than the app, so a new deploy
@@ -16,8 +18,13 @@ const VENDOR_CHUNKS: [RegExp, string][] = [
 ];
 
 // https://vite.dev/config/
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, import.meta.dirname, "VITE_");
+  return {
+  // The security headers read the same VITE_* variables as the bundle of this mode (deploy/headersPlugin.ts).
+  plugins: [react(), tailwindcss(), securityHeadersPlugin(env)],
+  // `vite preview` serves the build with the headers a host would send, so e2e/csp.e2e.ts tests the real policy.
+  preview: { headers: securityHeaders(env, { reportOnly: process.env.CSP_REPORT_ONLY === "true" }) },
   build: {
     rollupOptions: {
       output: {
@@ -29,4 +36,5 @@ export default defineConfig({
       },
     },
   },
+};
 });

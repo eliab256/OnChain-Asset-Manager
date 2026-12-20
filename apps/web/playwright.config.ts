@@ -13,10 +13,21 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   reporter: "list",
   use: {
-    baseURL: process.env.E2E_BASE_URL ?? "http://localhost:5173",
     // The system Chrome: no browser download for the project.
     channel: "chrome",
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
+  },
+  projects: [
+    // The app in development mode with the anvil test wallets (make start).
+    { name: "dev", testIgnore: "**/csp.e2e.ts", use: { baseURL: process.env.E2E_BASE_URL ?? "http://localhost:5173" } },
+    // The production build behind its security headers (vite preview, started below).
+    { name: "production", testMatch: "**/csp.e2e.ts", use: { baseURL: "http://localhost:4173" } },
+  ],
+  webServer: {
+    command: "npm run build && npx vite preview --port 4173 --strictPort",
+    url: "http://localhost:4173",
+    reuseExistingServer: true,
+    timeout: 180_000,
   },
 });
