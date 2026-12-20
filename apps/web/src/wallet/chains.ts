@@ -22,7 +22,7 @@ export const LOCAL_CHAIN_IDS: readonly number[] = [anvilChain.id, forkChain.id];
 const DEFINITIONS: readonly Chain[] = [anvilChain, forkChain, mainnet, sepolia];
 
 function rpcUrl(chainId: number): string | undefined {
-  const value = (import.meta.env as Record<string, string | undefined>)[`VITE_RPC_URL_${chainId}`];
+  const value = import.meta.env[`VITE_RPC_URL_${chainId}`];
   return value?.trim() || undefined;
 }
 

@@ -34,8 +34,9 @@ function rpcChains(env: Record<string, string | undefined>): number[] {
 
 /**
  * A build that serves a public chain (any RPC outside anvil and the fork) is for a public HTTPS site: the API and
- * every RPC must be https:// (wss:// for a socket). An http:// origin would be blocked as mixed content, and a local
- * RPC left in the configuration would end up in the policy. Fails the build with the variable to fix.
+ * every RPC must be https:// (wss:// for a socket), the anvil test wallets must be off and the default chain must be
+ * one the build serves. An http:// origin would be blocked as mixed content, a local RPC left in the configuration
+ * would end up in the policy. Fails the build with the variable to fix (apps/web/.env.example lists them all).
  */
 export function assertPublicReady(env: Record<string, string | undefined>): void {
   if (!rpcChains(env).some((id) => !LOCAL_CHAIN_IDS.includes(id))) return;
@@ -49,6 +50,14 @@ export function assertPublicReady(env: Record<string, string | undefined>): void
       `This build serves a public chain, so every endpoint must be https:// (or wss://): fix ${insecure.join(", ")}. ` +
         "Leave the local chains (VITE_RPC_URL_31337, VITE_RPC_URL_31338) out of a public build.",
     );
+  }
+  // The anvil test wallets sign through the node: in a public bundle they would only be dead code and a leak.
+  if (env.VITE_DEV_WALLETS === "true") {
+    throw new Error("This build serves a public chain: set VITE_DEV_WALLETS=false (the anvil test wallets are for local chains only).");
+  }
+  const defaultChain = Number(env.VITE_DEFAULT_CHAIN_ID);
+  if (env.VITE_DEFAULT_CHAIN_ID && !rpcChains(env).includes(defaultChain)) {
+    throw new Error(`VITE_DEFAULT_CHAIN_ID=${env.VITE_DEFAULT_CHAIN_ID} has no VITE_RPC_URL_${env.VITE_DEFAULT_CHAIN_ID}: set it to a chain this build serves.`);
   }
 }
 

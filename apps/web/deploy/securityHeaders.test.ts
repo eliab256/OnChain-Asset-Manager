@@ -79,6 +79,15 @@ describe("assertPublicReady", () => {
     ).toThrow("VITE_RPC_URL_31337");
   });
 
+  it("refuses the anvil test wallets and a default chain the build doesn't serve", () => {
+    const pub = { VITE_API_URL: "https://api.example.com", VITE_RPC_URL_11155111: "https://s.example.org" };
+    expect(() => assertPublicReady({ ...pub, VITE_DEV_WALLETS: "true" })).toThrow("VITE_DEV_WALLETS=false");
+    expect(() => assertPublicReady({ ...pub, VITE_DEFAULT_CHAIN_ID: "31337" })).toThrow("VITE_DEFAULT_CHAIN_ID=31337");
+    expect(() => assertPublicReady({ ...pub, VITE_DEV_WALLETS: "false", VITE_DEFAULT_CHAIN_ID: "11155111" })).not.toThrow();
+    // A local build keeps both.
+    expect(() => assertPublicReady({ VITE_RPC_URL_31337: "http://127.0.0.1:8545", VITE_DEV_WALLETS: "true", VITE_DEFAULT_CHAIN_ID: "31337" })).not.toThrow();
+  });
+
   it("knows the same local chains as the app", async () => {
     // chains.ts refuses to load without a served chain: give it one.
     vi.stubEnv("VITE_RPC_URL_31337", "http://127.0.0.1:8545");
