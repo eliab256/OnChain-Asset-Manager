@@ -94,6 +94,10 @@ export function TradePanel({ index }: { index: Address }) {
     cta = t.trade.connectToTrade;
     onClick = session.openConnect;
     disabled = false;
+  } else if (session.signInPending) {
+    // Session still loading (or the API busy): neither trade nor ask for a signature yet.
+    cta = t.common.loading;
+    disabled = true;
   } else if (session.signInRequired && !session.signedIn) {
     // Signing in is part of connecting (RainbowKit's authentication): a wallet that hasn't signed doesn't trade.
     cta = t.trade.signInToTrade;

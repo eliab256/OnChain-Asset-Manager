@@ -185,7 +185,7 @@ export function PortfolioPage() {
             {t.portfolio.allowanceBannerHint}
           </Banner>
         )}
-        {!session.signedIn && session.signInRequired && (
+        {!session.signedIn && !session.signInPending && session.signInRequired && (
           <Banner
             tone="brand"
             icon="signature"

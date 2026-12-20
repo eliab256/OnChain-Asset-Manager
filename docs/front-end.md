@@ -170,6 +170,13 @@ The buy and sell panel is written for a production chain, not for anvil:
 - **Playwright** (`npm run test:e2e --workspace @oam/web`, `apps/web/e2e/*.e2e.ts`) against the stack of `make start`, with the system Chrome (no browser download) and one worker, because the tests share one chain. The first test buys shares with an anvil test wallet: RainbowKit, SIWE, permit, receipt, indexer, and the balance the API reports.
 - **Bundle check** (`npm run check-bundle --workspace @oam/web`): builds in development mode and requires the dev wallet markers to be there (so a renamed label can't make the check pass silently), then builds for production and fails if any of them is in `dist/`. The markers are the wallets' labels and group name, not addresses: the local deployments, owners included, are in every bundle through `@oam/abi` as deploy data.
 
+## A busy API is not a signed-out user (2026-12-20)
+
+Found by the layout test: sixty pages in a row pass the API's 300 requests per minute, and a 429 on `/v1/session` made the app show a signed-in owner as signed out (the admin page became a 404, RainbowKit would ask for a new signature). Now:
+
+- a busy API (429, 503) on `/v1/session` or `/v1/me/wallets` keeps the status "loading" and the read is retried at the pace of `Retry-After`, up to ten times (`src/session/siweStatus.ts`); a session already known stays while a refetch is rate limited; only an unreachable API turns authentication off, as before;
+- while the wallet reconnects after a reload or the session loads (`signInPending`), the header, the portfolio and the trade panel don't ask to sign in, and `/admin` shows "loading" instead of flashing the 404.
+
 ## API types (2026-12-14)
 
 The front-end's API types are generated from `apps/api/openapi.json`, and calls go through `openapi-fetch`, rather than zod schemas rewritten in the front-end. The OpenAPI document is already generated from the API's zod schemas and checked in the pre-commit, so the contract has a single source; the backend already validates its responses, so a second validation in the browser would only add weight. `bigint` and decimal values arrive as strings and are converted in one place, `apps/web/src/api/units.ts`, because the unit depends on the field.

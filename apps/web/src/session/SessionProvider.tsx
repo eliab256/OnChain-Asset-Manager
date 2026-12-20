@@ -58,8 +58,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const chainId = isServedChain(account.chainId) ? account.chainId : state.chainId;
   const signedIn = address !== null && siwe.status === "authenticated";
   // Owners from the chain of the session: the admin page follows the deployment, not a list in the code.
-  const { owners } = useMultisigOwners(chainId);
+  const { owners, isPending: ownersPending } = useMultisigOwners(chainId);
   const owner = isOwner(owners, address);
+  // After a reload wagmi reconnects the last wallet: until then the address is null but a session may well exist.
+  const reconnecting = account.isReconnecting || account.isConnecting;
+  const signInPending = reconnecting || (address !== null && siwe.status === "loading");
 
   const disconnect = useCallback(() => wagmiDisconnect(), [wagmiDisconnect]);
   const setChain = useCallback(
@@ -83,6 +86,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       chainId,
       isAdmin: signedIn && owner,
       isOwner: owner,
+      signInPending,
+      isAdminPending: signInPending || (address !== null && ownersPending),
       signInRequired: siwe.enabled,
       disconnect,
       signOut: siwe.logout,
@@ -92,7 +97,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       changeWallet,
       openSignIn: openConnect,
     }),
-    [address, signedIn, owner, chainId, siwe.enabled, siwe.logout, siwe.logoutAll, disconnect, setChain, openConnect, changeWallet],
+    [address, signedIn, owner, ownersPending, signInPending, chainId, siwe.enabled, siwe.logout, siwe.logoutAll, disconnect, setChain, openConnect, changeWallet],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

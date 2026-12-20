@@ -1,7 +1,7 @@
 // Sign-In with Ethereum through RainbowKit's authentication provider and the API's session cookie.
 // RainbowKit asks for the signature right after the wallet connects, and cancelling disconnects the wallet
 // (decided on 2026-12-15: signing in is part of connecting). The session covers the whole group of linked wallets.
-import { createAuthenticationAdapter, RainbowKitAuthenticationProvider, type AuthenticationStatus } from "@rainbow-me/rainbowkit";
+import { createAuthenticationAdapter, RainbowKitAuthenticationProvider } from "@rainbow-me/rainbowkit";
 import { useQueryClient, type Query } from "@tanstack/react-query";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { useAccount, useConfig } from "wagmi";
@@ -10,6 +10,7 @@ import { api, apiClient } from "../api/client";
 import { ApiError } from "../api/errors";
 import { SiweContext, type SiweState } from "./siwe-state";
 import { buildSiweMessage } from "./siweMessage";
+import { authenticationStatus, retryWhileBusy } from "./siweStatus";
 
 /**
  * Queries whose answer depends on the session: the session, every /me route, and the positions of an address, whose
@@ -25,9 +26,11 @@ export function SiweProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const account = useAccount();
 
-  const session = api.useQuery("get", "/v1/session", {}, { retry: false });
+  // A busy API (429, 503) is retried at the pace of Retry-After; an unreachable one isn't, so authentication turns off
+  // at once (below).
+  const session = api.useQuery("get", "/v1/session", {}, { retry: retryWhileBusy });
   const sessionData = session.data?.data ?? null;
-  const linked = api.useQuery("get", "/v1/me/wallets", {}, { enabled: sessionData !== null, retry: false });
+  const linked = api.useQuery("get", "/v1/me/wallets", {}, { enabled: sessionData !== null, retry: retryWhileBusy });
 
   const sessionAddress = sessionData?.address.toLowerCase() ?? null;
   const group = useMemo(
@@ -40,10 +43,11 @@ export function SiweProvider({ children }: { children: ReactNode }) {
   const enabled = !(sessionError instanceof ApiError && sessionError.code === "API_UNREACHABLE");
   const connected = account.address?.toLowerCase();
 
-  let status: AuthenticationStatus;
-  if (session.isPending || (sessionData !== null && linked.isPending)) status = "loading";
-  else if (sessionData !== null && connected !== undefined && group.includes(connected)) status = "authenticated";
-  else status = "unauthenticated";
+  const status = authenticationStatus({
+    session: { isPending: session.isPending, error: sessionError, data: session.data?.data },
+    linked: { isPending: sessionData !== null && linked.isPending, error: linked.error, loaded: linked.data !== undefined, group },
+    connected,
+  });
 
   const refreshSession = useCallback(() => queryClient.invalidateQueries({ predicate: isSessionQuery }), [queryClient]);
 

@@ -33,7 +33,7 @@ export function AccountMenu() {
 
   return (
     <div ref={ref} className="relative flex items-center gap-2">
-      {!session.signedIn && (
+      {!session.signedIn && !session.signInPending && (
         <Button size="sm" variant="warning" onClick={session.openSignIn} className="hidden h-9 sm:inline-flex">
           {t.account.signIn}
         </Button>
@@ -65,7 +65,7 @@ export function AccountMenu() {
               <Address address={session.address} />
               {owner && <Badge tone="amber">{t.account.multisigOwner}</Badge>}
             </div>
-            {!session.signedIn && (
+            {!session.signedIn && !session.signInPending && (
               <Button
                 block
                 size="sm"

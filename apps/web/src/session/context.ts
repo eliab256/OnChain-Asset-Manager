@@ -13,6 +13,13 @@ export interface SessionValue {
   isAdmin: boolean;
   /** The connected wallet is a MultiSig owner (read on-chain), signed in or not. */
   isOwner: boolean;
+  /**
+   * The wallet is reconnecting or its session is loading (or retried after a 429): `signedIn` isn't final yet, so the
+   * pages wait instead of asking to sign in.
+   */
+  signInPending: boolean;
+  /** As `signInPending`, or the owners still loading: `isAdmin` isn't final yet (the admin page waits, no 404). */
+  isAdminPending: boolean;
   disconnect: () => void;
   /** True when connecting asks for a sign-in (the API answers); false while it is unreachable. */
   signInRequired: boolean;

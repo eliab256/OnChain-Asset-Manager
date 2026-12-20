@@ -4,6 +4,7 @@ import { useApiChainId, type ApiChainId } from "../../api/chain";
 import { api, apiClient } from "../../api/client";
 import type { Schemas } from "../../api/schema.generated";
 import { useSession } from "../../session/context";
+import { retryWhileBusy } from "../../session/siweStatus";
 
 const NOTIFICATIONS_PAGE = 50;
 
@@ -61,7 +62,7 @@ export function useNotifications(): { items: Schemas["NotificationGroup"][]; unr
 /** Group of the session: the same query src/session/siwe.tsx reads, so the two never disagree. */
 export function useLinkedWallets() {
   const { signedIn } = useSession();
-  return api.useQuery("get", "/v1/me/wallets", {}, { enabled: signedIn, retry: false });
+  return api.useQuery("get", "/v1/me/wallets", {}, { enabled: signedIn, retry: retryWhileBusy });
 }
 
 export function useMarkNotificationsRead() {

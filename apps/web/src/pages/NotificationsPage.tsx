@@ -15,6 +15,8 @@ export function NotificationsPage() {
   const { items, unread } = useNotifications();
   const markRead = useMarkNotificationsRead();
 
+  if (session.signInPending) return <p className="py-16 text-center text-sm text-ink-500">{t.common.loading}</p>;
+
   if (!session.signedIn) {
     return (
       <>
