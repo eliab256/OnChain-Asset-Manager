@@ -11,6 +11,8 @@ export interface SessionValue {
   chainId: number;
   /** Signed in with one of the MultiSig owners: the only case where the admin page exists. */
   isAdmin: boolean;
+  /** The connected wallet is a MultiSig owner (read on-chain), signed in or not. */
+  isOwner: boolean;
   disconnect: () => void;
   /** True when connecting asks for a sign-in (the API answers); false while it is unreachable. */
   signInRequired: boolean;

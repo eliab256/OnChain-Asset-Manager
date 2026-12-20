@@ -106,6 +106,16 @@ Some executions fail with a revert the indexer doesn't see, because a reverted t
 
 Rule: before enabling the "Execute" button, the UI simulates the call with `eth_call` (from the connected wallet, on the latest block). If the simulation reverts the button stays disabled, with the reason decoded from the revert data (custom errors from the `@oam/abi` ABIs). For the MultiSig the UI also checks the wallet's ETH balance when the proposal has `value > 0` (`getMultisigTransactions` already flags it). The simulation runs again on every new block while the page is open, because the target's state can change.
 
+## The admin page on the chain (2026-12-20)
+
+- **Owners from the chain.** The MultiSig's owners and threshold are read on-chain (`getOwners`, `getRequiredConfirmations`), never from a list in the code: the admin page, the "MultiSig owner" badge and the 404 for everyone else follow each deployment.
+- **What an owner signs is read from the chain.** The proposal's target, value and calldata come from `getTransaction` and are decoded in the browser with the SDK's `decodeProposal`; the API's copy is used for the list only, and a difference is flagged. The EIP-712 confirmation is built with `buildConfirmTypedData` and its hash must equal the contract's `getConfirmDigest` for the connected owner, otherwise signing is disabled.
+- **Off-chain signatures, then on-chain.** "Sign" stores the EIP-712 signature through `submitMultisigSignature` (no gas); "Send N signatures on-chain" sends `confirmTransactionWithSig` for each owner not yet confirmed, one transaction each, each simulated first. "Confirm on-chain" and "Revoke my confirmation" stay available.
+- **Execute** is enabled only when the MultiSig's own checks pass (not executed, enough confirmations), the MultiSig holds the ETH of the proposal's value, and `executeTransaction` simulated from the owner passes on the latest block; the simulation runs again at every new block.
+- **New proposals** come from a fixed list of protocol actions encoded with the SDK (weights, rebalance, fees, price feeds, roles), never free calldata. The inner call is simulated as the MultiSig to show whether it would pass now, but it can be proposed anyway: many actions become possible only after a delay.
+- **Weights, timelock and feeds** are read from the API with their state at chain time (waiting, window open, expired). Their execution and cancellation are proposed through the MultiSig (it holds the roles and is the timelock's only executor), with the inner call simulated as the MultiSig at every block. The timelock's `execute` / `executeBatch` is encoded in the front-end from the `@oam/abi` ABI, because the SDK leaves the Timelock out.
+- Index creation and initialization (swap routes, deposit) are not in the form yet: they go through the deploy scripts.
+
 ## Comparing an Index with a single asset (2026-11-25)
 
 A `/compare` page requested by the user: you pick an Index, an asset (BTC, ETH, LINK, COMP) and a period (7 days, 30 days, 90 days, 1 year), for example the BTC/ETH Index against BTC.

@@ -5,9 +5,23 @@
 import type { Wallet } from "@rainbow-me/rainbowkit";
 import { createConnector } from "wagmi";
 import { getAddress, http, numberToHex, SwitchChainError, type Address, type EIP1193RequestFn } from "viem";
-import { DEMO_ACCOUNTS, type DemoAccount } from "../mock/accounts";
 import { readStorage, writeStorage } from "../lib/storage";
 import { LOCAL_CHAIN_IDS } from "./chains";
+
+/** anvil default accounts 1-5; 1-3 are the MultiSig owners of the local deploy (contracts/script/CodeConstants.sol). */
+interface DemoAccount {
+  address: string;
+  label: string;
+  role: "owner" | "investor";
+}
+
+const DEMO_ACCOUNTS: DemoAccount[] = [
+  { address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", label: "Owner 1", role: "owner" },
+  { address: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", label: "Owner 2", role: "owner" },
+  { address: "0x90F79bf6EB2c4f870365E785982E1f101E93b906", label: "Owner 3", role: "owner" },
+  { address: "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65", label: "Investor A", role: "investor" },
+  { address: "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc", label: "Investor B", role: "investor" },
+];
 
 const ICON_OWNER =
   "data:image/svg+xml;utf8," +

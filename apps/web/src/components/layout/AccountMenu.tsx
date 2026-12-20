@@ -3,7 +3,6 @@ import { Link } from "react-router";
 import { useOpenAllowances } from "../../features/personal/allowances";
 import { useI18n } from "../../i18n/context";
 import { shortAddress } from "../../lib/format";
-import { DEMO_ACCOUNTS, isMultisigOwner, sameAddress } from "../../mock/accounts";
 import { useSession } from "../../session/context";
 import { Address } from "../ui/Address";
 import { Badge } from "../ui/Badge";
@@ -29,8 +28,7 @@ export function AccountMenu() {
     );
   }
 
-  const label = DEMO_ACCOUNTS.find((a) => sameAddress(a.address, session.address))?.label;
-  const owner = isMultisigOwner(session.address);
+  const owner = session.isOwner;
   const itemClass = "flex items-center gap-3 px-4 py-2.5 text-sm text-ink-700 hover:bg-ink-50";
 
   return (
@@ -64,7 +62,7 @@ export function AccountMenu() {
           <div className="border-b border-ink-100 p-4">
             <div className="text-xs text-ink-500">{session.signedIn ? t.account.signedInAs : t.account.connectedNotSignedIn}</div>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              <Address address={session.address} name={label} />
+              <Address address={session.address} />
               {owner && <Badge tone="amber">{t.account.multisigOwner}</Badge>}
             </div>
             {!session.signedIn && (

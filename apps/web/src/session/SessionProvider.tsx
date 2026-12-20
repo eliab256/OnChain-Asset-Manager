@@ -2,7 +2,7 @@ import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
 import { readStorage, writeStorage } from "../lib/storage";
-import { isMultisigOwner } from "../mock/accounts";
+import { isOwner, useMultisigOwners } from "../features/admin/owners";
 import { DEFAULT_CHAIN_ID, isServedChain } from "../wallet/chains";
 import { SessionContext, type SessionValue } from "./context";
 import { useSiwe } from "./siwe-state";
@@ -57,6 +57,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // The wallet's chain when it is a served one, otherwise the one picked in the header.
   const chainId = isServedChain(account.chainId) ? account.chainId : state.chainId;
   const signedIn = address !== null && siwe.status === "authenticated";
+  // Owners from the chain of the session: the admin page follows the deployment, not a list in the code.
+  const { owners } = useMultisigOwners(chainId);
+  const owner = isOwner(owners, address);
 
   const disconnect = useCallback(() => wagmiDisconnect(), [wagmiDisconnect]);
   const setChain = useCallback(
@@ -78,7 +81,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       address,
       signedIn,
       chainId,
-      isAdmin: signedIn && isMultisigOwner(address),
+      isAdmin: signedIn && owner,
+      isOwner: owner,
       signInRequired: siwe.enabled,
       disconnect,
       signOut: siwe.logout,
@@ -88,7 +92,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       changeWallet,
       openSignIn: openConnect,
     }),
-    [address, signedIn, chainId, siwe.enabled, siwe.logout, siwe.logoutAll, disconnect, setChain, openConnect, changeWallet],
+    [address, signedIn, owner, chainId, siwe.enabled, siwe.logout, siwe.logoutAll, disconnect, setChain, openConnect, changeWallet],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

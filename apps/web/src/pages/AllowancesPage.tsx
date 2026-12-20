@@ -14,27 +14,14 @@ import { cx } from "../components/ui/cx";
 import { useIndexList } from "../features/indexes/queries";
 import { allowanceKey, spenderName, useOpenAllowances, type OpenAllowance } from "../features/personal/allowances";
 import { useRevokeAllowances, type RevokeProgress } from "../features/personal/useRevokeAllowances";
-import type { TradeFailure } from "../features/trade/tradeErrors";
 import { useI18n } from "../i18n/context";
 import type { Messages } from "../i18n/locales/en";
 import { useProtocolAddresses } from "../lib/contracts";
 import { txUrl } from "../lib/explorer";
+import { txFailureText } from "../lib/txFailure";
 import { shortAddress, useFormat } from "../lib/format";
 import { useSession } from "../session/context";
 import { servedChain } from "../wallet/chains";
-
-function failureText(t: Messages, failure: TradeFailure): string {
-  switch (failure.kind) {
-    case "rejected":
-      return t.trade.errors.rejected;
-    case "revert":
-      return t.trade.errors.revert(failure.errorName);
-    case "network":
-      return t.trade.errors.network;
-    default:
-      return t.trade.errors.unknownRevert;
-  }
-}
 
 function progressText(t: Messages, progress: RevokeProgress): string | null {
   if (progress.phase !== "running") return null;
@@ -161,7 +148,7 @@ export function AllowancesPage() {
             progress.phase === "failed" && progress.failure.kind !== "rejected" ? "bg-loss-50 text-loss-700" : "bg-ink-50 text-ink-700",
           )}
         >
-          {progress.phase === "failed" ? failureText(t, progress.failure) : progress.phase === "done" ? t.allowances.revokedCount(progress.count) : status}
+          {progress.phase === "failed" ? txFailureText(t, progress.failure) : progress.phase === "done" ? t.allowances.revokedCount(progress.count) : status}
         </div>
       )}
 
