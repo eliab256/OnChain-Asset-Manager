@@ -8,7 +8,8 @@ export function PriceDialogProvider({ children }: { children: ReactNode }) {
   const [transfer, setTransfer] = useState<Schemas["PendingTransferCost"] | null>(null);
   const openFor = useCallback((t: Schemas["PendingTransferCost"]) => setTransfer(t), []);
   const close = useCallback(() => setTransfer(null), []);
-  const value = useMemo<PriceDialogValue>(() => ({ openFor }), [openFor]);
+  const isOpen = transfer !== null;
+  const value = useMemo<PriceDialogValue>(() => ({ openFor, isOpen }), [openFor, isOpen]);
   return (
     <PriceDialogContext.Provider value={value}>
       {children}

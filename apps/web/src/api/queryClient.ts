@@ -11,7 +11,8 @@ export function createQueryClient(): QueryClient {
         retry: (failures, error) => failures < MAX_RETRIES && (!(error instanceof ApiError) || error.transient),
         retryDelay: (attempt, error) =>
           error instanceof ApiError && error.retryAfter !== null ? error.retryAfter * 1000 : Math.min(1000 * 2 ** attempt, 15_000),
-        // Data changes at every block and the API sends Cache-Control: no-store; SSE will invalidate (step 7).
+        // Data changes at every block and the API sends Cache-Control: no-store; the SSE stream marks what changed as
+        // stale (src/features/live/LiveUpdates.tsx), this covers a stream that is down.
         staleTime: 10_000,
       },
     },

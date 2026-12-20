@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router";
-import { useOpenAllowances } from "../../features/allowancesDemo";
+import { useOpenAllowances } from "../../features/personal/allowances";
 import { useI18n } from "../../i18n/context";
 import { shortAddress } from "../../lib/format";
 import { DEMO_ACCOUNTS, isMultisigOwner, sameAddress } from "../../mock/accounts";
@@ -14,7 +14,7 @@ import { useDismiss } from "./useDismiss";
 export function AccountMenu() {
   const { t } = useI18n();
   const session = useSession();
-  const allowances = useOpenAllowances();
+  const { allowances } = useOpenAllowances();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);

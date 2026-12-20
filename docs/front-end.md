@@ -76,17 +76,26 @@ When the wallet connects and on every portfolio refresh, if the wallet has at le
 
 - A banner in the portfolio, plus a badge on the profile icon: "You have N open approvals on your shares".
 - Unlimited allowances (`type(uint256).max`) marked as the riskiest.
-- A list with one row per allowance: Index, spender (shortened address, or the name if it's a known contract), amount or "unlimited", date of the last approval with the link to the tx.
+- A list with one row per allowance: Index, spender (shortened address, or the name when it is a contract of the deployment or an Index: no third-party address is written in the code, so Permit2 or a DEX router show as addresses), amount or "unlimited", block of the last change with the link to the tx on chains with an explorer (the API gives the block, not a date: 2026-12-20).
 
 ### Reset
 
 - **Revoke** on each row: an `approve(spender, 0)` tx, built with the SDK's `Erc20Manager.approveCallParameters({ token: index, spender, amount: 0n })` (which already accepts zero as a revoke).
-- **Revoke all**: the revokes go out in sequence, one tx per allowance. If the wallet supports batched calls (EIP-5792 `wallet_sendCalls`), they go out with a single confirmation.
+- **Revoke all**: if the wallet answers `wallet_getCapabilities` (EIP-5792), the revokes go out with `wallet_sendCalls` in a single confirmation; otherwise, or if the wallet then refuses the method, in sequence, one tx per allowance. Every revoke is simulated with `eth_call` first. The anvil test wallets take the sequence (checked on 2026-12-20); the batch path needs a real wallet that supports it.
 - After the receipt the row disappears right away, without waiting for the indexer.
 
 ### Exact data
 
 The list comes from `getUserAllowances` (the DB's `Allowance` table), which can be a few blocks behind. Before showing it the UI rereads each value on-chain with `Erc20Manager.allowanceRead` (in a multicall) and hides those already at zero. The indexer also updates `Allowance` after `transferFrom` calls, rereading the value over RPC (rule in `packages/db/db.md`).
+
+## Real-time updates (2026-12-20)
+
+The app keeps one `EventSource` on `GET /v1/{chainId}/updates` (`apps/api/api.md` §12), with the session cookie (`withCredentials`), in `src/features/live/`:
+
+- **Events mark queries stale, they carry no data.** `block` refreshes the indexer status, the open allowances (an approve has no event of its own) and the wagmi reads (balances, allowances, latest block); `index` the Index list, that Index's routes and the positions (a price move changes their value); `position` every personal route of the chain and that Index's holders; `notification` the notifications and the transfers waiting for a price. Events that arrive together (one block) are applied in one invalidation.
+- **Lost events are not resent**: at every reconnection every query is read again. When the browser gives up (429, 503, a chain the API doesn't serve), the page reopens after 5 s, doubling up to 60 s.
+- **The stream reopens when the signed-in wallet changes**, because the API binds personal events to the session cookie sent at the opening.
+- **New notifications** show a toast (10 s, at most three, one per group of linked wallets, above any dialog). `SHARES_RECEIVED` still without a price opens the price dialog instead, unless one is already open.
 
 ## Execution buttons: simulate before showing them (2026-11-14)
 

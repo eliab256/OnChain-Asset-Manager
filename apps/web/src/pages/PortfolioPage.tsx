@@ -12,7 +12,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { PageHeader } from "../components/ui/PageHeader";
 import { ResponsiveTable, type Column } from "../components/ui/ResponsiveTable";
 import { StatTile } from "../components/ui/StatTile";
-import { useOpenAllowances } from "../features/allowancesDemo";
+import { useOpenAllowances } from "../features/personal/allowances";
 import { useIndexList } from "../features/indexes/queries";
 import { pairSymbols } from "../features/indexes/tokens";
 import { usePriceDialog } from "../features/personal/priceDialog-state";
@@ -72,7 +72,7 @@ export function PortfolioPage() {
   const session = useSession();
   const positions = useUserPositions(session.address);
   const pending = usePendingTransfers();
-  const allowances = useOpenAllowances();
+  const { allowances } = useOpenAllowances();
   const indexes = useIndexList();
   const priceDialog = usePriceDialog();
 

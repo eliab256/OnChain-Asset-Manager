@@ -12,19 +12,18 @@ import { NotFoundPage } from "./pages/NotFoundPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { PortfolioPage } from "./pages/PortfolioPage";
 import { PriceDialogProvider } from "./features/personal/PriceDialogProvider";
-import { DemoStateProvider } from "./session/DemoStateProvider";
 import { SessionProvider } from "./session/SessionProvider";
 import { WalletProvider } from "./wallet/WalletProvider";
 
-// Wallet connection through wagmi and RainbowKit; pages still on demo data, SIWE and the API come later in phase 6.
+// Wallet through wagmi and RainbowKit, sign-in through SIWE, data from the API and the chain; admin and compare still
+// read src/mock/ (phase 6).
 export function App() {
   return (
     <I18nProvider>
       <WalletProvider>
         <BrowserRouter>
           <SessionProvider>
-            <DemoStateProvider>
-              <PriceDialogProvider>
+            <PriceDialogProvider>
               <Routes>
                 <Route element={<AppLayout />}>
                   <Route index element={<IndexListPage />} />
@@ -45,8 +44,7 @@ export function App() {
                   <Route path="*" element={<NotFoundPage />} />
                 </Route>
               </Routes>
-              </PriceDialogProvider>
-            </DemoStateProvider>
+            </PriceDialogProvider>
           </SessionProvider>
         </BrowserRouter>
       </WalletProvider>

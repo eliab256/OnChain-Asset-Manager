@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Outlet, useLocation } from "react-router";
+import { LiveUpdates } from "../../features/live/LiveUpdates";
 import { Footer } from "./Footer";
 import { Header } from "./Header";
 import { IndexerStatusBanner } from "./IndexerStatusBanner";
@@ -18,6 +19,7 @@ export function AppLayout() {
         <Outlet />
       </main>
       <Footer />
+      <LiveUpdates />
     </div>
   );
 }

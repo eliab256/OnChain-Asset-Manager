@@ -1,6 +1,6 @@
-import { useQueryClient, type Query } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { useApiChainId } from "../../api/chain";
+import { useApiChainId, type ApiChainId } from "../../api/chain";
 import { api, apiClient } from "../../api/client";
 import type { Schemas } from "../../api/schema.generated";
 import { useSession } from "../../session/context";
@@ -32,23 +32,28 @@ export function useUserPositions(address: string | null) {
   );
 }
 
+/** Query of the pending transfers, shared by the hook and the live updates (same key, same cache). */
+export function pendingTransfersQuery(chainId: ApiChainId) {
+  return api.queryOptions("get", "/v1/{chainId}/me/transfer-costs/pending", { params: { path: { chainId } } });
+}
+
+/** Query of the latest notification groups, shared by the hook and the live updates (same key, same cache). */
+export function notificationsQuery(chainId: ApiChainId) {
+  return api.queryOptions("get", "/v1/{chainId}/me/notifications", { params: { path: { chainId }, query: { limit: NOTIFICATIONS_PAGE } } });
+}
+
 /** Shares received from another person with no declared price yet. Session only. */
 export function usePendingTransfers() {
   const chainId = useApiChainId();
   const { signedIn } = useSession();
-  return api.useQuery("get", "/v1/{chainId}/me/transfer-costs/pending", { params: { path: { chainId } } }, { enabled: signedIn });
+  return useQuery({ ...pendingTransfersQuery(chainId), enabled: signedIn });
 }
 
 /** Latest notification groups of the session's wallet group. Session only. */
 export function useNotifications(): { items: Schemas["NotificationGroup"][]; unread: number; isPending: boolean } {
   const chainId = useApiChainId();
   const { signedIn } = useSession();
-  const query = api.useQuery(
-    "get",
-    "/v1/{chainId}/me/notifications",
-    { params: { path: { chainId }, query: { limit: NOTIFICATIONS_PAGE } } },
-    { enabled: signedIn },
-  );
+  const query = useQuery({ ...notificationsQuery(chainId), enabled: signedIn });
   const items = signedIn ? (query.data?.data ?? []) : [];
   return { items, unread: items.filter((n) => !n.read).length, isPending: signedIn && query.isPending };
 }
