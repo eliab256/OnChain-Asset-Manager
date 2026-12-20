@@ -267,6 +267,7 @@ export const en = {
     cancelLink: "Cancel",
     linked: "Wallets linked.",
     linkFailed: "The link failed. Start again.",
+    linkExpired: "The link expired before the second wallet signed. Start again.",
     unlinkFailed: "The wallet wasn't unlinked. Try again.",
     smartWalletNote: "Only regular wallets (EOA) can be linked: a smart wallet's signature is refused.",
     privacyNote: "Links are stored off-chain and only you can see them. Index metrics still count each wallet as a holder.",

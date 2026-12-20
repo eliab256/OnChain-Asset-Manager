@@ -10,7 +10,8 @@ export function dailyReturns(points: PricePoint[]): number[] {
   for (let i = 1; i < points.length; i++) {
     const prev = points[i - 1]?.v;
     const cur = points[i]?.v;
-    if (prev && cur) out.push(cur / prev - 1);
+    // A fall to zero is a -100% return; only a start from zero has no return (division by zero).
+    if (prev !== undefined && cur !== undefined && prev !== 0) out.push(cur / prev - 1);
   }
   return out;
 }

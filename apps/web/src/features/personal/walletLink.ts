@@ -22,6 +22,18 @@ export interface PendingLink {
   signatureA: Hex;
 }
 
+/** The pending link passed its deadline: the API would refuse it, the user has to start again. */
+export class LinkExpiredError extends Error {
+  constructor() {
+    super("The pending wallet link expired");
+    this.name = "LinkExpiredError";
+  }
+}
+
+function expired(link: PendingLink): boolean {
+  return BigInt(link.deadline) <= BigInt(Math.floor(Date.now() / 1000));
+}
+
 function read(): PendingLink | null {
   try {
     const raw = window.sessionStorage.getItem(KEY);
@@ -31,7 +43,7 @@ function read(): PendingLink | null {
       return null;
     }
     // An expired link can't be completed: drop it instead of asking for a signature the API will refuse.
-    if (BigInt(value.deadline) <= BigInt(Math.floor(Date.now() / 1000))) return null;
+    if (!/^\d+$/.test(value.deadline) || expired(value as PendingLink)) return null;
     return value as PendingLink;
   } catch {
     return null;
@@ -44,11 +56,25 @@ interface LinkState {
   pending: PendingLink | null;
   justLinked: boolean;
 }
-let current: LinkState = { pending: read(), justLinked: false };
+let current: LinkState = { pending: null, justLinked: false };
 const listeners = new Set<() => void>();
+
+// The deadline is checked again while the page stays open: at expiry the link is dropped, as a reload would.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleExpiry(link: PendingLink | null): void {
+  clearTimeout(expiryTimer);
+  expiryTimer = undefined;
+  if (!link) return;
+  const ms = Math.min(Number(link.deadline) * 1000 - Date.now(), MAX_TIMER_MS);
+  expiryTimer = setTimeout(() => {
+    if (current.pending === link) write(null);
+  }, Math.max(0, ms));
+}
 
 function write(value: PendingLink | null, justLinked = false): void {
   current = { pending: value, justLinked };
+  scheduleExpiry(value);
   try {
     if (value) window.sessionStorage.setItem(KEY, JSON.stringify(value));
     else window.sessionStorage.removeItem(KEY);
@@ -57,6 +83,9 @@ function write(value: PendingLink | null, justLinked = false): void {
   }
   listeners.forEach((listener) => listener());
 }
+
+current = { pending: read(), justLinked: false };
+scheduleExpiry(current.pending);
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -94,6 +123,11 @@ export function useWalletLink() {
   const complete = useCallback(
     async (connected: Address) => {
       if (!pending || !sameAddress(connected, pending.walletB)) throw new Error("Connect the second wallet first");
+      // Checked before the signature: the timer may not have fired yet (a tab asleep in the background).
+      if (expired(pending)) {
+        write(null);
+        throw new LinkExpiredError();
+      }
       const deadline = BigInt(pending.deadline);
       const nowSeconds = BigInt(Math.floor(Date.now() / 1000));
       const typedData = buildLinkWalletsTypedData({ walletA: pending.walletA as Address, walletB: pending.walletB as Address, deadline, nowSeconds });

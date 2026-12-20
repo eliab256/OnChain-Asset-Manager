@@ -10,7 +10,7 @@ import { Icon } from "../components/ui/Icon";
 import { PageHeader } from "../components/ui/PageHeader";
 import { cx } from "../components/ui/cx";
 import { useLinkedWallets, useUnlinkWallet } from "../features/personal/queries";
-import { useWalletLink } from "../features/personal/walletLink";
+import { LinkExpiredError, useWalletLink } from "../features/personal/walletLink";
 import { useI18n } from "../i18n/context";
 import { useFormat } from "../lib/format";
 import { useSession } from "../session/context";
@@ -151,8 +151,8 @@ function LinkCard() {
     try {
       await action();
       if (okText) setMessage({ ok: true, text: okText });
-    } catch {
-      setMessage({ ok: false, text: t.wallets.linkFailed });
+    } catch (err) {
+      setMessage({ ok: false, text: err instanceof LinkExpiredError ? t.wallets.linkExpired : t.wallets.linkFailed });
     } finally {
       setBusy(false);
     }

@@ -10,15 +10,20 @@ const DEFAULT_TIMEOUT_MS = 60_000;
  */
 export async function waitForIndexer(chainId: ApiChainId, blockNumber: bigint, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
     try {
-      const { data } = await apiClient.GET("/v1/{chainId}/indexer/status", { params: { path: { chainId } } });
+      // A request that hangs is cut at the deadline, so the wait never outlives timeoutMs.
+      const { data } = await apiClient.GET("/v1/{chainId}/indexer/status", { params: { path: { chainId } }, signal: AbortSignal.timeout(remaining) });
       const checkpoint = data?.data.checkpoint?.blockNumber;
       if (checkpoint !== undefined && BigInt(checkpoint) >= blockNumber) return true;
     } catch {
-      // API down: keep trying until the deadline, the transaction is on-chain anyway
+      // API down or request cut: keep trying until the deadline, the transaction is on-chain anyway
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    // The last pause ends at the deadline, not after it.
+    await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_MS, left)));
   }
-  return false;
 }

@@ -268,6 +268,7 @@ export const it: Messages = {
     cancelLink: "Annulla",
     linked: "Wallet collegati.",
     linkFailed: "Il collegamento non è riuscito. Ricomincia.",
+    linkExpired: "Il collegamento è scaduto prima della firma del secondo wallet. Ricomincia.",
     unlinkFailed: "Il wallet non è stato scollegato. Riprova.",
     smartWalletNote: "Si possono collegare solo wallet normali (EOA): la firma di uno smart wallet viene rifiutata.",
     privacyNote: "I collegamenti stanno off-chain e li vedi solo tu. Le metriche dell'index contano comunque ogni wallet come holder.",
