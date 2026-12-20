@@ -11,10 +11,13 @@ import { ApiError } from "../api/errors";
 import { SiweContext, type SiweState } from "./siwe-state";
 import { buildSiweMessage } from "./siweMessage";
 
-/** Queries that depend on the session: the session itself and every /v1/me route. */
+/**
+ * Queries whose answer depends on the session: the session, every /me route, and the positions of an address, whose
+ * `personal` part (cost and PnL) the API fills only for a session of the address's group.
+ */
 function isSessionQuery(query: Query): boolean {
   const path = query.queryKey[1];
-  return typeof path === "string" && (path === "/v1/session" || path.startsWith("/v1/me"));
+  return typeof path === "string" && (path === "/v1/session" || path.includes("/me") || path.includes("/users/"));
 }
 
 export function SiweProvider({ children }: { children: ReactNode }) {

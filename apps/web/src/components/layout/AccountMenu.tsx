@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router";
-import { useOpenAllowances } from "../../features/personal";
+import { useOpenAllowances } from "../../features/allowancesDemo";
 import { useI18n } from "../../i18n/context";
 import { shortAddress } from "../../lib/format";
 import { DEMO_ACCOUNTS, isMultisigOwner, sameAddress } from "../../mock/accounts";

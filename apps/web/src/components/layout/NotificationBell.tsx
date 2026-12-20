@@ -1,16 +1,15 @@
 import { useCallback, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { NotificationItem } from "../../features/notifications/NotificationItem";
-import { useNotifications } from "../../features/personal";
+import { useMarkNotificationsRead, useNotifications } from "../../features/personal/queries";
 import { useI18n } from "../../i18n/context";
-import { useDemoState } from "../../session/demo-state";
 import { Icon } from "../ui/Icon";
 import { useDismiss } from "./useDismiss";
 
 export function NotificationBell() {
   const { t } = useI18n();
   const { items, unread } = useNotifications();
-  const { markRead } = useDemoState();
+  const markRead = useMarkNotificationsRead();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -38,7 +37,7 @@ export function NotificationBell() {
           <div className="flex items-center justify-between border-b border-ink-100 px-4 py-3">
             <span className="font-semibold">{t.nav.notifications}</span>
             {unread > 0 && (
-              <button type="button" onClick={() => markRead(items.map((n) => n.id))} className="text-xs font-semibold text-brand-600 hover:underline">
+              <button type="button" onClick={() => void markRead(items.filter((n) => !n.read))} className="text-xs font-semibold text-brand-600 hover:underline">
                 {t.notifications.markAllRead}
               </button>
             )}
@@ -46,7 +45,7 @@ export function NotificationBell() {
           <ul className="max-h-96 divide-y divide-ink-100 overflow-y-auto">
             {items.length === 0 && <li className="px-4 py-6 text-center text-sm text-ink-500">{t.notifications.empty}</li>}
             {items.slice(0, 5).map((n) => (
-              <li key={n.id}>
+              <li key={`${n.type}:${n.dedupKey}`}>
                 <NotificationItem
                   notification={n}
                   compact

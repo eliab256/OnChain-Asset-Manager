@@ -1,42 +1,80 @@
 import { Link } from "react-router";
+import type { Schemas } from "../api/schema.generated";
+import { sharesToNumber, usdToNumber } from "../api/units";
+import { AssetPair } from "../components/charts/AssetPair";
 import { Address } from "../components/ui/Address";
 import { Badge } from "../components/ui/Badge";
-import { Button, ButtonLink } from "../components/ui/Button";
 import { Banner } from "../components/ui/Banner";
+import { Button, ButtonLink } from "../components/ui/Button";
 import { Card, CardHeader } from "../components/ui/Card";
 import { Change, UsdChange } from "../components/ui/Change";
 import { EmptyState } from "../components/ui/EmptyState";
 import { PageHeader } from "../components/ui/PageHeader";
 import { ResponsiveTable, type Column } from "../components/ui/ResponsiveTable";
 import { StatTile } from "../components/ui/StatTile";
-import { AssetPair } from "../components/charts/AssetPair";
-import { useOpenAllowances, usePendingTransfers, usePositions, useWalletGroup } from "../features/personal";
+import { useOpenAllowances } from "../features/allowancesDemo";
+import { useIndexList } from "../features/indexes/queries";
+import { pairSymbols } from "../features/indexes/tokens";
+import { usePriceDialog } from "../features/personal/priceDialog-state";
+import { usePendingTransfers, useUserPositions } from "../features/personal/queries";
 import { useI18n } from "../i18n/context";
-import { useFormat } from "../lib/format";
-import { DEMO_ACCOUNTS, pendingTransfersOf, sameAddress, type PendingTransfer, type Position } from "../mock/accounts";
-import { assetSymbols } from "../mock/market";
-import { useDemoState } from "../session/demo-state";
+import { shortAddress, useFormat } from "../lib/format";
 import { useSession } from "../session/context";
 
-interface Row extends Position {
-  value: number;
-  /** P&L on the shares with a known cost. */
+/** One position of one wallet, with cost and PnL when the session may see them. */
+interface Row {
+  wallet: string;
+  index: string;
+  shares: number;
+  value: number | null;
+  cost: number | null;
   pnl: number | null;
+  unknownCostShares: number;
 }
 
-function walletName(address: string): string | null {
-  return DEMO_ACCOUNTS.find((a) => sameAddress(a.address, address))?.label ?? null;
+const num = (v: string | null) => (v === null ? null : usdToNumber(v));
+
+/**
+ * Rows from `personal` (every wallet of the group, with cost and PnL) when the session belongs to the group of the
+ * connected wallet; otherwise the public positions of the connected wallet alone. Closed positions are left out of the
+ * table: their realized PnL stays in the totals.
+ */
+function toRows(data: Schemas["UserPositions"]): Row[] {
+  if (data.personal) {
+    return data.personal.positions
+      .filter((p) => p.balance !== "0")
+      .map((p) => ({
+        wallet: p.wallet,
+        index: p.index,
+        shares: sharesToNumber(p.balance),
+        value: num(p.valueUsd),
+        cost: usdToNumber(p.costBasisUsd),
+        pnl: num(p.pnlUsd),
+        unknownCostShares: sharesToNumber(p.unknownCostShares),
+      }));
+  }
+  return data.positions
+    .filter((p) => p.balance !== "0")
+    .map((p) => ({
+      wallet: data.address,
+      index: p.index,
+      shares: sharesToNumber(p.balance),
+      value: p.price ? usdToNumber(p.price.valueUsd) : null,
+      cost: null,
+      pnl: null,
+      unknownCostShares: 0,
+    }));
 }
 
 export function PortfolioPage() {
   const { t } = useI18n();
   const f = useFormat();
   const session = useSession();
-  const group = useWalletGroup();
-  const positions = usePositions();
-  const allowances = useOpenAllowances();
+  const positions = useUserPositions(session.address);
   const pending = usePendingTransfers();
-  const { declaredPrices, openPriceDialog } = useDemoState();
+  const allowances = useOpenAllowances();
+  const indexes = useIndexList();
+  const priceDialog = usePriceDialog();
 
   if (!session.address) {
     return (
@@ -52,29 +90,19 @@ export function PortfolioPage() {
     );
   }
 
-  // A declared price turns the received shares into shares with a known cost.
-  const transfers = pendingTransfersOf(group.map((w) => w.address));
-  const rows: Row[] = positions.map((p) => {
-    let declaredCost = 0;
-    let declaredShares = 0;
-    for (const tr of transfers) {
-      const price = declaredPrices.get(tr.id);
-      if (price !== undefined && sameAddress(tr.wallet, p.wallet) && tr.index.address === p.index.address) {
-        declaredCost += price * tr.shares;
-        declaredShares += tr.shares;
-      }
-    }
-    const unknown = Math.max(0, p.unknownCostShares - declaredShares);
-    const cost = p.cost === null && declaredShares === 0 ? null : (p.cost ?? 0) + declaredCost;
-    const value = p.shares * p.index.navPerShare;
-    const knownValue = (p.shares - unknown) * p.index.navPerShare;
-    return { ...p, unknownCostShares: unknown, cost, value, pnl: cost === null ? null : knownValue - cost };
-  });
+  const data = positions.data?.data;
+  const personal = data?.personal ?? null;
+  const rows = data ? toRows(data) : [];
+  const indexInfo = (address: string) => indexes.data?.data.find((i) => i.address === address);
+  const symbolOf = (address: string) => indexInfo(address)?.symbol ?? shortAddress(address);
 
-  const totalValue = rows.reduce((s, r) => s + r.value, 0);
-  const totalCost = rows.reduce((s, r) => s + (r.cost ?? 0), 0);
-  const totalPnl = rows.reduce((s, r) => s + (r.pnl ?? 0), 0);
-  const partial = rows.some((r) => r.unknownCostShares > 0);
+  const totalValue = rows.reduce((s, r) => s + (r.value ?? 0), 0);
+  // Cost and PnL of the group come from the per-Index totals: they keep the realized PnL of closed positions.
+  const totalCost = personal ? personal.totals.reduce((s, x) => s + usdToNumber(x.costBasisUsd), 0) : 0;
+  const totalPnl = personal ? personal.totals.reduce((s, x) => s + (num(x.pnlUsd) ?? 0), 0) : 0;
+  const partial = personal ? personal.totals.some((x) => x.partial) : false;
+  // How old the prices are: the latest NavSnapshot behind the public values.
+  const pricedAt = data?.positions.map((p) => p.price?.timestamp).filter((x): x is string => !!x).sort().at(-1);
   const hidden = <span className="text-ink-300">{t.portfolio.hidden}</span>;
 
   const columns: Column<Row>[] = [
@@ -82,27 +110,30 @@ export function PortfolioPage() {
       key: "index",
       header: t.portfolio.index,
       hideOnMobile: true,
-      cell: (r) => (
-        <Link to={`/index/${r.index.address}`} className="flex items-center gap-2 font-semibold text-ink-900 hover:text-brand-600">
-          <AssetPair symbols={assetSymbols(r.index)} size="sm" />
-          {r.index.symbol}
-        </Link>
-      ),
+      cell: (r) => {
+        const info = indexInfo(r.index);
+        return (
+          <Link to={`/index/${r.index}`} className="flex items-center gap-2 font-semibold text-ink-900 hover:text-brand-600">
+            {info && <AssetPair symbols={pairSymbols(info)} size="sm" />}
+            {symbolOf(r.index)}
+          </Link>
+        );
+      },
     },
-    { key: "wallet", header: t.portfolio.wallet, cell: (r) => <Address address={r.wallet} name={walletName(r.wallet)} copy={false} /> },
+    { key: "wallet", header: t.portfolio.wallet, cell: (r) => <Address address={r.wallet} copy={false} /> },
     { key: "shares", header: t.portfolio.shares, align: "right", cell: (r) => f.number(r.shares, 4) },
-    { key: "value", header: t.portfolio.value, align: "right", cell: (r) => <span className="font-semibold">{f.usd(r.value)}</span> },
-    { key: "cost", header: t.portfolio.cost, align: "right", cell: (r) => (!session.signedIn ? hidden : r.cost === null ? "-" : f.usd(r.cost)) },
+    { key: "value", header: t.portfolio.value, align: "right", cell: (r) => <span className="font-semibold">{r.value === null ? "—" : f.usd(r.value)}</span> },
+    { key: "cost", header: t.portfolio.cost, align: "right", cell: (r) => (!personal ? hidden : r.cost === null ? "—" : f.usd(r.cost)) },
     {
       key: "pnl",
       header: t.portfolio.pnl,
       align: "right",
       cell: (r) =>
-        !session.signedIn ? (
+        !personal ? (
           hidden
         ) : (
           <span className="inline-flex flex-col items-end gap-1">
-            {r.pnl === null ? "-" : <UsdChange value={r.pnl} />}
+            {r.pnl === null ? "—" : <UsdChange value={r.pnl} />}
             {r.unknownCostShares > 0 && (
               <Badge tone="amber" className="cursor-help">
                 <span title={t.portfolio.partialPnlHint(f.number(r.unknownCostShares, 4))}>{t.portfolio.partialPnl}</span>
@@ -113,28 +144,24 @@ export function PortfolioPage() {
     },
   ];
 
-  const byWallet = group.map((w) => {
-    const own = rows.filter((r) => sameAddress(r.wallet, w.address));
-    return {
-      address: w.address,
-      value: own.reduce((s, r) => s + r.value, 0),
-      pnl: own.reduce((s, r) => s + (r.pnl ?? 0), 0),
-      partial: own.some((r) => r.unknownCostShares > 0),
-    };
+  const byWallet = (personal?.wallets ?? []).map((wallet) => {
+    const own = rows.filter((r) => r.wallet === wallet);
+    return { wallet, value: own.reduce((s, r) => s + (r.value ?? 0), 0), pnl: own.reduce((s, r) => s + (r.pnl ?? 0), 0) };
   });
 
-  const pendingColumns: Column<PendingTransfer>[] = [
-    { key: "index", header: t.portfolio.index, cell: (p) => <span className="font-semibold">{p.index.symbol}</span> },
+  const pendingRows = pending.data?.data ?? [];
+  const pendingColumns: Column<Schemas["PendingTransferCost"]>[] = [
+    { key: "index", header: t.portfolio.index, cell: (p) => <span className="font-semibold">{symbolOf(p.index)}</span> },
     { key: "from", header: t.portfolio.from, cell: (p) => <Address address={p.from} copy={false} /> },
-    { key: "to", header: t.portfolio.wallet, cell: (p) => <Address address={p.wallet} name={walletName(p.wallet)} copy={false} /> },
-    { key: "shares", header: t.portfolio.shares, align: "right", cell: (p) => f.number(p.shares, 4) },
-    { key: "received", header: t.portfolio.received, align: "right", cell: (p) => f.date(new Date(p.receivedAt)) },
+    { key: "to", header: t.portfolio.wallet, cell: (p) => <Address address={p.to} copy={false} /> },
+    { key: "shares", header: t.portfolio.shares, align: "right", cell: (p) => f.number(sharesToNumber(p.value), 4) },
+    { key: "received", header: t.portfolio.received, align: "right", cell: (p) => f.date(new Date(p.timestamp)) },
     {
       key: "action",
       header: t.common.actions,
       align: "right",
       cell: (p) => (
-        <Button size="sm" variant="warning" onClick={() => openPriceDialog(p.id)}>
+        <Button size="sm" variant="warning" onClick={() => priceDialog.openFor(p)}>
           {t.portfolio.setPrice}
         </Button>
       ),
@@ -158,7 +185,7 @@ export function PortfolioPage() {
             {t.portfolio.allowanceBannerHint}
           </Banner>
         )}
-        {!session.signedIn && (
+        {!session.signedIn && session.signInRequired && (
           <Banner
             tone="brand"
             icon="signature"
@@ -176,14 +203,14 @@ export function PortfolioPage() {
 
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div className="col-span-2 sm:col-span-1">
-          <StatTile label={t.portfolio.totalValue} value={f.usd(totalValue)} />
+          <StatTile label={t.portfolio.totalValue} value={data ? f.usd(totalValue) : "—"} hint={pricedAt ? t.portfolio.priceAt(f.dateTime(new Date(pricedAt))) : undefined} />
         </div>
-        <StatTile label={t.portfolio.totalCost} value={session.signedIn ? f.usd(totalCost) : hidden} />
+        <StatTile label={t.portfolio.totalCost} value={personal ? f.usd(totalCost) : hidden} />
         <StatTile
           label={t.portfolio.pnl}
-          value={session.signedIn ? <UsdChange value={totalPnl} /> : hidden}
+          value={personal ? <UsdChange value={totalPnl} /> : hidden}
           hint={
-            session.signedIn && (
+            personal && (
               <span className="flex flex-wrap items-center gap-2">
                 {totalCost > 0 && <Change value={totalPnl / totalCost} />}
                 {partial && <Badge tone="amber">{t.portfolio.partialPnl}</Badge>}
@@ -193,7 +220,13 @@ export function PortfolioPage() {
         />
       </div>
 
-      {rows.length === 0 ? (
+      {positions.error ? (
+        <Card>
+          <p className="text-sm text-ink-700">{t.portfolio.loadFailed}</p>
+        </Card>
+      ) : !data ? (
+        <p className="text-sm text-ink-500">{t.indexDetail.loading}</p>
+      ) : rows.length === 0 ? (
         <EmptyState icon="wallet" title={t.portfolio.noPositions} action={<ButtonLink to="/">{t.portfolio.browseIndexes}</ButtonLink>} />
       ) : (
         <div className="flex flex-col gap-6">
@@ -202,22 +235,22 @@ export function PortfolioPage() {
             <ResponsiveTable
               columns={columns}
               rows={rows}
-              rowKey={(r) => `${r.wallet}-${r.index.address}`}
+              rowKey={(r) => `${r.wallet}-${r.index}`}
               mobileTitle={(r) => (
-                <Link to={`/index/${r.index.address}`} className="flex items-center gap-2 font-semibold">
-                  <AssetPair symbols={assetSymbols(r.index)} size="sm" /> {r.index.name}
+                <Link to={`/index/${r.index}`} className="font-semibold">
+                  {symbolOf(r.index)}
                 </Link>
               )}
             />
           </Card>
 
-          {session.signedIn && group.length > 1 && (
+          {personal && personal.wallets.length > 1 && (
             <Card>
               <CardHeader title={t.portfolio.wallet} subtitle={t.wallets.subtitle} />
               <ul className="divide-y divide-ink-100">
                 {byWallet.map((w) => (
-                  <li key={w.address} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                    <Address address={w.address} name={walletName(w.address)} />
+                  <li key={w.wallet} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                    <Address address={w.wallet} />
                     <span className="flex items-center gap-4 text-sm tabular-nums">
                       <span>{f.usd(w.value)}</span>
                       <UsdChange value={w.pnl} className="min-w-20 text-right" />
@@ -237,14 +270,14 @@ export function PortfolioPage() {
               </ul>
             </Card>
           )}
-
-          {session.signedIn && pending.length > 0 && (
-            <Card>
-              <CardHeader title={t.portfolio.pendingPrices} subtitle={t.portfolio.pendingPricesHint} />
-              <ResponsiveTable columns={pendingColumns} rows={pending} rowKey={(p) => p.id} />
-            </Card>
-          )}
         </div>
+      )}
+
+      {session.signedIn && pendingRows.length > 0 && (
+        <Card className="mt-6">
+          <CardHeader title={t.portfolio.pendingPrices} subtitle={t.portfolio.pendingPricesHint} />
+          <ResponsiveTable columns={pendingColumns} rows={pendingRows} rowKey={(p) => `${p.txHash}:${p.logIndex}`} />
+        </Card>
       )}
     </>
   );

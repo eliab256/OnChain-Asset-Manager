@@ -126,6 +126,13 @@ A chain appears in the app when three things hold: it has a deployment (`deploym
 - **The fee is per trade.** `feePercentage` is charged on every buy and sell, not a yearly management fee.
 - **Header figures** are the sum of the Indexes (a wallet in two Indexes counts twice in holders) and a 30-day volume over the API's default period, which ends at the last indexed block: a 24h figure would need a clock.
 
+## Personal data in the app (2026-12-15)
+
+- **Portfolio**: the positions of the connected wallet are public; with a session of its group the API adds `personal` (every wallet of the group, cost, P&L), and the page shows that instead. Closed positions leave the table but their realized P&L stays in the totals.
+- **Linking two wallets**: the connected wallet signs `LinkWallets`, the user switches to the other wallet, which signs the same message, then the pair goes to `linkWallets`. The first signature is kept in `sessionStorage` (it survives the wallet switch and a reload, not closing the tab) and the link expires after 30 minutes, under the API's one-hour limit. The second wallet doesn't need a session: the two signatures are the proof.
+- **Declared price**: per share or as the total paid, in USD with 18 decimals computed with `bigint`; 0 is accepted for a gift. Saving it marks the `SHARES_RECEIVED` notification read.
+- **Refresh**: signing in, signing out and every personal write refresh the positions too, because their `personal` part depends on the session.
+
 ## Trading: rules that hold on a real chain (2026-12-14)
 
 The buy and sell panel is written for a production chain, not for anvil:

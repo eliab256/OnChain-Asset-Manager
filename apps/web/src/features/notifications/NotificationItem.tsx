@@ -1,22 +1,34 @@
+import type { Schemas } from "../../api/schema.generated";
 import { Button } from "../../components/ui/Button";
 import { Icon, type IconName } from "../../components/ui/Icon";
 import { cx } from "../../components/ui/cx";
 import { useI18n } from "../../i18n/context";
-import { useFormat } from "../../lib/format";
-import type { AppNotification, NotificationType } from "../../mock/accounts";
-import { useDemoState } from "../../session/demo-state";
+import { shortAddress, useFormat } from "../../lib/format";
+import { useSession } from "../../session/context";
+import { useIndexList } from "../indexes/queries";
+import { usePriceDialog } from "../personal/priceDialog-state";
+import { useMarkNotificationsRead, usePendingTransfers } from "../personal/queries";
+import { notificationBody, notificationLink, transferTxHash } from "./notificationText";
 
-const ICONS: Record<NotificationType, IconName> = {
-  SHARES_RECEIVED: "wallet",
+type Notification = Schemas["NotificationGroup"];
+
+const ICONS: Record<Notification["type"], IconName> = {
   TRADE_CONFIRMED: "check",
-  REBALANCE: "compare",
+  SHARES_RECEIVED: "wallet",
+  REBALANCE_EXECUTED: "compare",
+  REBALANCE_FAILED: "warning",
   WEIGHTS_PROPOSED: "compare",
-  UPGRADE_SCHEDULED: "shield",
+  WEIGHTS_UPDATED: "compare",
+  WEIGHTS_CANCELLED: "close",
+  PRICE_FEED_STALE: "warning",
   PRICE_FEED_PROPOSED: "globe",
+  UPGRADE_SCHEDULED: "shield",
+  MULTISIG_TO_SIGN: "signature",
+  MULTISIG_READY: "signature",
 };
 
 interface Props {
-  notification: AppNotification;
+  notification: Notification;
   compact?: boolean;
   onNavigate: (to: string) => void;
   /** Called after an inline action (for example opening the price dialog). */
@@ -26,12 +38,24 @@ interface Props {
 export function NotificationItem({ notification: n, compact = false, onNavigate, onAction }: Props) {
   const { t } = useI18n();
   const f = useFormat();
-  const { markRead, openPriceDialog } = useDemoState();
-  const needsAction = n.type === "SHARES_RECEIVED" && !n.read && !!n.pendingId;
+  const { isAdmin } = useSession();
+  const markRead = useMarkNotificationsRead();
+  const priceDialog = usePriceDialog();
+  const pending = usePendingTransfers();
+  const indexes = useIndexList();
+
+  const indexList = indexes.data?.data ?? [];
+  const indexName = n.index ? (indexList.find((i) => i.address === n.index)?.symbol ?? shortAddress(n.index)) : "";
+  const tokenName = (address: string) =>
+    indexList.flatMap((i) => [i.asset0, i.asset1]).find((a) => a.address === address.toLowerCase())?.symbol ?? undefined;
+  const link = notificationLink(n, isAdmin);
+  // Shares received still without a price: the notification offers to set it.
+  const txHash = transferTxHash(n);
+  const transfer = txHash ? pending.data?.data.find((p) => p.txHash === txHash && n.recipients.includes(p.to)) : undefined;
 
   const open = () => {
-    markRead([n.id]);
-    if (n.link) onNavigate(n.link);
+    void markRead([n]);
+    if (link) onNavigate(link);
   };
 
   return (
@@ -39,29 +63,30 @@ export function NotificationItem({ notification: n, compact = false, onNavigate,
       <span
         className={cx(
           "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full",
-          needsAction ? "bg-amber-100 text-amber-700" : "bg-ink-100 text-ink-700",
+          transfer ? "bg-amber-100 text-amber-700" : "bg-ink-100 text-ink-700",
         )}
       >
         <Icon name={ICONS[n.type]} className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
-        <button type="button" onClick={open} className="block w-full text-left" disabled={!n.link}>
+        <button type="button" onClick={open} className="block w-full text-left">
           <div className="flex items-start justify-between gap-2">
             <span className="text-sm font-semibold text-ink-900">{t.notifications.types[n.type]}</span>
             {!n.read && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-brand-600" aria-hidden="true" />}
           </div>
-          <p className={cx("text-sm text-ink-700", compact && "line-clamp-2")}>
-            {t.notifications.bodies[n.type](f.number(n.shares, 4), n.subject)}
+          <p className={cx("text-sm text-ink-700", compact && "line-clamp-2")}>{notificationBody(t, f, n, { index: indexName, token: tokenName })}</p>
+          <p className="mt-1 text-xs text-ink-500">
+            {f.dateTime(new Date(n.createdAt))}
+            {n.count > 1 && ` · ${t.notifications.wallets(n.count)}`}
           </p>
-          <p className="mt-1 text-xs text-ink-500">{f.dateTime(new Date(n.t))}</p>
         </button>
-        {needsAction && n.pendingId && (
+        {transfer && (
           <Button
             size="sm"
             variant="warning"
             className="mt-2"
             onClick={() => {
-              openPriceDialog(n.pendingId ?? "");
+              priceDialog.openFor(transfer);
               onAction?.();
             }}
           >

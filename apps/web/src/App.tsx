@@ -11,6 +11,7 @@ import { LinkedWalletsPage } from "./pages/LinkedWalletsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { PortfolioPage } from "./pages/PortfolioPage";
+import { PriceDialogProvider } from "./features/personal/PriceDialogProvider";
 import { DemoStateProvider } from "./session/DemoStateProvider";
 import { SessionProvider } from "./session/SessionProvider";
 import { WalletProvider } from "./wallet/WalletProvider";
@@ -23,6 +24,7 @@ export function App() {
         <BrowserRouter>
           <SessionProvider>
             <DemoStateProvider>
+              <PriceDialogProvider>
               <Routes>
                 <Route element={<AppLayout />}>
                   <Route index element={<IndexListPage />} />
@@ -43,6 +45,7 @@ export function App() {
                   <Route path="*" element={<NotFoundPage />} />
                 </Route>
               </Routes>
+              </PriceDialogProvider>
             </DemoStateProvider>
           </SessionProvider>
         </BrowserRouter>

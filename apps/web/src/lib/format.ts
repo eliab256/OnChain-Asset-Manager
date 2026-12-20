@@ -9,7 +9,8 @@ export function shortHex(hex: string, keep = 10): string {
   return hex.length <= keep * 2 + 1 ? hex : `${hex.slice(0, keep + 2)}…${hex.slice(-keep)}`;
 }
 
-function makeFormatters(locale: Locale) {
+/** Formatters for a locale; components use useFormat(), tests call this directly. */
+export function makeFormatters(locale: Locale) {
   const tag = INTL_TAGS[locale];
   const usd = new Intl.NumberFormat(tag, { style: "currency", currency: "USD", maximumFractionDigits: 2 });
   const usdCompact = new Intl.NumberFormat(tag, {

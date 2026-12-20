@@ -4,9 +4,8 @@ import { Card } from "../components/ui/Card";
 import { EmptyState } from "../components/ui/EmptyState";
 import { PageHeader } from "../components/ui/PageHeader";
 import { NotificationItem } from "../features/notifications/NotificationItem";
-import { useNotifications } from "../features/personal";
+import { useMarkNotificationsRead, useNotifications } from "../features/personal/queries";
 import { useI18n } from "../i18n/context";
-import { useDemoState } from "../session/demo-state";
 import { useSession } from "../session/context";
 
 export function NotificationsPage() {
@@ -14,7 +13,7 @@ export function NotificationsPage() {
   const session = useSession();
   const navigate = useNavigate();
   const { items, unread } = useNotifications();
-  const { markRead } = useDemoState();
+  const markRead = useMarkNotificationsRead();
 
   if (!session.signedIn) {
     return (
@@ -42,7 +41,7 @@ export function NotificationsPage() {
         subtitle={unread > 0 ? t.notifications.unread(unread) : undefined}
         actions={
           unread > 0 && (
-            <Button variant="secondary" onClick={() => markRead(items.map((n) => n.id))}>
+            <Button variant="secondary" onClick={() => void markRead(items.filter((n) => !n.read))}>
               {t.notifications.markAllRead}
             </Button>
           )
@@ -54,7 +53,7 @@ export function NotificationsPage() {
         <Card padded={false} className="overflow-hidden">
           <ul className="divide-y divide-ink-100">
             {items.map((n) => (
-              <li key={n.id}>
+              <li key={`${n.type}:${n.dedupKey}`}>
                 <NotificationItem notification={n} onNavigate={(to) => void navigate(to)} />
               </li>
             ))}

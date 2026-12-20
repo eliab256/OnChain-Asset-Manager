@@ -8,7 +8,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { Icon } from "../components/ui/Icon";
 import { PageHeader } from "../components/ui/PageHeader";
 import { ResponsiveTable, type Column } from "../components/ui/ResponsiveTable";
-import { useOpenAllowances } from "../features/personal";
+import { useOpenAllowances } from "../features/allowancesDemo";
 import { useI18n } from "../i18n/context";
 import { useFormat } from "../lib/format";
 import type { Allowance } from "../mock/accounts";
