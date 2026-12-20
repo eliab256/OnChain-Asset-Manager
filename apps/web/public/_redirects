@@ -1,0 +1,4 @@
+# Netlify and Cloudflare Pages: the app routes (BrowserRouter) exist only in the browser, so any path that is not a
+# file gets index.html. Files win over this rule, so /assets/* still serve the real chunks. A chunk that no longer
+# exists (an old page after a deploy) then gets index.html: src/main.tsx reloads the page when that happens.
+/*    /index.html   200

@@ -185,6 +185,14 @@ Found by the layout test: sixty pages in a row pass the API's 300 requests per m
 - a busy API (429, 503) on `/v1/session` or `/v1/me/wallets` keeps the status "loading" and the read is retried at the pace of `Retry-After`, up to ten times (`src/session/siweStatus.ts`); a session already known stays while a refetch is rate limited; only an unreachable API turns authentication off, as before;
 - while the wallet reconnects after a reload or the session loads (`signInPending`), the header, the portfolio and the trade panel don't ask to sign in, and `/admin` shows "loading" instead of flashing the 404.
 
+## Static hosting (2026-12-20)
+
+`npm run build --workspace @oam/web` gives static files in `apps/web/dist/`, served by any static host over HTTPS (the API's `__Host-` session cookie is `Secure`). No host is chosen yet; the build carries what the common ones need:
+
+- **Fallback to `index.html`.** The routes exist only in the browser (`BrowserRouter`): opening `/admin` or `/index/0x…` directly, or reloading them, must return `index.html`, not a 404. `apps/web/public/_redirects` (copied into `dist/`) does it on Netlify and Cloudflare Pages; `apps/web/deploy/nginx.conf` is the same for a self-hosted nginx, with HTTPS and the redirect from port 80. Asset paths are absolute (`/assets/…`), so nested routes load the right files; the app is served from the root of its domain.
+- **Chunks of an older deploy.** Chunk names carry a hash, and a page opened before a deploy asks for chunks that no longer exist when it opens a page it hasn't loaded yet. nginx answers 404 for a missing `/assets/*` file instead of `index.html`; on any host Vite then reports `vite:preloadError`, and `src/main.tsx` reloads the page once (at most once every 10 s, so a chunk that is really missing shows its error instead of looping). Checked on 2026-12-20 with the production build behind a local server applying the nginx rules: deep links, a 404 for a missing chunk, and a "new deploy" with a renamed chunk switched under an open page, which reloaded once and loaded the new chunk.
+- Security headers (CSP and the rest) and the environment variables of a real deployment are the next items of the roadmap's step 12.
+
 ## API types (2026-12-14)
 
 The front-end's API types are generated from `apps/api/openapi.json`, and calls go through `openapi-fetch`, rather than zod schemas rewritten in the front-end. The OpenAPI document is already generated from the API's zod schemas and checked in the pre-commit, so the contract has a single source; the backend already validates its responses, so a second validation in the browser would only add weight. `bigint` and decimal values arrive as strings and are converted in one place, `apps/web/src/api/units.ts`, because the unit depends on the field.
