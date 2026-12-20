@@ -164,6 +164,12 @@ The buy and sell panel is written for a production chain, not for anvil:
 - **After the receipt** the panel waits until the indexer's checkpoint reaches the block (up to 60 s), then refreshes every query; past the timeout it says the history will catch up.
 - **Wrong network**: the button asks to switch the wallet to the session's chain.
 
+## Tests of the front-end (2026-12-20)
+
+- **vitest** for the logic that isn't only interface: API layer, units, trade amounts and errors, chain time, formatting, statistics, wallet links, live updates, allowances, admin rules, comparison series, plus the bundle checker.
+- **Playwright** (`npm run test:e2e --workspace @oam/web`, `apps/web/e2e/*.e2e.ts`) against the stack of `make start`, with the system Chrome (no browser download) and one worker, because the tests share one chain. The first test buys shares with an anvil test wallet: RainbowKit, SIWE, permit, receipt, indexer, and the balance the API reports.
+- **Bundle check** (`npm run check-bundle --workspace @oam/web`): builds in development mode and requires the dev wallet markers to be there (so a renamed label can't make the check pass silently), then builds for production and fails if any of them is in `dist/`. The markers are the wallets' labels and group name, not addresses: the local deployments, owners included, are in every bundle through `@oam/abi` as deploy data.
+
 ## API types (2026-12-14)
 
 The front-end's API types are generated from `apps/api/openapi.json`, and calls go through `openapi-fetch`, rather than zod schemas rewritten in the front-end. The OpenAPI document is already generated from the API's zod schemas and checked in the pre-commit, so the contract has a single source; the backend already validates its responses, so a second validation in the browser would only add weight. `bigint` and decimal values arrive as strings and are converted in one place, `apps/web/src/api/units.ts`, because the unit depends on the field.

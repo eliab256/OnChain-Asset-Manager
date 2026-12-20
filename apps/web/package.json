@@ -12,7 +12,9 @@
     "api-types": "node scripts/generate-api-types.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check-bundle": "vite build --mode development --outDir dist-dev && node scripts/check-bundle.ts dist-dev --expect-present && vite build && node scripts/check-bundle.ts dist",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@oam/abi": "*",
