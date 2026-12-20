@@ -14,41 +14,48 @@ Contracts, indexer, backend, SDK and frontend: how the work is organized and wha
 
 ```
 /
+├── contracts/          # Foundry project (src, test, script, invariant.md); forge runs with --root contracts
+├── deployments/        # <chainId>.json: addresses and start block, written by the deploy scripts
 ├── packages/
-│   ├── contracts/      # Foundry (src, test, script, invariant)
-│   ├── abis/           # ABIs + generated types (wagmi cli / abitype), never edited by hand
-│   ├── deployments/    # addresses per chainId + deploy block
-│   ├── sdk/            # pure, no I/O, no React dependency
-│   └── config/         # tsconfig, eslint, shared constants
+│   ├── abi/            # @oam/abi: ABIs and types generated with @wagmi/cli, addresses per chain; never edited by hand
+│   ├── sdk/            # @oam/sdk: pure, no I/O, no React dependency
+│   ├── db/             # @oam/db: Prisma schema, migrations and client, shared by indexer, API and keeper
+│   ├── node-utils/     # @oam/node-utils: logger, env readers, test helpers for the Node services
+│   └── test-utils/     # @oam/test-utils: test DB harness and anvil helpers for the indexer and API tests
 ├── apps/
-│   ├── indexer/        # Ponder / Envio / Subgraph
-│   ├── backend/        # Express: only what the indexer and the SDK don't cover
-│   └── web/            # Next.js + wagmi
-└── turbo.json          # pnpm workspaces + Turborepo
+│   ├── indexer/        # @oam/indexer: our own indexer on viem and Postgres (no Ponder or subgraph)
+│   ├── api/            # @oam/api: Express REST + SSE on the indexer's DB
+│   └── web/            # @oam/web: Vite + React + wagmi + RainbowKit
+├── tsconfig.base.json  # compiler options shared by every workspace
+└── package.json        # npm workspaces (packages/*, apps/*)
 ```
 
-**Codegen pipeline**: `forge build` → `packages/abis` → every other layer imports from there. CI needs a drift check: if the ABI changes and the generated code isn't updated, the build fails.
+The keeper (rebalance, weight execution, fee collection) is planned as one more app; it doesn't exist yet.
+
+**Codegen pipeline**: `forge build` → `packages/abi` → every other layer imports from there. The pre-commit hook is the drift check: if the ABI changes and the generated code isn't updated, the commit fails (`npm run check-abi`).
 
 ```ts
-// packages/abis/wagmi.config.ts
-import { defineConfig } from '@wagmi/cli'
-import { foundry } from '@wagmi/cli/plugins'
-
+// packages/abi/wagmi.config.ts (excerpt)
 export default defineConfig({
-  out: 'src/generated.ts',
+  out: "src/generated.ts",
   plugins: [
     foundry({
-      project: '../contracts',
+      project: "../../contracts",
       include: [
-        'Router.sol/**',
-        'IndexManager.sol/**',
-        'Index.sol/**',
-        'PriceFeedManager.sol/**',
-        'MultiSigWallet.sol/**',
+        "Index.sol/Index.json",
+        "IndexManager.sol/IndexManager.json",
+        "IndexFactory.sol/IndexFactory.json",
+        "Router.sol/Router.json",
+        "SwapManager.sol/SwapManager.json",
+        "PriceFeedManager.sol/PriceFeedManager.json",
+        "MultiSigWallet.sol/MultiSigWallet.json",
+        "TimelockController.sol/TimelockController.json",
       ],
+      // The npm scripts run `forge build` first: the plugin would pass the repo path, which has a space, unquoted.
+      forge: { build: false, rebuild: false },
     }),
   ],
-})
+});
 ```
 
 ---
@@ -133,12 +140,12 @@ await walletClient.sendTransaction({ to: buy.to, data: buy.calldata, value: buy.
 **Purpose**: the API is an **interface** rather than a component, meaning the menu of HTTP/GraphQL endpoints exposed to the frontend and to partners.
 
 **Examples**:
-- `GET /indexes?sort=tvl`: indexer data enriched with Chainlink prices
-- `GET /indexes/:address/nav-history`: NAV time series for the chart
-- `GET /users/:address/positions`
-- `GET /users/:address/notifications`
+- `GET /v1/{chainId}/indexes`: indexer data enriched with Chainlink prices (the front-end sorts it, by TVL for example)
+- `GET /v1/{chainId}/indexes/{index}/nav`: share price and NAV time series for the chart
+- `GET /v1/{chainId}/users/{address}/positions`: public positions, plus cost and PnL for a session of the wallet's group
+- `GET /v1/{chainId}/me/notifications`: notifications of the signed-in wallet group
 
-The full list is in `apis.md`.
+The full list is in `apis.md`; the frozen contract (shapes, filters, access) is in `apps/api/api.md` §7.
 
 **SDK or API?** The SDK is for the **current state** of the chain and for **transactions**; the API is for **history** and **aggregates**. Some reads go through the SDK too: shares balance right now, mint and redeem previews, current Chainlink price, allowance before a sale. The SDK describes them and the caller's client (wagmi or viem) runs them on the chain over RPC. The API reads the indexer's DB, which can be a few blocks behind. The API also does more than display the DB: it adds computed data (NAV, TVL, PnL, effective vs target weights), notifications, SSE push and two writes, both to the backend's DB and never to the contracts: `markNotificationsRead` and `submitMultisigSignature` (the off-chain signatures of the MultiSig confirmations, see below).
 

@@ -128,7 +128,7 @@ A `/compare` page requested by the user: you pick an Index, an asset with a Chai
 
 ## Visibility of the admin page (2026-11-25)
 
-Only someone who has signed in (SIWE) with one of the MultiSig owner addresses sees the admin page. For everyone else the link isn't there and `/admin` answers with the ordinary 404, like a page that doesn't exist. Is a connected wallet without sign-in enough? No: you need the session, because the page will show the collected signatures, which are backend data. This only hides the interface: anyone who calls the contracts or the API without being an owner gets rejected there.
+Only someone who has signed in (SIWE) with one of the MultiSig owner addresses sees the admin page. For everyone else the link isn't there and `/admin` answers with the ordinary 404, like a page that doesn't exist. Is a connected wallet without sign-in enough? No: you need the session, because the page shows the collected signatures, which are backend data. The owners are read on-chain (`getOwners`), not from a list in the code; while the session or the owners load, `/admin` shows "loading" rather than the 404. This only hides the interface: anyone who calls the contracts or the API without being an owner gets rejected there.
 
 ## Buying shares: permit first (2026-12-14)
 
@@ -136,7 +136,7 @@ The buy flow uses `permit` by default: the user signs the USDC permit and the pu
 
 ## Which chains the app serves (2026-12-14)
 
-A chain appears in the app when three things hold: it has a deployment (`deployments/<chainId>.json`, through `@oam/abi`), the front-end has a definition for it (`apps/web/src/wallet/chains.ts`: anvil and the fork, mainnet and Sepolia from `viem/chains`), and `VITE_RPC_URL_<chainId>` is set. There is no fallback RPC, not even localhost: the repo commits the local deployments, and without this rule a production build would offer anvil. The first chain on a visit is `VITE_DEFAULT_CHAIN_ID` when served, otherwise the first served one. The anvil test wallets exist only on the local chains. A chain the front-end serves but the API doesn't index shows a notice: balances and trades work, history doesn't.
+A chain appears in the app when three things hold: it has a deployment (`deployments/<chainId>.json`, through `@oam/abi`), the front-end has a definition for it (`apps/web/src/wallet/chains.ts`: anvil and the fork, mainnet and Sepolia from `viem/chains`), and `VITE_RPC_URL_<chainId>` is set. There is no fallback RPC, not even localhost: the repo commits the local deployments, and without this rule a production build would offer anvil. The first chain on a visit is `VITE_DEFAULT_CHAIN_ID` when served, otherwise the first served one. The anvil test wallets exist only on the local chains. A chain the front-end serves but the API doesn't index shows a notice: balances and trades work, history doesn't. No public chain is served today: the protocol isn't deployed on Sepolia, for the reasons in the README ("Why a fork and not a public testnet"); the front-end is ready for it.
 
 ## Index pages (2026-12-15)
 

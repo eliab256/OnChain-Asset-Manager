@@ -325,9 +325,13 @@ Since the end of phase 1 (2026-10-24, git tag `abi-v1`) function signatures, eve
 The contracts are one part of a monorepo:
 
 - `packages/abi` (`@oam/abi`): generated ABIs and deployed addresses per chain.
-- `packages/sdk` (`@oam/sdk`): framework-agnostic TypeScript SDK on viem. It does no I/O: it returns calldata, read descriptors, EIP-712 typed data and event parsers, and the front-end or keeper sends them. Details in `packages/sdk/sdk.md`.
+- `packages/sdk` (`@oam/sdk`): framework-agnostic TypeScript SDK on viem. It does no I/O: it returns calldata, read descriptors, EIP-712 typed data and event parsers, and the front-end (or the future keeper) sends them. Details in `packages/sdk/sdk.md`.
 - `packages/db` (`@oam/db`): Prisma schema, migrations and client shared by the indexer, the API and the keeper (see `packages/db/db.md`).
-- `apps/indexer` (`@oam/indexer`): off-chain indexer on Postgres, being rewritten with viem.
+- `apps/indexer` (`@oam/indexer`): off-chain indexer on Postgres, written with viem (live mode, reorgs, notifications).
+- `apps/api` (`@oam/api`): REST + SSE API on the indexer's DB, with SIWE sessions (`apps/api/api.md`).
+- `apps/web` (`@oam/web`): the front-end dApp (`docs/front-end.md`).
+- `packages/test-utils`, `packages/node-utils`: helpers shared by the indexer and the API.
+- The keeper (rebalance, weight execution, fee collection) is not written yet: the SDK and the `KeeperAttempt` table are ready for it.
 
 ---
 
@@ -345,6 +349,20 @@ These come from the internal security review (no Critical or High findings open)
 ## 7. Mainnet fork environment
 
 Integration tests run against a mainnet fork pinned to block 26,178,000.
+
+### Why a fork and not a public testnet
+
+The protocol is not deployed on Sepolia or any other public chain. It runs in two places: plain anvil with mocks (`make dev`) and a fork of mainnet (`DEV_PROFILE=fork`). The fork gives what a testnet can't easily give: the real Chainlink feeds and the real Uniswap pools, at a block where they agree.
+
+A Sepolia deployment was set aside for these reasons:
+
+- **It needs a lot of Sepolia ETH.** Deploying the periphery and the first Index on the fork took about 23.7M gas over 45 transactions (16.3M for `DeployPeriphery`, 7.4M for `DeployAndInitNewIndex`, from the broadcast files). At 10 gwei that is about 0.24 ETH, at 50 gwei about 1.2 ETH, and testnet gas prices swing between the two. That is one deployment: every redeploy while fixing the configuration costs it again, and the keeper's rebalances, fee collections and the test trades come on top. Faucets give small amounts per day, and many of them ask for a mainnet balance first.
+- **Uniswap liquidity doesn't follow the oracle.** Every mint, redeem and rebalance swaps through the Universal Router, with a minimum output computed from the Chainlink prices and a tolerance. Pools on Sepolia are thin or missing for most pairs, and nothing keeps their price close to the feeds, so swaps revert with `V3TooLittleReceived`: the same failure the fork tests avoid by pinning a block where the WBTC/WETH pool is within 1% of Chainlink. Seeding our own pools would need test tokens and liquidity at the feed price, and without arbitrageurs on a testnet they would have to be re-priced by hand whenever a feed moves.
+- **Tokens, feeds and pools have to match.** An Index asset is an ERC20 priced by its own Chainlink feed and swapped in its own pool. On Sepolia the tokens with feeds and the tokens with pools are often not the same contracts, so every asset would need a token, a feed and a pool chosen to agree.
+- **The Universal Router version must match.** `contracts/lib/v4-periphery` is pinned to the version of the router deployed on mainnet, because later versions change `IV4Router.ExactInputSingleParams`. The router on Sepolia would have to be checked against that version first.
+- **The rest of the stack has to be public too.** The deploy scripts know only mainnet, anvil and the fork (`HelperConfig.s.sol`), and the indexer and the API would need a public server with Postgres, an archive RPC for Sepolia and a domain shared with the front-end for the session cookie.
+
+What is ready for the day the contracts go public: the front-end builds for any chain with a deployment and an RPC, with static hosting, security headers and a check that refuses a public build with http endpoints, test wallets or a default chain it doesn't serve; `apps/web/.env.example` ends with a complete Sepolia configuration. What a Sepolia deployment would need first: a Sepolia entry in `HelperConfig` with the tokens, feeds and router above, pools with liquidity at the feed prices, `deployments/11155111.json` committed, the indexer and the API running for that chain, and enough Sepolia ETH for the deployment and the keeper.
 
 ### Prerequisites
 
@@ -428,7 +446,8 @@ make integrationtest  # integration tests only, fork required
 │   │   ├── FundAccounts.s.sol           # Tops up WETH/WBTC/USDC of the test accounts and ETH of the keepers
 │   │   ├── HelperConfig.s.sol           # Network config (mainnet, fork 31338) and Anvil mocks
 │   │   ├── HelperConfigFromDeployment.s.sol # Same config, Anvil mocks loaded from deployments/
-│   │   └── RefreshMockFeeds.s.sol       # Anvil only: re-publishes every mock feed answer
+│   │   ├── RefreshMockFeeds.s.sol       # Anvil only: re-publishes every mock feed answer
+│   │   └── SyncMockSwapRouter.s.sol     # Anvil only: UniversalRouterMock rates from the feed prices
 │   │
 │   └── test/
 │       ├── mocks/                       # Tokens, USDC, Universal Router, feeds, V2 implementations, malicious indexes
@@ -441,13 +460,15 @@ make integrationtest  # integration tests only, fork required
 ├── packages/abi/                    # @oam/abi: generated ABIs and deployed addresses
 ├── packages/sdk/                    # @oam/sdk: TypeScript SDK (viem, no I/O)
 ├── packages/db/                     # @oam/db: Prisma schema, migrations and client
+├── packages/test-utils/             # @oam/test-utils: test DB harness and anvil helpers (indexer and API tests)
+├── packages/node-utils/             # @oam/node-utils: logger, env readers, test helpers (indexer and API)
 ├── apps/indexer/                    # @oam/indexer: off-chain indexer
 ├── apps/api/                        # @oam/api: REST + SSE API
-├── apps/web/                        # @oam/web: front-end dApp (Vite + React + wagmi + RainbowKit), pages on demo data
+├── apps/web/                        # @oam/web: front-end dApp (Vite + React + wagmi + RainbowKit) on API and chain data
 ├── deployments/                     # <chainId>.json written by the scripts (../deployments from contracts/)
 ├── docs/                            # Design notes (APIs, events, schema, architecture, front-end)
 ├── bin/                             # start.sh (make start), dev.sh (make dev), snapshot.sh (make snapshot), anvil-common.sh
-├── .githooks/pre-commit             # Fails the commit if the generated ABIs are stale
+├── .githooks/pre-commit             # Fails on stale ABIs, OpenAPI schema or front-end API types, or unformatted Solidity
 ├── docker-compose.yml               # Local Postgres for the indexer
 ├── tsconfig.base.json               # Compiler options shared by packages/* and apps/*
 └── .oxlintrc.json                   # oxlint (type-aware) for every TypeScript workspace
@@ -467,11 +488,13 @@ make coverage-report        # full lcov HTML report (requires lcov)
 make test-single NAME=<fn>  # one test by name with -vvvv
 make abi / make check-abi   # regenerate packages/abi / fail if it's stale
 make anvil / make anvil-fork   # plain Anvil / the mainnet fork (chain id 31338)
-make deploy-anvil           # periphery + WETH/WBTC index on plain Anvil, then fund the test accounts
+make install                # fresh clone: Foundry libraries, npm ci of every workspace, pre-commit hook
+make deploy-anvil           # periphery + WETH/WBTC index on plain Anvil, fund the test accounts, sync the swap mock
 make deploy-fork            # fund the test accounts, then periphery + WETH/WBTC index on the fork
 make deploy-index           # one more index on an existing deployment (INDEX_* env vars)
 make fund                   # top up WETH/WBTC/USDC of Anvil accounts 0-9 and gas ETH of the keepers (Anvil or fork)
 make refresh-feeds          # Anvil only: make every mock feed fresh again
+make sync-swap-mock         # Anvil only: UniversalRouterMock rates from the feed prices, plus liquidity
 make snapshot               # fresh Anvil + deploy + fund, state saved to .anvil/31337.json
 make anvil-load             # start Anvil from the snapshot
 make dev                    # Postgres + chain + contracts + funded accounts (DEV_PROFILE=fork for the fork)
@@ -509,7 +532,7 @@ make unittest
 
 ### Run the full deployment locally
 
-Start the node in one terminal and deploy from another. Both targets use the Anvil default accounts: account 0 is the deployer and MultiSig owner 1, accounts 1 and 2 are the other owners.
+Start the node in one terminal and deploy from another. Both targets use the Anvil default accounts: account 0 is the deployer, accounts 1, 2 and 3 are the MultiSig owners (`ANVIL_OWNER_*` in `contracts/script/CodeConstants.sol`).
 
 ```bash
 # Plain Anvil with mocks
@@ -521,7 +544,7 @@ make anvil-fork
 make deploy-fork
 ```
 
-`deploy-fork` runs `FundAccounts` (100 WETH, 5 WBTC and 1,000,000 USDC written into the balance slots of Anvil accounts 0-9, with no swaps, so the WBTC/WETH pool stays aligned with Chainlink), then `DeployPeriphery` and `DeployAndInitNewIndex`. `deploy-anvil` runs `DeployPeriphery`, `DeployAndInitNewIndex` and then `FundAccounts`, which mints the same amounts of the mock tokens. `FundAccounts` also brings the two keeper accounts (`config.rebalancer` and `config.feeCollector`) up to 10 ETH for gas: with a transfer from account 0 on Anvil, and with `anvil_setBalance` on the fork, so no transaction is sent before the deploy and the fork addresses don't move. `FundAccounts` only tops up, so `make fund` can run again at any time. `FUND_ACCOUNTS` (comma-separated addresses), `FUND_ACCOUNT_COUNT`, `FUND_WETH`, `FUND_WBTC` and `FUND_USDC` change accounts and amounts. The broadcasts use `--legacy` because Anvil forwards `eth_feeHistory` with reward percentiles to the upstream RPC, which may answer 503.
+`deploy-fork` runs `FundAccounts` (100 WETH, 5 WBTC and 1,000,000 USDC written into the balance slots of Anvil accounts 0-9, with no swaps, so the WBTC/WETH pool stays aligned with Chainlink), then `DeployPeriphery` and `DeployAndInitNewIndex`. `deploy-anvil` runs `DeployPeriphery`, `DeployAndInitNewIndex`, `FundAccounts`, which mints the same amounts of the mock tokens, and `SyncMockSwapRouter`, which sets the UniversalRouterMock rates from the PriceFeedManager prices. `FundAccounts` also brings the two keeper accounts (`config.rebalancer` and `config.feeCollector`) up to 10 ETH for gas: with a transfer from account 0 on Anvil, and with `anvil_setBalance` on the fork, so no transaction is sent before the deploy and the fork addresses don't move. `FundAccounts` only tops up, so `make fund` can run again at any time. `FUND_ACCOUNTS` (comma-separated addresses), `FUND_ACCOUNT_COUNT`, `FUND_WETH`, `FUND_WBTC` and `FUND_USDC` change accounts and amounts. The broadcasts use `--legacy` because Anvil forwards `eth_feeHistory` with reward percentiles to the upstream RPC, which may answer 503.
 
 Every run writes `deployments/<chainId>.json`: chain id, `startBlock`, deployer, MultiSig (owners, threshold), timelock, IndexManager, IndexFactory, the three proxies with their implementations, the network config, the Anvil mocks and an `indexes` object keyed by index address. `DeployPeriphery` rewrites the file and `DeployAndInitNewIndex` adds one entry under `indexes`. The file is written only with `--broadcast`, never during `forge test`. Block numbers are the ones the script sees, so treat them as lower bounds when indexing.
 

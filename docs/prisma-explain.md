@@ -122,6 +122,7 @@ You chose to move it right away. Indexer, API and keeper are separate processes 
 - **`Contract`**: the list of sources to listen to. It's the hand-written version of The Graph's "templates" (Phase 4, point 3): at startup it's filled from `deployments/<chainId>.json`, then every `IndexCreated` adds an Index. Chainlink feeds aren't there: the indexer doesn't listen to their events, it reads the proxies at every block (see `PricePoint`). Until 2026-11-12 the aggregators were there too (`PRICE_FEED_AGGREGATOR`, `parentAddress`, `active`); they were removed when prices moved to the read per block.
 - **`IndexerError`**: the "recent errors" of `getIndexerStatus` and the metrics of Phase 4, point 7. Since 2026-11-29 (migration `indexer_error_kind_and_status`) it has `kind`, the error type, as a column: before, it was the first word of `context`, and counting errors by type meant splitting a string. It's a string and not a Prisma enum, because a new error type is born with the code and shouldn't require a migration every time; TypeScript checks the values.
 - **`IndexerStatus`** (2026-11-29): chain head, lag and speed of the indexer, one row per chain written by the metrics reporter. `getIndexerStatus` has to show the lag behind the head, and the API doesn't make RPC calls for data that can live in the DB (roadmap, Phase 5, point 1). It's a separate table rather than columns of `Checkpoint`, because `Checkpoint` takes part in the replay comparison and the head, read on a timer, doesn't.
+- **`RateLimitCounter`** (2026-12-06, migration `api_rate_limit`): the API's rate limit, one counter per key and one-minute window, shared by every API instance through the DB rather than kept in memory. It isn't chain state: no reorg touches it and the replay dump leaves it out. Details in `packages/db/db.md`.
 
 ### Index and users
 
@@ -204,7 +205,7 @@ The first version of the schema gave zero cost to shares received from another w
 ## 9. Checks done
 
 - `prisma validate` and `prisma format`: valid schema.
-- `prisma migrate dev --name init` against the Postgres of `make db`: 30 tables created (plus `_prisma_migrations`). That was the schema of 2026-11-03: today there are 37 models.
+- `prisma migrate dev --name init` against the Postgres of `make db`: 30 tables created (plus `_prisma_migrations`). That was the schema of 2026-11-03: today (2026-12-20) there are 39 models, in four migrations (`20261112000000_init`, `20261129192853_indexer_error_kind_and_status`, `20261206172105_api_list_indexes`, `20261206194546_api_rate_limit`).
 - In Postgres: the same event inserted twice on 31337 gives a single row, on 31338 a second row; 2^256 − 1 fits in `numeric(78,0)`.
 - `npm run typecheck` and `npm run lint` from the root: 0 errors.
 - `npm audit` reports 17 vulnerabilities, all in packages that were already there (eslint, vitest, viem/ws, zod), none in Prisma or `pg`.
