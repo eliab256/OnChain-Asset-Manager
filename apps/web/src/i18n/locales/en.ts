@@ -2,8 +2,6 @@
 export const en = {
   common: {
     appName: "OnChain Asset Manager",
-    demoData: "Demo data",
-    demoNotice: "Demo: no transaction is sent and no data is saved.",
     viewTx: "View tx",
     copy: "Copy",
     copied: "Copied",
@@ -81,6 +79,7 @@ export const en = {
     apiUnavailable: "The index list isn't available right now (API unreachable). Try again in a moment.",
   },
   indexDetail: {
+    compareWith: "Compare with an asset",
     nav: "Price per share",
     tvl: "Total value locked",
     supply: (shares: string) => `${shares} shares`,
@@ -192,7 +191,11 @@ export const en = {
     correlation: "Correlation",
     summaryBetter: (index: string, asset: string, diff: string) => `${index} beat ${asset} by ${diff} in this period.`,
     summaryWorse: (index: string, asset: string, diff: string) => `${index} trailed ${asset} by ${diff} in this period.`,
-    sourceNote: "Asset history: placeholder data. The data source will be wired later.",
+    sourceTitle: "Sources",
+    sourceNote: "Index: share price from the indexer. Asset: Chainlink rounds read on-chain. Both sampled once a day at chain time; returns, volatility and correlation use those daily points.",
+    notEnoughData: "Not enough history in this period to compare: try a shorter or a longer one.",
+    loadFailed: "The comparison isn't available right now (API unreachable).",
+    noIndexes: "No open index to compare yet.",
   },
   portfolio: {
     title: "Portfolio",

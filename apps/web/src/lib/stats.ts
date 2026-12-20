@@ -1,4 +1,8 @@
-import type { PricePoint } from "../mock/market";
+/** One point of a series: time in ms, value. */
+export interface PricePoint {
+  t: number;
+  v: number;
+}
 
 export function rebase(points: PricePoint[], base = 100): PricePoint[] {
   const first = points[0]?.v ?? 1;

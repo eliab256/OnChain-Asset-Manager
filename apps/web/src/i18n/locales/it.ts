@@ -3,8 +3,6 @@ import type { Messages } from "./en";
 export const it: Messages = {
   common: {
     appName: "OnChain Asset Manager",
-    demoData: "Dati demo",
-    demoNotice: "Demo: nessuna transazione viene inviata e nessun dato viene salvato.",
     viewTx: "Vedi tx",
     copy: "Copia",
     copied: "Copiato",
@@ -82,6 +80,7 @@ export const it: Messages = {
     apiUnavailable: "L'elenco degli indici non è disponibile ora (API non raggiungibile). Riprova tra poco.",
   },
   indexDetail: {
+    compareWith: "Confronta con un asset",
     nav: "Prezzo per share",
     tvl: "Valore totale bloccato",
     supply: (shares: string) => `${shares} shares`,
@@ -193,7 +192,11 @@ export const it: Messages = {
     correlation: "Correlazione",
     summaryBetter: (index: string, asset: string, diff: string) => `${index} ha battuto ${asset} di ${diff} in questo periodo.`,
     summaryWorse: (index: string, asset: string, diff: string) => `${index} è rimasto indietro rispetto a ${asset} di ${diff} in questo periodo.`,
-    sourceNote: "Storico degli asset: dati segnaposto. La fonte dei dati verrà collegata in seguito.",
+    sourceTitle: "Fonti",
+    sourceNote: "Index: prezzo per share dall'indexer. Asset: round Chainlink letti on-chain. Entrambi presi una volta al giorno al tempo della chain; rendimenti, volatilità e correlazione usano quei punti giornalieri.",
+    notEnoughData: "In questo periodo non c'è abbastanza storico per confrontare: prova un periodo più corto o più lungo.",
+    loadFailed: "Il confronto non è disponibile in questo momento (API irraggiungibile).",
+    noIndexes: "Ancora nessun Index aperto da confrontare.",
   },
   portfolio: {
     title: "Portafoglio",

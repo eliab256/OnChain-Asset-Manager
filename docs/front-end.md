@@ -118,12 +118,13 @@ Rule: before enabling the "Execute" button, the UI simulates the call with `eth_
 
 ## Comparing an Index with a single asset (2026-11-25)
 
-A `/compare` page requested by the user: you pick an Index, an asset (BTC, ETH, LINK, COMP) and a period (7 days, 30 days, 90 days, 1 year), for example the BTC/ETH Index against BTC.
+A `/compare` page requested by the user: you pick an Index, an asset with a Chainlink feed and a period (7 days, 30 days, 90 days, 1 year), for example the BTC/ETH Index against BTC.
 
 - Both series start at 100 at the beginning of the period, so returns are compared instead of prices.
 - Table with return, annualized volatility (over 365 days, because crypto trades every day), maximum drawdown, best and worst day, plus return difference and correlation of daily returns.
 - The selection lives in the URL parameters (`?index=…&asset=…&period=…`), so a comparison can be shared with a link. An Index's detail page has a "Compare with an asset" button that opens the page with the Index's first asset.
-- Asset history comes from `getAssetPriceHistory`, the Chainlink prices already indexed in `PricePoint` (decided on 2026-12-14). CoinMarketCap was the first idea and is set aside for now. Until the page is wired to the API it uses generated series.
+- Asset history comes from `getAssetPriceHistory`, the Chainlink prices already indexed in `PricePoint` (decided on 2026-12-14). CoinMarketCap was the first idea and is set aside for now.
+- **On real data since 2026-12-20.** The assets offered are those with a feed (`getPriceFeeds`), USDC excluded; the Index's default asset is its asset0. The period ends at chain time. Both series are put on one daily grid ending at the latest block, carrying each value forward until the next NAV change or Chainlink round, and the days before either series starts are dropped: returns, volatility, drawdown and correlation always compare the same days. An Index's detail page links to the comparison with its period.
 
 ## Visibility of the admin page (2026-11-25)
 

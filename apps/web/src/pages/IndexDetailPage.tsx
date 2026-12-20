@@ -146,7 +146,12 @@ function PriceHistory({ index }: { index: string }) {
         title={t.indexDetail.history}
         subtitle={periodChange !== undefined ? <Change value={periodChange} /> : undefined}
         actions={
-          <Segmented label={t.compare.period} value={period} onChange={setPeriod} items={PERIODS.map((p) => ({ id: p, label: t.compare.periods[p] }))} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to={`/compare?index=${index}&period=${period}`} className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline">
+              <Icon name="compare" className="size-4" /> {t.indexDetail.compareWith}
+            </Link>
+            <Segmented label={t.compare.period} value={period} onChange={setPeriod} items={PERIODS.map((p) => ({ id: p, label: t.compare.periods[p] }))} />
+          </div>
         }
       />
       {points.length >= 2 ? (

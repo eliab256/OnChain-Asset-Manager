@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PricePoint } from "../mock/market";
+import type { PricePoint } from "./stats";
 import { correlation, dailyReturns, rebase, seriesStats } from "./stats";
 
 const DAY = 86_400_000;
