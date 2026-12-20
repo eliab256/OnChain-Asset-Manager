@@ -1,22 +1,25 @@
+import { lazy } from "react";
 import { BrowserRouter, Route, Routes } from "react-router";
 import { AppLayout } from "./components/layout/AppLayout";
 import { RequireMultisigOwner } from "./features/admin/RequireMultisigOwner";
 import { I18nProvider } from "./i18n/I18nProvider";
-import { AdminPage } from "./pages/AdminPage";
-import { AllowancesPage } from "./pages/AllowancesPage";
-import { ComparePage } from "./pages/ComparePage";
-import { IndexDetailPage } from "./pages/IndexDetailPage";
 import { IndexListPage } from "./pages/IndexListPage";
-import { LinkedWalletsPage } from "./pages/LinkedWalletsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
-import { NotificationsPage } from "./pages/NotificationsPage";
-import { PortfolioPage } from "./pages/PortfolioPage";
 import { PriceDialogProvider } from "./features/personal/PriceDialogProvider";
 import { SessionProvider } from "./session/SessionProvider";
 import { WalletProvider } from "./wallet/WalletProvider";
 
-// Wallet through wagmi and RainbowKit, sign-in through SIWE, data from the API and the chain; admin and compare still
-// read src/mock/ (phase 6).
+// Pages other than the index list load when first visited (Suspense in AppLayout): admin and compare are the heaviest
+// and most visitors never open them.
+const AdminPage = lazy(() => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })));
+const AllowancesPage = lazy(() => import("./pages/AllowancesPage").then((m) => ({ default: m.AllowancesPage })));
+const ComparePage = lazy(() => import("./pages/ComparePage").then((m) => ({ default: m.ComparePage })));
+const IndexDetailPage = lazy(() => import("./pages/IndexDetailPage").then((m) => ({ default: m.IndexDetailPage })));
+const LinkedWalletsPage = lazy(() => import("./pages/LinkedWalletsPage").then((m) => ({ default: m.LinkedWalletsPage })));
+const NotificationsPage = lazy(() => import("./pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
+const PortfolioPage = lazy(() => import("./pages/PortfolioPage").then((m) => ({ default: m.PortfolioPage })));
+
+// Wallet through wagmi and RainbowKit, sign-in through SIWE, data from the API and the chain (phase 6).
 export function App() {
   return (
     <I18nProvider>

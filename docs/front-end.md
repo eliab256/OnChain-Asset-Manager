@@ -168,7 +168,15 @@ The buy and sell panel is written for a production chain, not for anvil:
 
 - **vitest** for the logic that isn't only interface: API layer, units, trade amounts and errors, chain time, formatting, statistics, wallet links, live updates, allowances, admin rules, comparison series, plus the bundle checker.
 - **Playwright** (`npm run test:e2e --workspace @oam/web`, `apps/web/e2e/*.e2e.ts`) against the stack of `make start`, with the system Chrome (no browser download) and one worker, because the tests share one chain. The first test buys shares with an anvil test wallet: RainbowKit, SIWE, permit, receipt, indexer, and the balance the API reports.
+- **Layout** (`apps/web/e2e/layout.e2e.ts`): signed in as a MultiSig owner, every page at 390 and 1280 px in English, Italian and Spanish; it fails if a page is wider than the viewport or is a 404, waits for every page to finish loading (the API may rate limit the run) and saves the screenshots in `test-results/layout/`.
 - **Bundle check** (`npm run check-bundle --workspace @oam/web`): builds in development mode and requires the dev wallet markers to be there (so a renamed label can't make the check pass silently), then builds for production and fails if any of them is in `dist/`. The markers are the wallets' labels and group name, not addresses: the local deployments, owners included, are in every bundle through `@oam/abi` as deploy data.
+
+## Loading and bundle (2026-12-20)
+
+- **Pages load on first visit.** Every page but the Index list is a `React.lazy` import (`src/App.tsx`), with a "loading" line inside the layout, so header and footer stay. Admin and compare are the heaviest and most visitors never open them.
+- **Libraries in their own chunks** (`vite.config.ts`, `manualChunks`): React, wagmi with viem, RainbowKit and TanStack Query. They change far less often than the app, so a new deploy leaves them in the browser's cache. wagmi and viem share one chunk because split they form a cycle Rollup can't order. Modules imported dynamically (RainbowKit's locales and wallet icons, viem's optional parts) are left out of these chunks, so they still load only when needed.
+- **RainbowKit is not deferred.** Its provider and the authentication provider run from the first render: they restore the connection after a reload and decide the SIWE status, which the header, the trade panel and the admin page read. Loading it later would mean a header without the wallet for a moment and a second render of everything that depends on the session.
+- Measured on 2026-12-20 (JS downloaded on the first load of the Index list): 1,211 KB (361 KB gzip) before, 1,132 KB (345 KB gzip) after, the largest chunk from 1,046 KB to 393 KB. Most of the remaining weight is what the first render needs: viem/wagmi, React, RainbowKit.
 
 ## A busy API is not a signed-out user (2026-12-20)
 

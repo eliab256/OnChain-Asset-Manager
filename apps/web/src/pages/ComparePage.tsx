@@ -152,13 +152,13 @@ export function ComparePage() {
               <thead>
                 <tr className="border-b border-ink-100 text-xs tracking-wide text-ink-500 uppercase">
                   <th className="py-2 text-left font-medium">{t.compare.metric}</th>
-                  <th className="py-2 text-right font-medium">
+                  <th className="py-2 pl-3 text-right font-medium">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="size-2 rounded-full bg-brand-600" />
                       {index.symbol}
                     </span>
                   </th>
-                  <th className="py-2 text-right font-medium">
+                  <th className="py-2 pl-3 text-right font-medium">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="size-2 rounded-full bg-amber-500" />
                       {ticker}
@@ -174,8 +174,8 @@ export function ComparePage() {
                   return (
                     <tr key={r.key} className="border-b border-ink-100 last:border-0">
                       <td className="py-3 text-ink-700">{r.label}</td>
-                      <td className={cx("py-3 text-right tabular-nums", indexWins && "font-semibold")}>{signed(r.key) ? <Change value={a} /> : f.pct(a, false)}</td>
-                      <td className={cx("py-3 text-right tabular-nums", !indexWins && "font-semibold")}>{signed(r.key) ? <Change value={b} /> : f.pct(b, false)}</td>
+                      <td className={cx("py-3 pl-3 text-right tabular-nums", indexWins && "font-semibold")}>{signed(r.key) ? <Change value={a} /> : f.pct(a, false)}</td>
+                      <td className={cx("py-3 pl-3 text-right tabular-nums", !indexWins && "font-semibold")}>{signed(r.key) ? <Change value={b} /> : f.pct(b, false)}</td>
                     </tr>
                   );
                 })}
